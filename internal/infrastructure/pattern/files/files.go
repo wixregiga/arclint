@@ -222,7 +222,7 @@ func DecodeIndex(data []byte, source string) (distribution.Index, error) {
 		for _, target := range d.Coverage {
 			l, ok := languageOfTarget(target)
 			if !ok {
-				return distribution.Index{}, fmt.Errorf("%s: %s: coverage %q is not one of go, ts, py", source, ref, target)
+				return distribution.Index{}, fmt.Errorf("%s: %s: coverage %q is not one of go, ts, py, rs", source, ref, target)
 			}
 			coverage = append(coverage, l)
 		}

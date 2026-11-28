@@ -579,7 +579,7 @@ zones:
     paths: m/**
     globs: ["m/**"]
 `, `unknown key "globs"`},
-		"runtime unknown target":   {"runtime: [rust]\n", `"rust": not one of go, ts, py`},
+		"runtime unknown target":   {"runtime: [rust]\n", `"rust": not one of go, ts, py, rs`},
 		"runtime duplicate target": {"runtime: [go, go]\n", "listed twice"},
 		"runtime empty":            {"runtime: []\n", "names no language"},
 		"scan unknown policy":      {"scan:\n  unknown_imports: explode\n", "scan"},
@@ -801,7 +801,7 @@ rules:
     on: core
     imports:
       internal: []
-`, `pattern.coverage target "typescript": not one of go, ts, py`},
+`, `pattern.coverage target "typescript": not one of go, ts, py, rs`},
 		"coverage listed twice": {`
 pattern: {namespace: acme, name: hexagonal, version: 1.0.0, coverage: [go, go]}
 zones:

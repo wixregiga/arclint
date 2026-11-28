@@ -1137,6 +1137,8 @@ func hasErrorResult(results []string, lang rule.Language) bool {
 			if strings.Contains(r, "Exception") || strings.Contains(r, "Error") {
 				return true
 			}
+		case rule.LanguageRust:
+			return false
 		}
 	}
 	return false
@@ -1868,7 +1870,7 @@ func checkRepositoryDeclared(r rule.Rule, subject rule.Subject, cc contextCode, 
 // abstractions as classes.
 func repositoryKind(kind string, lang rule.Language) bool {
 	switch lang {
-	case rule.LanguageGo:
+	case rule.LanguageGo, rule.LanguageRust:
 		return kind == declKindInterface
 	case rule.LanguageTypeScript:
 		return kind == declKindInterface || kind == declKindClass

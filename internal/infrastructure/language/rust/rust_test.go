@@ -1,0 +1,358 @@
+package rust
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"testing"
+
+	"github.com/wixregiga/arclint/internal/domain/conformance"
+	"github.com/wixregiga/arclint/internal/domain/rule"
+)
+
+func writeFiles(t *testing.T, files map[string]string) (string, []conformance.ObservedFile) {
+	t.Helper()
+	root := t.TempDir()
+	var observed []conformance.ObservedFile
+	for p, content := range files {
+		abs := filepath.Join(root, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		observed = append(observed, conformance.ObservedFile{Path: p, Size: int64(len(content))})
+	}
+	sort.Slice(observed, func(i, j int) bool { return observed[i].Path < observed[j].Path })
+	return root, observed
+}
+
+func produce(t *testing.T, root string, files []conformance.ObservedFile) map[string]conformance.LanguageFacts {
+	t.Helper()
+	facts, err := NewProducer().Facts(root, files, nil)
+	if err != nil {
+		t.Fatalf("Facts: %v", err)
+	}
+	return facts
+}
+
+func TestQualifiedPathRetainedAsDependency(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "orders"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+time = "0.3"
+`,
+		"src/lib.rs": `pub mod domain;
+pub mod infra;
+`,
+		"src/infra/mod.rs": `pub mod db;
+`,
+		"src/infra/db.rs": `pub fn save(_raw: &str) {}
+`,
+		"src/domain.rs": `#[derive(serde::Serialize)]
+pub enum OrderStatus {
+    Confirmed,
+}
+
+pub fn run<T: Iterator>(items: Vec<T::Item>) -> std::io::Result<()> {
+    let _ = items;
+    let _ = OrderStatus::Confirmed;
+    let _ = Vec::<i32>::new();
+    let _ = std::fs::read_to_string("x")?;
+    let raw = serde_json::to_string(&OrderStatus::Confirmed);
+    crate::infra::db::save(&raw);
+    let _ = ::unknown_dep::call();
+    mod time {
+        pub fn now() {}
+    }
+    time::now();
+    Ok(())
+}
+`,
+	})
+	facts := produce(t, root, files)
+	fa, ok := facts["src/domain.rs"]
+	if !ok || fa.ParseFailure != "" {
+		t.Fatalf("src/domain.rs facts: %+v", fa)
+	}
+
+	type want struct {
+		path  string
+		class conformance.ImportClass
+		tf    string
+	}
+	wants := []want{
+		{"serde", conformance.ImportExternal, ""},
+		{"std::io", conformance.ImportStdlib, ""},
+		{"std::fs::read_to_string", conformance.ImportStdlib, ""},
+		{"serde_json", conformance.ImportExternal, ""},
+		{"crate::infra::db::save", conformance.ImportInternal, "src/infra/db.rs"},
+		{"unknown_dep::call", conformance.ImportUnknown, ""},
+	}
+	if len(fa.Imports) != len(wants) {
+		t.Fatalf("imports (%d): %+v", len(fa.Imports), fa.Imports)
+	}
+	for i, w := range wants {
+		got := fa.Imports[i]
+		if got.Path != w.path || got.Class != w.class || got.TargetFile != w.tf {
+			t.Errorf("[%d] = {path=%q class=%s tf=%q td=%q line=%d}, want {path=%q class=%s tf=%q}",
+				i, got.Path, got.Class, got.TargetFile, got.TargetDir, got.Line, w.path, w.class, w.tf)
+		}
+	}
+}
+
+func TestUseTreeFlatteningAndClassification(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "billing"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+uuid = "1.0"
+serde-json = "1.0"
+renamed_alias = { package = "real-dep", version = "0.2" }
+`,
+		"src/lib.rs": `pub mod model;
+`,
+		"src/model.rs": `use std::collections::{BTreeMap, HashMap as Map};
+use core::fmt;
+use alloc::vec::Vec;
+use uuid::{self, Uuid};
+use serde_json::Value;
+use renamed_alias::Thing;
+use missing_crate::Ghost;
+extern crate alloc as my_alloc;
+extern crate serde_json as sj;
+
+pub fn check() {
+    let _ = sj::json!({});
+}
+`,
+	})
+	facts := produce(t, root, files)
+	fa := facts["src/model.rs"]
+	if fa.ParseFailure != "" || !fa.ImportsAvailable || fa.Package != "billing" {
+		t.Fatalf("src/model.rs header: %+v", fa)
+	}
+	type want struct {
+		path  string
+		class conformance.ImportClass
+	}
+	wants := []want{
+		{"std::collections", conformance.ImportStdlib},
+		{"core::fmt", conformance.ImportStdlib},
+		{"alloc::vec", conformance.ImportStdlib},
+		{"uuid", conformance.ImportExternal},
+		{"serde_json", conformance.ImportExternal},
+		{"real_dep", conformance.ImportExternal},
+		{"missing_crate::Ghost", conformance.ImportUnknown},
+		{"alloc", conformance.ImportStdlib},
+		{"serde_json", conformance.ImportExternal},
+		{"serde_json", conformance.ImportExternal},
+	}
+	if len(fa.Imports) != len(wants) {
+		t.Fatalf("imports (%d): %+v", len(fa.Imports), fa.Imports)
+	}
+	for i, w := range wants {
+		if fa.Imports[i].Path != w.path || fa.Imports[i].Class != w.class {
+			t.Errorf("[%d] = %+v, want %+v", i, fa.Imports[i], w)
+		}
+	}
+}
+
+func TestCargoWorkspaceAndModuleTree(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.dependencies]
+order-domain = { path = "crates/order-domain" }
+thiserror = "2.0"
+`,
+		"crates/order-domain/Cargo.toml": `[package]
+name = "order-domain"
+version = "0.1.0"
+
+[dependencies]
+thiserror = { workspace = true }
+`,
+		"crates/order-domain/src/lib.rs": `pub mod order;
+#[path = "custom/alt_pricing.rs"]
+pub mod pricing;
+pub use order::Order;
+`,
+		"crates/order-domain/src/order/mod.rs": `pub mod line;
+pub struct Order;
+`,
+		"crates/order-domain/src/order/line.rs": `use super::Order;
+use thiserror::Error;
+#[derive(Error)]
+pub struct LineError;
+pub fn parent() -> Order { Order }
+`,
+		"crates/order-domain/src/custom/alt_pricing.rs": `use crate::order::line::LineError;
+pub fn fee() -> Option<LineError> { None }
+`,
+		"crates/order-app/Cargo.toml": `[package]
+name = "order-app"
+version = "0.1.0"
+
+[dependencies]
+order-domain = { workspace = true }
+`,
+		"crates/order-app/src/lib.rs": `pub fn handle() {}
+`,
+		"crates/order-app/src/main.rs": `use order_domain::Order;
+use order_domain::pricing::fee;
+use order_app::handle;
+
+fn main() {
+    let _ = fee();
+    handle();
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	lib := facts["crates/order-domain/src/lib.rs"]
+	if lib.Package != "order_domain" {
+		t.Fatalf("lib package = %q, want order_domain", lib.Package)
+	}
+	if len(lib.Imports) != 3 {
+		t.Fatalf("lib imports (%d): %+v", len(lib.Imports), lib.Imports)
+	}
+	if lib.Imports[0].TargetFile != "crates/order-domain/src/order/mod.rs" ||
+		lib.Imports[1].TargetFile != "crates/order-domain/src/custom/alt_pricing.rs" ||
+		lib.Imports[2].TargetFile != "crates/order-domain/src/order/mod.rs" {
+		t.Errorf("lib mod/reexport targets = %+v", lib.Imports)
+	}
+
+	line := facts["crates/order-domain/src/order/line.rs"]
+	if line.Imports[0].TargetFile != "crates/order-domain/src/order/mod.rs" ||
+		line.Imports[1].Class != conformance.ImportExternal || line.Imports[1].Path != "thiserror" {
+		t.Errorf("line imports = %+v", line.Imports)
+	}
+
+	pricing := facts["crates/order-domain/src/custom/alt_pricing.rs"]
+	if pricing.Imports[0].TargetFile != "crates/order-domain/src/order/line.rs" {
+		t.Errorf("alt_pricing imports = %+v", pricing.Imports)
+	}
+
+	mainFile := facts["crates/order-app/src/main.rs"]
+	if len(mainFile.Imports) != 3 {
+		t.Fatalf("main imports (%d): %+v", len(mainFile.Imports), mainFile.Imports)
+	}
+	// order_domain::Order resolves through pub use re-export in lib.rs to order/mod.rs.
+	if mainFile.Imports[0].TargetFile != "crates/order-domain/src/order/mod.rs" {
+		t.Errorf("re-export Order target = %+v", mainFile.Imports[0])
+	}
+	if mainFile.Imports[1].TargetFile != "crates/order-domain/src/custom/alt_pricing.rs" {
+		t.Errorf("pricing target = %+v", mainFile.Imports[1])
+	}
+	if mainFile.Imports[2].TargetFile != "crates/order-app/src/lib.rs" {
+		t.Errorf("own lib crate target = %+v", mainFile.Imports[2])
+	}
+}
+
+func TestCfgTestBlocksOmittedFromProductionImports(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "sample"
+version = "0.1.0"
+
+[dev-dependencies]
+fake_repo = "0.1"
+`,
+		"src/lib.rs": `use core::fmt;
+
+#[cfg(not(test))]
+mod prod_only {
+    use std::collections::BTreeMap;
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod inline_tests {
+    use fake_repo::MockRepo;
+    fn run() {
+        let _ = std::fs::read_to_string("fixture");
+    }
+}
+
+#[cfg(all(test, unix))]
+fn unix_test_helper() {
+    let _ = fake_repo::build();
+}
+`,
+		"src/tests.rs": `#![cfg(test)]
+use fake_repo::MockRepo;
+`,
+	})
+	facts := produce(t, root, files)
+
+	lib := facts["src/lib.rs"]
+	if len(lib.Imports) != 2 {
+		t.Fatalf("lib imports (%d): %+v", len(lib.Imports), lib.Imports)
+	}
+	if lib.Imports[0].Path != "core::fmt" || lib.Imports[1].Path != "std::collections" {
+		t.Errorf("unexpected prod imports: %+v", lib.Imports)
+	}
+
+	testsFile := facts["src/tests.rs"]
+	if len(testsFile.Imports) != 0 {
+		t.Errorf("file with #![cfg(test)] should emit no production imports, got %+v", testsFile.Imports)
+	}
+}
+
+func TestParseFailureReportedHonestly(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/broken.rs": "fn broken( {\n",
+	})
+	facts := produce(t, root, files)
+	fa, ok := facts["src/broken.rs"]
+	if !ok {
+		t.Fatal("src/broken.rs not returned")
+	}
+	if !fa.ImportsAvailable || fa.ParseFailure == "" || fa.Supports(rule.FactImports) {
+		t.Fatalf("expected honest parse failure with ImportsAvailable=true, got %+v", fa)
+	}
+}
+
+func TestOnlyOwnedFilesClaimedAndParallelIsolation(t *testing.T) {
+	sources := map[string]string{
+		"notes.txt": "use std::io;\n",
+		"Cargo.toml": `[package]
+name = "fan"
+version = "0.1.0"
+`,
+	}
+	n := 4 * runtime.GOMAXPROCS(0)
+	for i := range n {
+		sources[fmt.Sprintf("src/m%03d.rs", i)] = fmt.Sprintf("use std::io;\npub fn f%d() {}\n", i)
+	}
+	root, files := writeFiles(t, sources)
+	facts := produce(t, root, files)
+	if _, ok := facts["notes.txt"]; ok {
+		t.Error("notes.txt claimed; Rust owns only .rs")
+	}
+	for i := range n {
+		rel := fmt.Sprintf("src/m%03d.rs", i)
+		fa, ok := facts[rel]
+		if !ok || !fa.ImportsAvailable || fa.ParseFailure != "" || len(fa.Imports) != 1 || fa.Imports[0].Path != "std::io" {
+			t.Fatalf("%s facts = %+v", rel, fa)
+		}
+	}
+}

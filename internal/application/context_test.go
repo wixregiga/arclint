@@ -139,6 +139,33 @@ func TestInitializeRepositoryDraftsStarter(t *testing.T) {
 	}
 }
 
+func TestInitializeRepositoryDraftsRustWithTargetExclude(t *testing.T) {
+	scaffold := &recordingScaffold{}
+	uc, err := application.NewInitializeRepository(scaffold, fakePatternSource{})
+	if err != nil {
+		t.Fatalf("NewInitializeRepository: %v", err)
+	}
+	if _, err := uc.Execute(application.InitializeRepositoryRequest{Languages: []string{"rs"}}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	for _, want := range []string{"runtime: [rs]\n", "  exclude:\n    - \"target/**\"\n"} {
+		if !strings.Contains(scaffold.content, want) {
+			t.Errorf("rust starter ruleset lacks %q:\n%s", want, scaffold.content)
+		}
+	}
+	goScaffold := &recordingScaffold{}
+	ucGo, err := application.NewInitializeRepository(goScaffold, fakePatternSource{})
+	if err != nil {
+		t.Fatalf("NewInitializeRepository: %v", err)
+	}
+	if _, err := ucGo.Execute(application.InitializeRepositoryRequest{Languages: []string{"go", "ts"}}); err != nil {
+		t.Fatalf("Execute go/ts: %v", err)
+	}
+	if strings.Contains(goScaffold.content, "target/**") {
+		t.Errorf("non-rs starter ruleset unexpectedly excluded target/**\n%s", goScaffold.content)
+	}
+}
+
 func TestInitializeRepositoryNamesANonDefaultDomainFile(t *testing.T) {
 	p := patternFixture(t, "1.2.3")
 	for _, tc := range []struct {

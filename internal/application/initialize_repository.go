@@ -2,6 +2,7 @@ package application
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,7 +23,7 @@ type RulesetScaffold interface {
 // InitializeRepositoryRequest carries the explicit choices a draft is
 // built from.
 type InitializeRepositoryRequest struct {
-	// Languages are the runtime targets: go, ts, py. Empty means go.
+	// Languages are the runtime targets: go, ts, py, rs. Empty means go.
 	Languages []string
 	// Pattern selects BarePattern for the commented starter, or a
 	// Pattern to adopt by reference (namespace/name@version), by
@@ -63,7 +64,7 @@ func NewInitializeRepository(scaffold RulesetScaffold, patterns ...PatternSource
 	return InitializeRepository{scaffold: scaffold, patterns: patterns}, nil
 }
 
-var supportedLanguages = []string{"go", "ts", "py"}
+var supportedLanguages = []string{"go", "ts", "py", "rs"}
 
 // SupportedLanguages returns the runtime targets accepted by repository
 // initialization, in presentation order.
@@ -188,11 +189,18 @@ func yamlScalar(s string) string {
 	return s
 }
 
-func scanBlock() string {
-	return "scan:\n" +
-		"  # error | warn | ignore for imports that classify neither stdlib,\n" +
-		"  # internal, nor declared in the dependency manifest.\n" +
-		"  unknown_imports: warn\n\n"
+func scanBlock(languages []string) string {
+	var b strings.Builder
+	b.WriteString("scan:\n")
+	b.WriteString("  # error | warn | ignore for imports that classify neither stdlib,\n")
+	b.WriteString("  # internal, nor declared in the dependency manifest.\n")
+	b.WriteString("  unknown_imports: warn\n")
+	if slices.Contains(languages, "rs") {
+		b.WriteString("  exclude:\n")
+		b.WriteString("    - \"target/**\"\n")
+	}
+	b.WriteString("\n")
+	return b.String()
 }
 
 // starterRuleset renders the commented draft. It declares one Zone
@@ -205,7 +213,7 @@ func starterRuleset(languages []string, domain string) string {
 	b.WriteString("# then state what each may import under `rules`.\n")
 	b.WriteString("# Query commands: arclint rules [selector] · arclint context <path>\n\n")
 	b.WriteString(runtimeLine(languages))
-	b.WriteString(scanBlock())
+	b.WriteString(scanBlock(languages))
 	b.WriteString(domain)
 	b.WriteString("zones:\n")
 	b.WriteString("  # A Zone is a name and the paths it owns: one glob, a list of globs,\n")
@@ -242,7 +250,7 @@ func adoptingRuleset(p rule.Pattern, inst rule.Installation, languages []string,
 	}
 	b.WriteString("# Query commands: arclint rules [selector] · arclint context <path>\n\n")
 	b.WriteString(runtimeLine(languages))
-	b.WriteString(scanBlock())
+	b.WriteString(scanBlock(languages))
 	b.WriteString(domain)
 	b.WriteString("extends:\n")
 	b.WriteString(extendsEntry(inst, "  "))

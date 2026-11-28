@@ -1,7 +1,7 @@
 GO      ?= go
 VERSION := $(shell cat cmd/arclint/VERSION)
 BIN     ?= ./arclint
-GRAMMARS := grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python
+GRAMMARS := grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python grammar_subset_rust
 
 .DEFAULT_GOAL := check
 

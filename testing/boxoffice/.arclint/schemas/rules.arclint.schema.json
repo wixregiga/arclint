@@ -1163,7 +1163,8 @@
             "enum": [
               "go",
               "ts",
-              "py"
+              "py",
+              "rs"
             ],
             "type": "string"
           },
@@ -1215,7 +1216,8 @@
         "enum": [
           "go",
           "ts",
-          "py"
+          "py",
+          "rs"
         ],
         "type": "string"
       },

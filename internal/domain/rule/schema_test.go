@@ -52,7 +52,7 @@ func TestSchemaPublishesDomainEnums(t *testing.T) {
 	}
 	assertStrings(t, "unknown_imports enum",
 		dig(t, doc, "properties", "scan", "properties", "unknown_imports", "enum"), wantUnknown)
-	targets := []string{"go", "ts", "py"}
+	targets := []string{"go", "ts", "py", "rs"}
 	assertStrings(t, "runtime enum",
 		dig(t, doc, "properties", "runtime", "items", "enum"), targets)
 	// One spelling of language targets across the format: coverage in a

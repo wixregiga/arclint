@@ -14,11 +14,12 @@ const (
 	LanguageGo         Language = "go"
 	LanguageTypeScript Language = "typescript"
 	LanguagePython     Language = "python"
+	LanguageRust       Language = "rust"
 )
 
 // Languages returns the supported set in stable order.
 func Languages() []Language {
-	return []Language{LanguageGo, LanguageTypeScript, LanguagePython}
+	return []Language{LanguageGo, LanguageTypeScript, LanguagePython, LanguageRust}
 }
 
 // Valid reports whether the value is a supported language.
@@ -32,7 +33,7 @@ func (l Language) Valid() bool {
 }
 
 // RuntimeTarget is the spelling a ruleset uses for the Language under
-// runtime and under a Pattern's coverage: go, ts, py.
+// runtime and under a Pattern's coverage: go, ts, py, rs.
 func (l Language) RuntimeTarget() string {
 	switch l {
 	case LanguageGo:
@@ -41,13 +42,15 @@ func (l Language) RuntimeTarget() string {
 		return "ts"
 	case LanguagePython:
 		return "py"
+	case LanguageRust:
+		return "rs"
 	}
 	return ""
 }
 
 // LanguageOf maps a repo-relative file path to the Programming Language
 // whose facts describe it, or "" for files no language owns. Go owns
-// .go, TypeScript owns .ts and .tsx, Python owns .py.
+// .go, TypeScript owns .ts and .tsx, Python owns .py, and Rust owns .rs.
 func LanguageOf(path string) Language {
 	switch {
 	case strings.HasSuffix(path, ".go"):
@@ -56,6 +59,8 @@ func LanguageOf(path string) Language {
 		return LanguageTypeScript
 	case strings.HasSuffix(path, ".py"):
 		return LanguagePython
+	case strings.HasSuffix(path, ".rs"):
+		return LanguageRust
 	default:
 		return ""
 	}
@@ -260,7 +265,7 @@ func (e Enforcement) IsZero() bool { return e.evidence == "" }
 func BuiltinEnforcement(t Type) Enforcement {
 	switch t {
 	case TypeConsumes, TypeLayers, TypeProtected, TypeIndependence, TypeAcyclic:
-		e, _ := NewEnforcement([]Language{LanguageGo, LanguageTypeScript, LanguagePython},
+		e, _ := NewEnforcement([]Language{LanguageGo, LanguageTypeScript, LanguagePython, LanguageRust},
 			[]Fact{FactImports},
 			"static import classification against the zone and dependency manifests",
 			AssuranceExact, nil, true)

@@ -35,6 +35,7 @@ import (
 	"github.com/wixregiga/arclint/internal/infrastructure/filechange"
 	golangfacts "github.com/wixregiga/arclint/internal/infrastructure/language/golang"
 	pythonfacts "github.com/wixregiga/arclint/internal/infrastructure/language/python"
+	rustfacts "github.com/wixregiga/arclint/internal/infrastructure/language/rust"
 	typescriptfacts "github.com/wixregiga/arclint/internal/infrastructure/language/typescript"
 	filesystemobservation "github.com/wixregiga/arclint/internal/infrastructure/observation/filesystem"
 	embeddedpattern "github.com/wixregiga/arclint/internal/infrastructure/pattern/embedded"
@@ -137,7 +138,7 @@ func run(args []string) int {
 		return configError(err)
 	}
 	observations, err := filesystemobservation.NewSource(root,
-		golangfacts.NewProducer(), typescriptfacts.NewProducer(), pythonfacts.NewProducer())
+		golangfacts.NewProducer(), typescriptfacts.NewProducer(), pythonfacts.NewProducer(), rustfacts.NewProducer())
 	if err != nil {
 		return configError(err)
 	}
@@ -228,7 +229,7 @@ func run(args []string) int {
 		return configError(err)
 	}
 	ruleTests, err := application.NewRunRuleTests(repository, ruletest.NewSource(root),
-		ruletest.NewObserver(golangfacts.NewProducer(), typescriptfacts.NewProducer(), pythonfacts.NewProducer()),
+		ruletest.NewObserver(golangfacts.NewProducer(), typescriptfacts.NewProducer(), pythonfacts.NewProducer(), rustfacts.NewProducer()),
 		extensions, domainRecordingParser{}, yamlrule.RecordingParser{})
 	if err != nil {
 		return configError(err)

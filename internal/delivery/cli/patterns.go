@@ -109,7 +109,7 @@ func NewPatternsCommand(commands PatternCommands, render Renderer) Command {
 				Example: "  arclint patterns install vertical\n  arclint patterns install acme/layers --languages go,ts",
 				Flags: []Flag{
 					registryFlag,
-					{Name: flagLanguages, Doc: "comma-separated runtime targets written when " + rule.RulesetFileName + " is created: go, ts, py (default: the Pattern's coverage)", Complete: completeLanguages},
+					{Name: flagLanguages, Doc: "comma-separated runtime targets written when " + rule.RulesetFileName + " is created: go, ts, py, rs (default: the Pattern's coverage)", Complete: completeLanguages},
 				},
 				MaxArgs:      1,
 				CompleteArgs: completePatternSelections(commands.List),

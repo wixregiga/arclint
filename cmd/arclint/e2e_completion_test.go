@@ -91,7 +91,7 @@ func TestCompletionListsInitLanguages(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("__complete init --languages %q: exit %d\nstderr: %s", tc.toComplete, code, stderr)
 		}
-		for _, language := range []string{"go", "ts", "py"} {
+		for _, language := range []string{"go", "ts", "py", "rs"} {
 			if want := tc.wantPrefix + language; !containsLine(stdout, want) {
 				t.Errorf("--languages completion misses %q\n%s", want, stdout)
 			}
