@@ -251,7 +251,8 @@ facts:
       and the syntactic signature of functions and methods. Go emits
       struct, interface, type, func, method, field, const, and var;
       TypeScript emits class, interface, type, enum, func, method, field,
-      const, and var; Python emits class, method, and func only.
+      const, and var; Python emits class, method, and func only; Rust emits
+      struct, enum, interface, type, func, method, field, const, and var.
     languages: all
   calls:
     definition: "The per-file call view: callee identifier, line, and enclosing function, parser-exact and unresolved."
@@ -829,7 +830,7 @@ building_blocks:
       section: invariants
       note: A map from key to statement, or to the statement and verified_by when tests verify it, recorded under the aggregate or value object that owns it; the owner is the nesting, never a reference.
       properties:
-        - {name: key, required: true, definition: "The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python."}
+        - {name: key, required: true, definition: "The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python and Rust."}
         - {name: statement, required: true, definition: "The rule in the ubiquitous language, as a domain expert would state it."}
         - name: verified_by
           required: false
@@ -880,7 +881,7 @@ building_blocks:
           - {work: evans2015, page: 22, section: Assertions}
         enforcement: {by: loader, languages: all}
       - id: invariant/verifying-tests-declared
-        statement: "Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof."
+        statement: "Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof."
         sources:
           - {work: evans2015, page: 22, section: Assertions}
         enforcement:
@@ -963,7 +964,7 @@ building_blocks:
           - {work: evans2015, page: 22, section: Assertions}
         enforcement: {by: loader, languages: all}
       - id: assertion/verifying-tests-declared
-        statement: "Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof."
+        statement: "Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof."
         sources:
           - {work: evans2015, page: 22, section: Assertions}
         enforcement:
@@ -1003,7 +1004,7 @@ building_blocks:
         - {name: definition, required: true, definition: "The criteria it states, in the ubiquitous language."}
     invariants:
       - id: specification/satisfaction-method
-        statement: A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, or satisfied_by).
+        statement: A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by).
         sources:
           - {work: evans-fowler-1997, page: 2}
         enforcement: {by: domain, facts: [file_tree, declarations], languages: all}
@@ -1065,7 +1066,7 @@ building_blocks:
         - {work: vernon-iddd-sample-pages, page: 347, section: Aggregates}
     records:
       section: aggregates
-      note: "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, the file in TypeScript and Python."
+      note: "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, the crate directory in Rust, the file in TypeScript and Python."
       properties:
         - {name: name, required: true, definition: "The aggregate's name, which is the name of its root entity and of the root's type in the code; the map key."}
         - {name: definition, required: true, definition: What the aggregate is and what changes together inside it.}
@@ -1105,7 +1106,7 @@ building_blocks:
           - {work: vernon-iddd-sample-pages, page: 353, section: "Rule: Model True Invariants in Consistency Boundaries"}
         enforcement: {by: domain, languages: all, severity: warning}
       - id: aggregate/root-declared
-        statement: The root is one declared type spelled with the aggregate's name in the language's type case, found in the context's code; a type that can carry behaviour (a struct or named type in Go, a class in TypeScript and Python) is the root ahead of an interface or alias of the same name, two such declarations with nothing to choose between them are a finding, and none is a finding at the recording.
+        statement: The root is one declared type spelled with the aggregate's name in the language's type case, found in the context's code; a type that can carry behaviour (a struct or named type in Go, a struct, enum, or named type in Rust, a class in TypeScript and Python) is the root ahead of an interface or alias of the same name, two such declarations with nothing to choose between them are a finding, and none is a finding at the recording.
         sources:
           - {work: evans2015, page: 16, section: Aggregates}
           - {work: evans2015, page: 4, section: Ubiquitous Language}

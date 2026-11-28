@@ -22,8 +22,8 @@ func (d locDecl) declaredBy(ref Reference) bool {
 }
 
 // owns reports whether a member declared in file f under owner belongs
-// to the located type: in Go a method or field belongs to the type of
-// its name in the same package, elsewhere to the class of its name in
+// to the located type: in Go and Rust a method or field belongs to the type of
+// its name in the same package/crate directory, elsewhere to the class of its name in
 // the same file. A member never belongs to a type of another language,
 // even one of the same name in the same directory, and in Go never to
 // a type of another package in the same directory, such as an external
@@ -32,7 +32,7 @@ func (d locDecl) owns(f fileFacts, owner string) bool {
 	if owner != d.decl.Name || f.lang != d.file.lang {
 		return false
 	}
-	if f.lang == rule.LanguageGo {
+	if f.lang == rule.LanguageGo || f.lang == rule.LanguageRust {
 		return samePackage(f, d.file)
 	}
 	return f.path == d.file.path
@@ -138,10 +138,10 @@ func (idx contractIndex) sourceGaps() []fileGap {
 
 // mayHoldMembersOf reports whether a file whose facts a check cannot
 // read could declare members of one of the types: the type's own file,
-// and in Go any file of its package.
+// and in Go or Rust any file of its directory/crate.
 func mayHoldMembersOf(gap fileGap, types []locDecl) bool {
 	for _, t := range types {
-		if gap.path == t.file.path || t.file.lang == rule.LanguageGo && path.Dir(gap.path) == path.Dir(t.file.path) {
+		if gap.path == t.file.path || (t.file.lang == rule.LanguageGo || t.file.lang == rule.LanguageRust) && path.Dir(gap.path) == path.Dir(t.file.path) {
 			return true
 		}
 	}

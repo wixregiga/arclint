@@ -109,8 +109,9 @@ func TestIsCollection(t *testing.T) {
 		"[]Order": true, "[]*Order": true, "map[string]Order": true, "...Order": true,
 		"Order[]": true, "Array<Order>": true, "ReadonlyArray<Order>": true, "Map<string, Order>": true,
 		"list[Order]": true, "dict[str, Order]": true, "Sequence[Order]": true, "readonly Order[]": true,
-		"Order": false, "*Order": false, "Promise<Order>": false, "Result<Order, Error>": false,
-		"Optional[Order]": false, "Order | undefined": false, "\"Order\"": false, "": false,
+		"Vec<Order>": true, "std::vec::Vec<Order>": true, "HashMap<String, Order>": true, "&[Order]": true, "&'a mut [Order]": true,
+		"Order": false, "*Order": false, "&Order": false, "&mut Order": false, "Promise<Order>": false, "Result<Order, Error>": false, "Result<Vec<Order>, Error>": false,
+		"Optional[Order]": false, "Option<Order>": false, "Order | undefined": false, "\"Order\"": false, "": false,
 	}
 	for text, want := range cases {
 		if got := isCollection(text); got != want {
@@ -132,6 +133,8 @@ func TestIsConstructor(t *testing.T) {
 		{"constructor", Declaration{Kind: "method", Owner: "Money", Name: "constructor"}, true},
 		{"__init__", Declaration{Kind: "method", Owner: "Money", Name: "__init__"}, true},
 		{"static from", Declaration{Kind: "method", Owner: "Money", Name: "fromCents", Results: []string{"Money"}}, true},
+		{"rust new Self", Declaration{Kind: "method", Owner: "Money", Name: "new", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust new Vec<Self>", Declaration{Kind: "method", Owner: "Money", Name: "new_list", Results: []string{"Vec<Self>"}}, false},
 		{"classmethod parse", Declaration{Kind: "method", Owner: "Money", Name: "parse", Results: []string{"\"Money\""}}, true},
 		{"Clone", Declaration{Kind: "method", Owner: "Money", Name: "Clone", Results: []string{"Money"}}, false},
 		{"from without result", Declaration{Kind: "method", Owner: "Money", Name: "fromCents"}, false},
@@ -157,8 +160,9 @@ func TestIsTestFile(t *testing.T) {
 	cases := map[string]bool{
 		"internal/order/order_test.go": true, "src/order.test.ts": true, "src/order.spec.tsx": true,
 		"tests/test_order.py": true, "tests/order_test.py": true, "tests/conftest.py": true,
+		"src/order_test.rs": true, "src/test_order.rs": true, "tests/order.rs": true, "crates/billing/tests/order.rs": true,
 		"internal/order/order.go": false, "src/order.ts": false, "src/testing/order.ts": false,
-		"src/order.py": false, "internal/order/contest.go": false,
+		"src/order.py": false, "src/order.rs": false, "internal/order/contest.go": false,
 	}
 	for p, want := range cases {
 		if got := isTestFile(p); got != want {

@@ -98,6 +98,7 @@ func (f Facts) FactsFor(path string) (LanguageFacts, bool) {
 		facts.Imports = append([]Import(nil), f.source.observations.facts[path].Imports...)
 	}
 	facts.Declarations = nil
+	facts.DeclaredTests = nil
 	if facts.Supports(rule.FactDeclarations) {
 		facts.Declarations = copyDeclarations(f.source.observations.facts[path].Declarations, facts.FieldTypesAvailable)
 	}
@@ -207,14 +208,28 @@ func (f Facts) namedTest(path string) (facts LanguageFacts, present, readable bo
 	facts = f.source.observations.named[path]
 	facts.ImportsAvailable = f.required[rule.FactImports] && facts.ImportsAvailable
 	facts.DeclarationsAvailable = f.required[rule.FactDeclarations] && facts.DeclarationsAvailable
-	facts.Imports, facts.Declarations = nil, nil
+	facts.Imports, facts.Declarations, facts.DeclaredTests = nil, nil, nil
 	if facts.Supports(rule.FactImports) {
 		facts.Imports = append([]Import(nil), f.source.observations.named[path].Imports...)
 	}
 	if facts.Supports(rule.FactDeclarations) {
 		facts.Declarations = copyDeclarations(f.source.observations.named[path].Declarations, false)
+		facts.DeclaredTests = append([]DeclaredTest(nil), f.source.observations.named[path].DeclaredTests...)
 	}
 	return facts, true, true
+}
+
+// declaredTestsFor exposes inline test declarations of a selected source
+// file strictly for verified_by checks; FactsFor clears DeclaredTests.
+func (f Facts) declaredTestsFor(path string) []DeclaredTest {
+	if !f.Contains(path) || !f.required[rule.FactDeclarations] {
+		return nil
+	}
+	facts, ok := f.source.observations.facts[path]
+	if !ok || !facts.Supports(rule.FactDeclarations) {
+		return nil
+	}
+	return append([]DeclaredTest(nil), facts.DeclaredTests...)
 }
 
 // readNamedTest lends the content of a test file the walk left out

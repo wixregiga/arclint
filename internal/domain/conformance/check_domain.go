@@ -16,6 +16,7 @@ const (
 	declKindFunc      = "func"
 	declKindMethod    = "method"
 	declKindStruct    = "struct"
+	declKindEnum      = "enum"
 	declKindClass     = "class"
 	declKindType      = "type"
 	declKindInterface = "interface"
@@ -410,6 +411,8 @@ func carriesBehaviour(d locDecl) bool {
 	switch d.file.lang {
 	case rule.LanguageGo:
 		return d.decl.Kind == declKindStruct || d.decl.Kind == declKindType
+	case rule.LanguageRust:
+		return d.decl.Kind == declKindStruct || d.decl.Kind == declKindEnum || d.decl.Kind == declKindType
 	case rule.LanguageTypeScript, rule.LanguagePython:
 		return d.decl.Kind == declKindClass
 	default:
@@ -663,7 +666,7 @@ func methodCase(lang rule.Language) string {
 	switch lang {
 	case rule.LanguageTypeScript:
 		return "camelCase"
-	case rule.LanguagePython:
+	case rule.LanguagePython, rule.LanguageRust:
 		return "snake_case"
 	default:
 		return "PascalCase"
@@ -683,7 +686,7 @@ func methodNameFor(term string, lang rule.Language) (string, error) {
 // methodSpelled reports whether a declared method name spells a
 // recorded key in the method case of one language: the same words, in
 // the shape that language spells a method (PascalCase in Go, camelCase
-// in TypeScript, snake_case in Python). Initialisms keep their own
+// in TypeScript, snake_case in Python and Rust). Initialisms keep their own
 // capitals, so UniqueQualifiedID and UniqueQualifiedId both spell
 // unique-qualified-id in Go, while publishedFrozen spells nothing there.
 func methodSpelled(declared, key string, lang rule.Language) bool {
@@ -692,7 +695,7 @@ func methodSpelled(declared, key string, lang rule.Language) bool {
 	}
 	first := []rune(declared)[0]
 	switch lang {
-	case rule.LanguagePython:
+	case rule.LanguagePython, rule.LanguageRust:
 		return strings.ToLower(declared) == declared
 	case rule.LanguageTypeScript:
 		return unicode.IsLower(first) && !strings.ContainsAny(declared, "_-")
@@ -856,7 +859,7 @@ func (f fileFacts) spellsType(declared, term string) bool {
 
 func isTypeKind(kind string) bool {
 	switch kind {
-	case declKindStruct, declKindClass, declKindType, declKindInterface:
+	case declKindStruct, declKindEnum, declKindClass, declKindType, declKindInterface:
 		return true
 	}
 	return false
@@ -947,7 +950,10 @@ func isTestFile(p string) bool {
 		strings.HasSuffix(base, ".test.tsx"), strings.HasSuffix(base, ".spec.tsx"),
 		strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".spec.js"),
 		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
-		strings.HasSuffix(base, "_test.py"), base == "conftest.py":
+		strings.HasSuffix(base, "_test.py"), base == "conftest.py",
+		strings.HasSuffix(base, "_test.rs"),
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".rs"),
+		strings.HasSuffix(p, ".rs") && (strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")):
 		return true
 	}
 	return false
@@ -966,7 +972,7 @@ func isConstructor(d Declaration, typeName string) bool {
 		if d.Name == classConstructor || d.Name == pyInit {
 			return true
 		}
-		return startsWithWord(d.Name, constructorWords...) && returnsType(d.Results, typeName)
+		return startsWithWord(d.Name, constructorWords...) && (returnsType(d.Results, typeName) || returnsType(d.Results, "Self"))
 	case declKindFunc:
 		return returnsType(d.Results, typeName)
 	}
@@ -993,6 +999,8 @@ var collectionHeads = map[string]bool{
 	"list": true, "dict": true, "set": true, "tuple": true, "frozenset": true,
 	"List": true, "Dict": true, "Tuple": true, "FrozenSet": true, "Sequence": true, "Mapping": true,
 	"Collection": true, "Deque": true, "deque": true,
+	"Vec": true, "VecDeque": true, "LinkedList": true, "BinaryHeap": true,
+	"HashMap": true, "BTreeMap": true, "HashSet": true, "BTreeSet": true,
 }
 
 // isCollection reports a result text that is a slice, a sized array, a
@@ -1000,18 +1008,35 @@ var collectionHeads = map[string]bool{
 // languages.
 func isCollection(text string) bool {
 	t := strings.TrimSpace(text)
+	for strings.HasPrefix(t, "&") {
+		t = strings.TrimSpace(strings.TrimPrefix(t, "&"))
+		if strings.HasPrefix(t, "'") {
+			if i := strings.IndexAny(t, " \t"); i >= 0 {
+				t = strings.TrimSpace(t[i+1:])
+			} else {
+				return false
+			}
+		}
+		if strings.HasPrefix(t, "mut") && (len(t) == 3 || unicode.IsSpace(rune(t[3])) || t[3] == '[') {
+			t = strings.TrimSpace(t[3:])
+		}
+	}
 	if strings.HasPrefix(t, "[") || strings.HasPrefix(t, "map[") || strings.HasPrefix(t, "...") || strings.HasSuffix(t, "[]") {
 		return true
 	}
-	toks := identifierTokens(t)
-	if len(toks) == 0 {
+	idx := strings.IndexAny(t, "<[")
+	if idx < 0 {
 		return false
 	}
-	head := toks[0]
-	if head == "readonly" && len(toks) > 1 {
-		head = toks[1]
+	toks := identifierTokens(t[:idx])
+	var head string
+	for i := len(toks) - 1; i >= 0; i-- {
+		if toks[i] != "." {
+			head = toks[i]
+			break
+		}
 	}
-	return collectionHeads[head] && (strings.Contains(t, "<") || strings.Contains(t, "["))
+	return head != "" && collectionHeads[head]
 }
 
 // mentionsType reports whether a type text names a type as a whole
@@ -1138,7 +1163,9 @@ func hasErrorResult(results []string, lang rule.Language) bool {
 				return true
 			}
 		case rule.LanguageRust:
-			return false
+			if strings.Contains(r, "Result") || strings.Contains(r, "Error") {
+				return true
+			}
 		}
 	}
 	return false
@@ -1564,7 +1591,7 @@ func checkSpecificationSatisfaction(r rule.Rule, subject rule.Subject, cc contex
 	for _, s := range cc.ctx.Specifications {
 		loc := cc.terms[s.Name]
 		more, err := cc.locationViolations(r, subject, "specification", s.Name, s.Line, loc, "type",
-			fmt.Sprintf("declare a type %s carrying SatisfiedBy, satisfiedBy, or satisfied_by", s.Name))
+			fmt.Sprintf("declare a type %s carrying SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by", s.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -1578,7 +1605,7 @@ func checkSpecificationSatisfaction(r rule.Rule, subject rule.Subject, cc contex
 		}
 		v, err := newViolation(r, subject, decl.file.path, decl.decl.StartLine,
 			fmt.Sprintf("specification %s declares no satisfaction method", s.Name),
-			fmt.Sprintf("declare SatisfiedBy, satisfiedBy, or satisfied_by on %s", decl.decl.Name))
+			fmt.Sprintf("declare SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by on %s", decl.decl.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -1600,7 +1627,7 @@ func hasSatisfaction(idx contractIndex, typeName string) bool {
 // satisfaction method in any published language.
 func isSatisfaction(name string) bool {
 	switch name {
-	case "SatisfiedBy", "satisfiedBy", "satisfied_by":
+	case "SatisfiedBy", "satisfiedBy", "satisfied_by", "is_satisfied_by":
 		return true
 	}
 	return false
@@ -1644,7 +1671,7 @@ func checkAggregateRootDeclared(r rule.Rule, subject rule.Subject, cc contextCod
 		}
 		v, err := newViolation(r, subject, file, line,
 			fmt.Sprintf("aggregate %s of context %s has no root: no type %s is declared in %s", agg.Name, cc.ctx.Name, agg.Name, cc.searched()),
-			fmt.Sprintf("declare the root type %s (a struct in Go, a class in TypeScript or Python)", agg.Name))
+			fmt.Sprintf("declare the root type %s (a struct in Go, a struct or enum in Rust, a class in TypeScript or Python)", agg.Name))
 		if err != nil {
 			return nil, err
 		}

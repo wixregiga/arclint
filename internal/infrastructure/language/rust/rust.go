@@ -1,8 +1,8 @@
 // Package rust produces normalized Language Facts for Rust:
-// tree-sitter-rust AST import extraction (use trees, extern crate, mod
-// declarations, and unshadowed root-qualified paths, omitting #[cfg(test)]
-// blocks), a built-in stdlib root table, and Cargo.toml workspace/crate
-// classification.
+// tree-sitter-rust AST import, declaration, call, and inline #[test]
+// extraction (omitting #[cfg(test)] scopes from production facts), a
+// built-in stdlib root table, Cargo.toml workspace/crate classification,
+// and static cross-file type and call resolution.
 package rust
 
 import (
@@ -27,12 +27,15 @@ func NewProducer() Producer { return Producer{} }
 func (Producer) Language() rule.Language { return rule.LanguageRust }
 
 // Facts analyzes every .rs file among the observed files, producing the
-// imports fact class using the embedded tree-sitter Rust grammar and Cargo
-// workspace manifests.
-func (Producer) Facts(root string, files []conformance.ObservedFile, _ []rule.Fact) (map[string]conformance.LanguageFacts, error) {
-	// Parse each .rs file once in parallel, then resolve module trees, pub use
-	// re-exports, and dependency classifications from the read-only parse map.
+// requested fact classes: imports always, declarations/calls/declared_tests
+// when requested, and static field/call resolution when asked.
+func (Producer) Facts(root string, files []conformance.ObservedFile, requested []rule.Fact) (map[string]conformance.LanguageFacts, error) {
+	wantDecls, wantCalls, wantResolved, wantFields := requestedFlags(requested)
+	needAST := wantDecls || wantCalls
+	needRes := wantResolved || wantFields
+
 	var parsedSync sync.Map
+	var declsSync sync.Map
 	analyzed := fanout.Analyze(files, analyzable, func() fanout.Analyzer {
 		ps := newParsers()
 		return func(rel string) conformance.LanguageFacts {
@@ -42,12 +45,16 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, _ []rule.Fa
 				facts.ParseFailure = fmt.Sprintf("read: %v", err)
 				return facts
 			}
-			pf := extractFile(ps, src)
+			pf := extractFile(ps, src, needAST || needRes)
 			if pf.parseError != "" {
 				facts.ParseFailure = pf.parseError
 				return facts
 			}
 			parsedSync.Store(rel, pf)
+			if needAST {
+				df := extractFileDeclFacts(pf, wantDecls, wantCalls)
+				declsSync.Store(rel, &df)
+			}
 			return facts
 		}
 	})
@@ -55,6 +62,12 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, _ []rule.Fa
 	parsed := make(map[string]parsedFile, len(analyzed))
 	parsedSync.Range(func(k, v any) bool {
 		parsed[k.(string)] = v.(parsedFile)
+		return true
+	})
+
+	decls := make(map[string]*fileDeclFacts, len(analyzed))
+	declsSync.Range(func(k, v any) bool {
+		decls[k.(string)] = v.(*fileDeclFacts)
 		return true
 	})
 
@@ -67,9 +80,42 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, _ []rule.Fa
 			continue
 		}
 		facts.Imports = classifyAll(res, rel, parsed[rel])
+		if df := decls[rel]; df != nil {
+			if wantDecls {
+				facts.DeclarationsAvailable = true
+				facts.Declarations = df.decls
+				facts.DeclaredTests = df.tests
+			}
+			if wantCalls {
+				facts.CallsAvailable = true
+				facts.Calls = df.calls
+			}
+		}
 		out[rel] = facts
 	}
+	if needRes {
+		resolveFacts(res, parsed, decls, out, wantFields, wantResolved)
+	}
 	return out, nil
+}
+
+func requestedFlags(requested []rule.Fact) (wantDecls, wantCalls, wantResolved, wantFields bool) {
+	for _, f := range requested {
+		switch f {
+		case rule.FactDeclarations:
+			wantDecls = true
+		case rule.FactCalls:
+			wantCalls = true
+		case rule.FactResolvedCalls:
+			wantResolved = true
+			wantCalls = true
+		case rule.FactFieldTypes:
+			wantFields = true
+			wantDecls = true
+		case rule.FactFileTree, rule.FactImports:
+		}
+	}
+	return wantDecls, wantCalls, wantResolved, wantFields
 }
 
 func analyzable(rel string) bool { return rule.LanguageOf(rel) == rule.LanguageRust }

@@ -1,0 +1,208 @@
+package rust
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/wixregiga/arclint/internal/domain/conformance"
+	"github.com/wixregiga/arclint/internal/domain/rule"
+)
+
+func findField(decls []conformance.Declaration, owner, name string) (conformance.Declaration, bool) {
+	for _, d := range decls {
+		if d.Kind == "field" && d.Owner == owner && d.Name == name {
+			return d, true
+		}
+	}
+	return conformance.Declaration{}, false
+}
+
+func findDecl(decls []conformance.Declaration, kind, owner, name string) (conformance.Declaration, bool) {
+	for _, d := range decls {
+		if d.Kind == kind && d.Owner == owner && d.Name == name {
+			return d, true
+		}
+	}
+	return conformance.Declaration{}, false
+}
+
+func findCall(calls []conformance.Call, owner, enclosing, callee string) (conformance.Call, bool) {
+	for _, c := range calls {
+		if c.EnclosingOwner == owner && c.Enclosing == enclosing && c.Callee == callee {
+			return c, true
+		}
+	}
+	return conformance.Call{}, false
+}
+
+func TestFieldTypesAndResolvedCalls(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod order;
+pub mod repo;
+pub mod service;
+`,
+		"src/order.rs": `pub struct OrderId(pub String);
+pub struct OrderLine(pub String);
+
+pub type AliasedId = OrderId;
+
+pub enum Status {
+    Draft,
+    Active(String),
+}
+
+pub struct Order<'a, T> {
+    pub id: &'a AliasedId,
+    opt_id: Option<OrderId>,
+    lines: Vec<OrderLine>,
+    callback: fn(OrderLine) -> bool,
+    status: Status,
+    extra: T,
+}
+
+impl<'a, T> Order<'a, T> {
+    pub fn create(id: &'a AliasedId, extra: T) -> Result<Self, String> {
+        let mut o = Self {
+            id,
+            opt_id: Some(OrderId("x".to_owned())),
+            lines: Vec::new(),
+            callback: always_ok,
+            status: Status::Active("go".to_owned()),
+            extra,
+        };
+        o.ensure_valid()?;
+        let _ = o.save_bad(crate::repo::OrderRepository::save);
+        Ok(o)
+    }
+
+    fn ensure_valid(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn call_repo(&self, repo: &dyn crate::repo::OrderRepository) -> Result<(), String> {
+        repo.save(self)
+    }
+
+    pub fn call_generic_repo<R>(&self, repo: &R) -> Result<(), String>
+    where
+        R: crate::repo::OrderRepository,
+    {
+        <R as crate::repo::OrderRepository>::save(repo, self)
+    }
+}
+
+fn always_ok(_: OrderLine) -> bool { true }
+`,
+		"src/repo.rs": `pub trait Store {
+    fn put(&self);
+}
+
+pub trait OrderRepository: Store {
+    fn save<T>(&self, order: &crate::order::Order<'_, T>) -> Result<(), String>;
+}
+`,
+		"src/service.rs": `use std::sync::Arc;
+use crate::order::OrderLine;
+use crate::repo::OrderRepository;
+
+pub struct AppService<R: OrderRepository> {
+    repo: Arc<dyn OrderRepository>,
+    generic_repo: R,
+    held_line: Option<OrderLine>,
+}
+
+impl<R: OrderRepository> AppService<R> {
+    pub fn execute(&self) {
+        self.repo.put();
+        self.generic_repo.put();
+    }
+}
+`,
+	})
+
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls, rule.FactFieldTypes)
+	ord := facts["src/order.rs"]
+	if !ord.FieldTypesAvailable || !ord.ResolvedCallsAvailable {
+		t.Fatalf("resolution flags missing: %+v", ord)
+	}
+
+	// Field id: &'a AliasedId -> follows ref + type alias to OrderId.
+	if f, ok := findField(ord.Declarations, "Order", "id"); !ok || !f.Type.Declares("src/order.rs", "OrderId") {
+		t.Errorf("Order.id Type = %+v, want OrderId in src/order.rs", f.Type)
+	}
+	// Field opt_id: Option<OrderId> -> unwraps Option in Type and Holds.
+	if f, ok := findField(ord.Declarations, "Order", "opt_id"); !ok || !f.Type.Declares("src/order.rs", "OrderId") {
+		t.Errorf("Order.opt_id Type = %+v, want OrderId", f.Type)
+	}
+	// Field lines: Vec<OrderLine> -> Type is std::Vec, Holds includes OrderLine.
+	if f, ok := findField(ord.Declarations, "Order", "lines"); !ok || f.Type.Name != "Vec" || len(f.Holds) < 2 || !f.Holds[1].Declares("src/order.rs", "OrderLine") {
+		t.Errorf("Order.lines Type/Holds = %+v / %+v", f.Type, f.Holds)
+	}
+	// Field callback: fn(OrderLine) -> bool -> Local, Holds must NOT include OrderLine.
+	if f, ok := findField(ord.Declarations, "Order", "callback"); !ok || f.Type.Resolution != conformance.ResolutionLocal || len(f.Holds) != 0 {
+		t.Errorf("Order.callback = %+v, want Local with empty Holds", f)
+	}
+	// Field extra: unconstrained type param T -> ResolutionUndetermined with non-empty Reason.
+	if f, ok := findField(ord.Declarations, "Order", "extra"); !ok || f.Type.Resolution != conformance.ResolutionUndetermined || f.Type.Reason == "" {
+		t.Errorf("Order.extra = %+v, want undetermined with reason", f)
+	}
+
+	// Method create returns Result<Self, String> -> Type unwraps Result + Self to Order.
+	if m, ok := findDecl(ord.Declarations, "method", "Order", "create"); !ok || !m.Type.Declares("src/order.rs", "Order") {
+		t.Errorf("Order::create Type = %+v, want Order", m.Type)
+	}
+	// Method ensure_valid returns Result<(), String> -> Local "()".
+	if m, ok := findDecl(ord.Declarations, "method", "Order", "ensure_valid"); !ok || m.Type.Resolution != conformance.ResolutionLocal {
+		t.Errorf("Order::ensure_valid Type = %+v, want Local", m.Type)
+	}
+
+	// Call o.ensure_valid() inside Order::create -> Target declared Order.ensure_valid, Receiver Order.
+	if c, ok := findCall(ord.Calls, "Order", "create", "ensure_valid"); !ok || !c.Target.Declares("src/order.rs", "Order") || c.Target.Name != "ensure_valid" || !c.Receiver.Declares("src/order.rs", "Order") {
+		t.Errorf("o.ensure_valid() = %+v", c)
+	}
+	// Call Status::Active(...) -> enum variant resolves to Status.
+	if c, ok := findCall(ord.Calls, "Order", "create", "Active"); !ok || !c.Target.Declares("src/order.rs", "Status") {
+		t.Errorf("Status::Active = %+v", c)
+	}
+	// Call repo.save(...) in Order::call_repo -> Target & Receiver reach OrderRepository.
+	if c, ok := findCall(ord.Calls, "Order", "call_repo", "save"); !ok || !c.Target.Declares("src/repo.rs", "OrderRepository") || !c.Receiver.Declares("src/repo.rs", "OrderRepository") {
+		t.Errorf("repo.save = %+v", c)
+	}
+	// Qualified <R as OrderRepository>::save -> Target reaches OrderRepository.save.
+	if c, ok := findCall(ord.Calls, "Order", "call_generic_repo", "save"); !ok || !c.Target.Declares("src/repo.rs", "OrderRepository") {
+		t.Errorf("<R as OrderRepository>::save = %+v", c)
+	}
+
+	svc := facts["src/service.rs"]
+	// AppService.repo (Arc<dyn OrderRepository>) -> Holds reaches OrderRepository.
+	if f, ok := findField(svc.Declarations, "AppService", "repo"); !ok || len(f.Holds) == 0 || !f.Holds[0].Declares("src/repo.rs", "OrderRepository") {
+		t.Errorf("AppService.repo = %+v, want OrderRepository", f)
+	}
+	// Promoted supertrait call self.repo.put() and self.generic_repo.put() -> Receiver OrderRepository, Target Store.put.
+	for _, callee := range []string{"put"} {
+		found := 0
+		for _, c := range svc.Calls {
+			if c.Callee == callee && c.Receiver.Declares("src/repo.rs", "OrderRepository") && c.Target.Declares("src/repo.rs", "Store") {
+				found++
+			}
+		}
+		if found != 2 {
+			t.Errorf("supertrait put calls resolved = %d, want 2; calls=%+v", found, svc.Calls)
+		}
+	}
+
+	// Ensure a parse failure reports ParseFailure honestly without claiming FieldTypesAvailable.
+	badRoot, badFiles := writeFiles(t, map[string]string{
+		"src/broken.rs": `pub struct Broken {`,
+	})
+	badFacts := produceFacts(t, badRoot, badFiles, rule.FactDeclarations, rule.FactFieldTypes, rule.FactResolvedCalls)
+	bf := badFacts["src/broken.rs"]
+	if bf.ParseFailure == "" || bf.DeclarationsAvailable || bf.FieldTypesAvailable || !strings.Contains(bf.ParseFailure, "syntax error") {
+		t.Errorf("broken parse facts = %+v", bf)
+	}
+}

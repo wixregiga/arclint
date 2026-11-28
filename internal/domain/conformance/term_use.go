@@ -248,7 +248,7 @@ func writtenResult(fn, decl locDecl) (string, bool) {
 		return "", false
 	}
 	beside := fn.file.path == decl.file.path
-	if fn.file.lang == rule.LanguageGo {
+	if fn.file.lang == rule.LanguageGo || fn.file.lang == rule.LanguageRust {
 		beside = samePackage(fn.file, decl.file)
 	}
 	if !beside {

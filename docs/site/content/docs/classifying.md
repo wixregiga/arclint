@@ -30,7 +30,7 @@ A consistency rule that must hold whenever the objects it constrains can be obse
 
 | Property | Required | Meaning |
 |---|---|---|
-| `key` | yes | The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python. |
+| `key` | yes | The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python and Rust. |
 | `statement` | yes | The rule in the ubiquitous language, as a domain expert would state it. |
 | `verified_by` | no | The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name, as in internal/order/order_test.go:TestLinesFrozen. The check reads that each test exists, not what it proves. [[1]](#ref-1) |
 
@@ -41,7 +41,7 @@ A consistency rule that must hold whenever the objects it constrains can be obse
 | `invariant/key-names-the-rule` | An invariant's key names the rule it protects, in the ubiquitous language; a key that names only the act of checking (validate, check, verify, is-valid, check-rules, ensure, assert, guard) is rejected, because a name that describes the means says nothing about the effect. [[9]](#ref-9)[[10]](#ref-10) | when the domain file loads |
 | `invariant/enforced-at-every-mutation` | Every constructor and every command of the root calls the ensure method of the aggregate's invariant, so the invariant is evaluated at the completion of every state-mutating operation and a violation fails the operation; a root with no constructor has no door at which to enforce it. ArcLint's own convention, which no cited source states: "calls the ensure method of the aggregate's invariant". [[8]](#ref-8)[[11]](#ref-11) | by `arclint check` |
 | `invariant/verified-by-names-tests` | Every entry of an invariant's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[1]](#ref-1) | when the domain file loads |
-| `invariant/verifying-tests-declared` | Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
+| `invariant/verifying-tests-declared` | Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
 
 - **Fundamental.** Model true invariants in consistency boundaries; a rule that can tolerate a delay is not an invariant of the aggregate and belongs to eventual consistency outside it. [[8]](#ref-8)[[5]](#ref-5)[[6]](#ref-6)
 - Report a refused operation under the name of the rule that refused it, so that the interface tells which rule failed without a trace through the implementation. [[9]](#ref-9)
@@ -66,7 +66,7 @@ A stated post-condition of an operation or invariant of a class or aggregate, ma
 | `assertion/owned-by-an-aggregate-or-service` | An assertion is recorded under one aggregate or one domain service; an assertion under a value object, a member entity, or nothing is rejected. [[1]](#ref-1) | when the domain file loads |
 | `assertion/checked-by-its-operation` | The owner of an assertion, the aggregate's root or the domain service, declares both the operation the assertion names and the checking method (assert followed by the key in the language's method case), and the operation calls the checking method. ArcLint's own convention, which no cited source states: "the checking method (assert followed by the key in the language's method case)". [[14]](#ref-14)[[1]](#ref-1) | by `arclint check` |
 | `assertion/verified-by-names-tests` | Every entry of an assertion's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[1]](#ref-1) | when the domain file loads |
-| `assertion/verifying-tests-declared` | Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
+| `assertion/verifying-tests-declared` | Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
 
 - **Fundamental.** State post-conditions of operations and invariants of classes and aggregates explicitly; where they cannot be coded directly, write automated unit tests for them. [[1]](#ref-1)
 - Seek models with coherent sets of concepts that lead a developer to infer the intended assertions. [[1]](#ref-1)[[15]](#ref-15)
@@ -84,7 +84,7 @@ A predicate-like value object that tells whether a candidate object matches some
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `specification/satisfaction-method` | A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, or satisfied_by). [[16]](#ref-16) | by `arclint check` |
+| `specification/satisfaction-method` | A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by). [[16]](#ref-16) | by `arclint check` |
 
 ## Behavior: which operation carries it
 

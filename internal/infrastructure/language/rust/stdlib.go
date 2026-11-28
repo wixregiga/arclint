@@ -7,7 +7,7 @@ var rustStdlibRoots = map[string]bool{
 	"core":       true,
 	"alloc":      true,
 	"proc_macro": true,
-	"test":       true,
+	kwTest:       true,
 }
 
 // isStdlibRoot reports whether a crate root name belongs to the Rust

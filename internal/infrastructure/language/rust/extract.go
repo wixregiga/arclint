@@ -22,6 +22,7 @@ const (
 	kwCrate = "crate"
 	kwSelf  = "self"
 	kwSuper = "super"
+	kwTest  = "test"
 
 	nodeInnerAttributeItem   = "inner_attribute_item"
 	nodeScopedIdentifier     = "scoped_identifier"
@@ -30,6 +31,9 @@ const (
 	nodeIdentifier           = "identifier"
 	nodeTypeIdentifier       = "type_identifier"
 	nodeAttribute            = "attribute"
+	nodeBlock                = "block"
+	nodeMutPattern           = "mut_pattern"
+	nodeTupleStructPattern   = "tuple_struct_pattern"
 )
 
 type rawImport struct {
@@ -51,6 +55,10 @@ type parsedFile struct {
 	externs    []rawImport
 	qualified  []rawImport
 	parseError string
+	testOnly   bool
+	src        []byte
+	lang       *gotreesitter.Language
+	root       *gotreesitter.Node
 }
 
 // parsers caches one tree-sitter Rust parser per worker goroutine.
@@ -97,7 +105,7 @@ func rustLanguage() (*gotreesitter.Language, error) {
 // extractFile parses one Rust source file strictly and extracts raw
 // module, use, extern-crate, and inline qualified-path occurrences,
 // omitting #[cfg(test)] items and inner #![cfg(test)] scopes.
-func extractFile(ps *parsers, src []byte) parsedFile {
+func extractFile(ps *parsers, src []byte, keepAST bool) parsedFile {
 	parser, err := ps.forRust()
 	if err != nil {
 		return parsedFile{parseError: err.Error()}
@@ -113,9 +121,16 @@ func extractFile(ps *parsers, src []byte) parsedFile {
 	}
 	ex := &extractor{lang: lang, src: src}
 	if hasInnerCfgTest(root, lang, src) {
-		return parsedFile{}
+		out := parsedFile{testOnly: true}
+		if keepAST {
+			out.src, out.lang, out.root = src, lang, root
+		}
+		return out
 	}
 	ex.walkContainer(root, newLexicalScope(nil), nil)
+	if keepAST {
+		ex.out.src, ex.out.lang, ex.out.root = src, lang, root
+	}
 	return ex.out
 }
 
@@ -282,7 +297,7 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 	case "mod_item":
 		e.visitModItem(n, inlineMod, modPathAttr)
 		return
-	case "block":
+	case nodeBlock:
 		e.walkContainer(n, newLexicalScope(scope), inlineMod)
 		return
 	case "function_item":
@@ -445,14 +460,14 @@ func (e *extractor) seedPatternBindings(n *gotreesitter.Node, scope *lexicalScop
 	switch n.Type(e.lang) {
 	case nodeIdentifier:
 		scope.add(n.Text(e.src))
-	case "mut_pattern", "ref_pattern", "reference_pattern", "tuple_pattern",
-		"slice_pattern", "or_pattern", "captured_pattern", "tuple_struct_pattern", "struct_pattern":
+	case nodeMutPattern, "ref_pattern", "reference_pattern", "tuple_pattern",
+		"slice_pattern", "or_pattern", "captured_pattern", nodeTupleStructPattern, "struct_pattern":
 		for i := 0; i < n.NamedChildCount(); i++ {
 			c := n.NamedChild(i)
 			if n.Type(e.lang) == "struct_pattern" && c == n.ChildByFieldName("type", e.lang) {
 				continue
 			}
-			if n.Type(e.lang) == "tuple_struct_pattern" && c == n.ChildByFieldName("type", e.lang) {
+			if n.Type(e.lang) == nodeTupleStructPattern && c == n.ChildByFieldName("type", e.lang) {
 				continue
 			}
 			e.seedPatternBindings(c, scope)
@@ -833,7 +848,7 @@ func evalCfgTokenTreeIsTest(tt *gotreesitter.Node, lang *gotreesitter.Language, 
 
 func evalCfgClauseIsTest(nodes []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
 	if len(nodes) == 1 && nodes[0].Type(lang) == nodeIdentifier {
-		return nodes[0].Text(src) == "test"
+		return nodes[0].Text(src) == kwTest
 	}
 	if len(nodes) == 2 && nodes[0].Type(lang) == nodeIdentifier && nodes[1].Type(lang) == nodeTokenTree {
 		op := nodes[0].Text(src)

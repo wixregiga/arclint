@@ -146,7 +146,7 @@ func TestVerifyingTestsAreDeclared(t *testing.T) {
 		{pyTest + ":test_caps_at_total", "test_caps_at_total is a method of TestDiscounter; name it TestDiscounter.test_caps_at_total"},
 		{pyTest + ":TestOther.test_caps_at_total", "declares no test TestOther.test_caps_at_total"},
 		{tsTest + ":rounds down", `but the name "rounds down" is not written in ` + tsTest},
-		{"docs/discounter.md:never exceeds", "which is not a Go, Python or TypeScript file"},
+		{"docs/discounter.md:never exceeds", "which is not a Go, Python, Rust or TypeScript file"},
 	} {
 		outcome, got := judge(c.entry)
 		if outcome != conformance.OutcomeViolates || len(got) != 1 || !strings.Contains(got[0], c.want) {
@@ -473,6 +473,85 @@ func TestNamedTestsToReadFollowTheRulesJudgingTests(t *testing.T) {
 	} {
 		if got := strings.Join(conformance.NamedTestsToRead(c.rules, knowledge), ","); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Inline Rust #[test] declarations are exposed only to verified_by checks
+// and stripped from production FactsFor and inspection views.
+func TestRustInlineTestsIsolatedToVerifyingCheck(t *testing.T) {
+	id := "assertion/verifying-tests-declared"
+	r := builtInRule(t, id)
+	rsFile := "src/pricing/discounter.rs"
+	rsIntegration := "tests/discounter_test.rs"
+	facts := map[string]conformance.LanguageFacts{
+		rsFile: {
+			Language: rule.LanguageRust, Package: "pricing",
+			ImportsAvailable: true, DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Discounter", Exported: true, StartLine: 3},
+				{Kind: "method", Name: "discount", Owner: "Discounter", Exported: true, StartLine: 6},
+				{Kind: "method", Name: "assert_never_exceeds_total", Owner: "Discounter", Exported: false, StartLine: 10},
+				{Kind: "func", Name: "helper", Exported: false, StartLine: 14},
+			},
+			DeclaredTests: []conformance.DeclaredTest{
+				{Name: "never_exceeds_total", Module: "tests", StartLine: 25},
+				{Name: "generic_test", Module: "tests", StartLine: 29, Generic: true},
+			},
+		},
+		rsIntegration: {
+			Language: rule.LanguageRust, Package: "pricing",
+			ImportsAvailable: true, DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "func", Name: "top_helper", Exported: false, StartLine: 2},
+			},
+			DeclaredTests: []conformance.DeclaredTest{
+				{Name: "integration_never_exceeds", Module: "", StartLine: 6},
+			},
+		},
+	}
+	files := observed(rsFile, rsIntegration)
+	obs, err := conformance.NewObservations(files, facts)
+	if err != nil {
+		t.Fatalf("NewObservations: %v", err)
+	}
+	inspection, err := conformance.NewInspectionFacts(nil, obs, rule.FactFileTree, rule.FactImports, rule.FactDeclarations)
+	if err != nil {
+		t.Fatalf("NewInspectionFacts: %v", err)
+	}
+	if got, ok := inspection.FactsFor(rsFile); !ok || len(got.DeclaredTests) != 0 {
+		t.Fatalf("inspection FactsFor exposed DeclaredTests: %+v", got.DeclaredTests)
+	}
+	ruleFacts, err := conformance.NewFacts(builtInRule(t, "ubiquitous_language/terms-declared-in-code"), nil, obs)
+	if err != nil {
+		t.Fatalf("NewFacts: %v", err)
+	}
+	if got, ok := ruleFacts.FactsFor(rsFile); !ok || len(got.DeclaredTests) != 0 {
+		t.Fatalf("rule FactsFor exposed DeclaredTests: %+v", got.DeclaredTests)
+	}
+
+	judge := func(entry string) (conformance.Outcome, []string) {
+		a := runOne(t, r, nil, files, facts, discounterContext(t, entry))
+		return outcomesOf(a)[id+"|context:pricing"], messagesOf(a)
+	}
+	for _, okEntry := range []string{
+		rsFile + ":tests::never_exceeds_total",
+		rsIntegration + ":integration_never_exceeds",
+	} {
+		if outcome, got := judge(okEntry); outcome != conformance.OutcomeConforms {
+			t.Errorf("%s: outcome %s, %q; want conforms", okEntry, outcome, got)
+		}
+	}
+	for _, tc := range []struct{ entry, want string }{
+		{rsFile + ":never_exceeds_total", "never_exceeds_total is inside mod tests; name it tests::never_exceeds_total"},
+		{rsFile + ":tests::generic_test", "fn generic_test declares type parameters, and cargo test refuses a generic test"},
+		{rsFile + ":helper", "fn helper is not annotated with #[test]"},
+		{rsIntegration + ":top_helper", "fn top_helper is not annotated with #[test]"},
+		{rsFile + ":tests::missing", "declares no test tests::missing"},
+	} {
+		outcome, got := judge(tc.entry)
+		if outcome != conformance.OutcomeViolates || len(got) != 1 || !strings.Contains(got[0], tc.want) {
+			t.Errorf("%s: outcome %s, %q; want finding containing %q", tc.entry, outcome, got, tc.want)
 		}
 	}
 }
