@@ -972,11 +972,28 @@ func isConstructor(d Declaration, typeName string) bool {
 		if d.Name == classConstructor || d.Name == pyInit {
 			return true
 		}
-		return startsWithWord(d.Name, constructorWords...) && (returnsType(d.Results, typeName) || returnsType(d.Results, "Self"))
+		return isConstructorMethodName(d.Name) && (returnsType(d.Results, typeName) || returnsType(d.Results, "Self"))
 	case declKindFunc:
 		return returnsType(d.Results, typeName)
 	}
 	return false
+}
+
+// isConstructorMethodName reports whether a factory method name is a
+// constructor word, or an optional try / try_ / Try prefix followed by a
+// constructor word (such as Rust's try_from, try_new, or try_parse).
+func isConstructorMethodName(name string) bool {
+	if startsWithWord(name, constructorWords...) {
+		return true
+	}
+	if len(name) <= 3 || !strings.EqualFold(name[:3], "try") {
+		return false
+	}
+	if name[3] == '_' {
+		return startsWithWord(name[4:], constructorWords...)
+	}
+	next := []rune(name[3:])[0]
+	return unicode.IsUpper(next) && startsWithWord(name[3:], constructorWords...)
 }
 
 // returnsType reports a result carrying the type itself: the type
@@ -1336,7 +1353,7 @@ func checkModelImportsNothingOutside(r rule.Rule, subject rule.Subject, cc conte
 }
 
 // constructorShapes says what a finding accepts as a constructor.
-const constructorShapes = "a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build"
+const constructorShapes = "a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_)"
 
 func checkValueObjectConstructor(r rule.Rule, subject rule.Subject, cc contextCode, _ domainCode) ([]Violation, error) {
 	var vs []Violation

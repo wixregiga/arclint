@@ -775,7 +775,7 @@ building_blocks:
         - {name: invariants, required: false, definition: "The conditions a value of this kind always satisfies, a map from key to statement; a value that would violate one is never constructed."}
     invariants:
       - id: value_object/constructed-through-one-door
-        statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build; the invariant is enforced there, so a value that violates it never exists."
+        statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try or try_); the invariant is enforced there, so a value that violates it never exists."
         sources:
           - {work: evans2015, page: 12, section: Value Objects}
           - {work: evans2015, page: 18, section: Factories}
@@ -1066,7 +1066,7 @@ building_blocks:
         - {work: vernon-iddd-sample-pages, page: 347, section: Aggregates}
     records:
       section: aggregates
-      note: "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, the crate directory in Rust, the file in TypeScript and Python."
+      note: "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, its directory in Rust, the file in TypeScript and Python."
       properties:
         - {name: name, required: true, definition: "The aggregate's name, which is the name of its root entity and of the root's type in the code; the map key."}
         - {name: definition, required: true, definition: What the aggregate is and what changes together inside it.}

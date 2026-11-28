@@ -858,7 +858,7 @@ func ddd() MetaModel {
 				Invariants: []BlockInvariant{
 					{
 						ID:        "value_object/constructed-through-one-door",
-						Statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build; the invariant is enforced there, so a value that violates it never exists.",
+						Statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try or try_); the invariant is enforced there, so a value that violates it never exists.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "12", Section: "Value Objects"},
 							{Work: "evans2015", Page: "18", Section: "Factories"},
@@ -1254,7 +1254,7 @@ func ddd() MetaModel {
 				},
 				Records: Recording{
 					Section: SectionAggregates,
-					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, the crate directory in Rust, the file in TypeScript and Python.",
+					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, its directory in Rust, the file in TypeScript and Python.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The aggregate's name, which is the name of its root entity and of the root's type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "What the aggregate is and what changes together inside it."},

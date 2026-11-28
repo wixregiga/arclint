@@ -755,7 +755,7 @@ func TestAnyFunctionReturningTheTypeIsADoor(t *testing.T) {
 	if len(vs) != 1 || vs[0].Message() != "value object Version records invariant semver and declares no constructor; a value that violates it can be built" {
 		t.Errorf("message = %v", vs)
 	}
-	if !strings.Contains(vs[0].Remediation(), "declare a constructor for Version (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build)") {
+	if !strings.Contains(vs[0].Remediation(), "declare a constructor for Version (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_))") {
 		t.Errorf("remediation = %q", vs[0].Remediation())
 	}
 }
@@ -822,7 +822,7 @@ func TestInvariantNeedsADoorToBeEnforcedAt(t *testing.T) {
 	r := builtInRule(t, "invariant/enforced-at-every-mutation")
 	a := runOne(t, r, nil, files, facts, knowledge)
 	vs := a.Violations()
-	if len(vs) != 1 || vs[0].Message() != "aggregate Capacity declares no constructor (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build), so invariant seat-budget is not enforced when a Capacity is built" {
+	if len(vs) != 1 || vs[0].Message() != "aggregate Capacity declares no constructor (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_)), so invariant seat-budget is not enforced when a Capacity is built" {
 		t.Errorf("violations = %v", vs)
 	}
 }
@@ -1364,5 +1364,45 @@ func TestRustDDDConventionsAndRules(t *testing.T) {
 		if len(a.Violations()) != 0 {
 			t.Errorf("%s: unexpected Rust violations: %v", ruleID, messagesOf(a))
 		}
+	}
+}
+
+func TestRustFallibleTryConstructor(t *testing.T) {
+	knowledge := oneContext(t, vocab.BoundedContext{
+		Name: "money", Definition: "d", Line: 1,
+		ValueObjects: []vocab.ValueObject{{
+			Name: "Amount", Definition: "d", Line: 2,
+			Invariants: []vocab.Invariant{{Key: "non-negative", Statement: "Amount is not negative.", Line: 3}},
+		}},
+	})
+	files := observed("src/money/amount.rs")
+	facts := map[string]conformance.LanguageFacts{
+		"src/money/amount.rs": {
+			Language: rule.LanguageRust, Package: "money",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "try_from", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{"Result<Self, AmountError>"}},
+			},
+		},
+	}
+	r := builtInRule(t, "value_object/constructed-through-one-door")
+	if a := runOne(t, r, nil, files, facts, knowledge); len(a.Violations()) != 0 {
+		t.Errorf("try_from should satisfy constructor check, got violations: %v", messagesOf(a))
+	}
+
+	factsBad := map[string]conformance.LanguageFacts{
+		"src/money/amount.rs": {
+			Language: rule.LanguageRust, Package: "money",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "try_add", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{"Result<Self, AmountError>"}},
+			},
+		},
+	}
+	a := runOne(t, r, nil, files, factsBad, knowledge)
+	if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "src/money/amount.rs:1" {
+		t.Errorf("try_add must not qualify as a constructor; violations = %v", got)
 	}
 }

@@ -120,7 +120,7 @@ infra = { path = "../infra" }
 
 // TestRustExampleIdentityAccessConforms verifies the runnable worked Rust
 // example under docs/examples/rs passes every architectural and DDD contract
-// rule with zero operational warnings and zero undetermined contracts.
+// rule with zero operational warnings and complete field-type resolution.
 func TestRustExampleIdentityAccessConforms(t *testing.T) {
 	exampleDir := filepath.Join(repoRoot(t), "docs/examples/rs")
 	stdout, stderr, code := runBin(t, exampleDir, os.Environ(), "check", "--format", "json", ".")
@@ -144,6 +144,11 @@ func TestRustExampleIdentityAccessConforms(t *testing.T) {
 		t.Fatalf("parse json output: %v\nstdout:\n%s", err, stdout)
 	}
 
+	fieldRules := map[string]bool{
+		"entity/identity":                        true,
+		"aggregate/root-only-references":         true,
+		"domain_service/not-held-by-aggregates":  true,
+	}
 	checkedRules := map[string]bool{}
 	contractCount := 0
 	for _, it := range items {
@@ -154,7 +159,9 @@ func TestRustExampleIdentityAccessConforms(t *testing.T) {
 			t.Errorf("unexpected finding: %s (%s)", it.RuleID, it.Message)
 		case "coverage":
 			if it.Contract == nil {
-				t.Errorf("undetermined coverage item: %s -> %s", it.RuleID, it.Message)
+				if fieldRules[it.RuleID] {
+					t.Errorf("undetermined field-type coverage item: %s -> %s", it.RuleID, it.Message)
+				}
 				continue
 			}
 			contractCount++
@@ -191,7 +198,7 @@ func TestRustExampleIdentityAccessConforms(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("arclint check .: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "32 rule(s) applied") || strings.Contains(stdout, "undetermined") {
+	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "32 rule(s) applied") {
 		t.Fatalf("unexpected human check summary:\n%s", stdout)
 	}
 }

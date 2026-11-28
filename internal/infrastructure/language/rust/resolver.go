@@ -628,12 +628,13 @@ func (r *resolver) collectReexports(c *crateInfo) {
 			if !u.exported || len(u.segments) == 0 {
 				continue
 			}
-			targetCrate, resolvedSegs, ok := r.resolveRelativeToCrate(c, modPath, u)
+			useMod := joinModPath(modPath, strings.Join(u.inlineModPrefix, "::"))
+			targetCrate, resolvedSegs, ok := r.resolveRelativeToCrate(c, useMod, u)
 			if !ok {
 				continue
 			}
 			if u.wildcard {
-				c.wildcards[modPath] = append(c.wildcards[modPath], reexportTarget{
+				c.wildcards[useMod] = append(c.wildcards[useMod], reexportTarget{
 					targetCrate: targetCrate,
 					segments:    resolvedSegs,
 					wildcard:    true,
@@ -644,10 +645,10 @@ func (r *resolver) collectReexports(c *crateInfo) {
 			if bindName == "" {
 				bindName = u.segments[len(u.segments)-1]
 			}
-			if c.reexports[modPath] == nil {
-				c.reexports[modPath] = map[string]reexportTarget{}
+			if c.reexports[useMod] == nil {
+				c.reexports[useMod] = map[string]reexportTarget{}
 			}
-			c.reexports[modPath][bindName] = reexportTarget{
+			c.reexports[useMod][bindName] = reexportTarget{
 				targetCrate: targetCrate,
 				segments:    resolvedSegs,
 			}
@@ -794,6 +795,9 @@ func (r *resolver) classify(rel string, raw rawImport) (conformance.Import, bool
 		c = r.defaultCrate
 	}
 	modPath := c.fileModule[rel]
+	if raw.kind == rawUse && len(raw.inlineModPrefix) > 0 {
+		modPath = joinModPath(modPath, strings.Join(raw.inlineModPrefix, "::"))
+	}
 
 	switch raw.kind {
 	case rawMod:

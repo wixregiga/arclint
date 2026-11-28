@@ -257,7 +257,7 @@ func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
 			scope.add(nm.Text(e.src))
 		}
 	case "use_declaration":
-		for _, leaf := range e.extractUseDecl(n) {
+		for _, leaf := range e.extractUseDecl(n, nil) {
 			if leaf.wildcard {
 				continue
 			}
@@ -290,7 +290,7 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		e.extractAttrNode(n, scope)
 		return
 	case "use_declaration":
-		e.out.uses = append(e.out.uses, e.extractUseDecl(n)...)
+		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod)...)
 		return
 	case "extern_crate_declaration":
 		e.extractExternCrate(n)
@@ -505,7 +505,7 @@ func (e *extractor) extractExternCrate(n *gotreesitter.Node) {
 	})
 }
 
-func (e *extractor) extractUseDecl(n *gotreesitter.Node) []rawImport {
+func (e *extractor) extractUseDecl(n *gotreesitter.Node, inlineMod []string) []rawImport {
 	exported := false
 	for i := 0; i < n.NamedChildCount(); i++ {
 		if n.NamedChild(i).Type(e.lang) == "visibility_modifier" {
@@ -519,6 +519,11 @@ func (e *extractor) extractUseDecl(n *gotreesitter.Node) []rawImport {
 	}
 	var out []rawImport
 	e.flattenUseTree(arg, nil, false, exported, int(n.StartPoint().Row)+1, &out)
+	if len(inlineMod) > 0 {
+		for i := range out {
+			out[i].inlineModPrefix = append([]string(nil), inlineMod...)
+		}
+	}
 	return out
 }
 

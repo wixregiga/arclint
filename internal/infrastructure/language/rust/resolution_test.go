@@ -276,26 +276,249 @@ impl Role {
 		t.Errorf("RoleID::create() = %+v", c)
 	}
 	for _, tc := range []struct {
-		callee string
-		want   int
+		callee   string
+		resolved int
+		undet    int
 	}{
-		{"matches", 2},
-		{"check", 2},
-		{"Ok", 1},
-		{"Err", 1},
-		{"insert", 1},
+		{"matches", 1, 1},
+		{"check", 2, 0},
+		{"Ok", 1, 0},
+		{"Err", 1, 0},
+		{"insert", 0, 1},
 	} {
-		count := 0
+		gotResolved, gotUndet := 0, 0
 		for _, c := range rf.Calls {
-			if c.Callee == tc.callee {
-				if c.Target.Resolution == conformance.ResolutionUndetermined {
-					t.Errorf("call %s unresolved: %+v", tc.callee, c.Target)
-				}
-				count++
+			if c.Callee != tc.callee {
+				continue
+			}
+			if c.Target.Resolution == conformance.ResolutionUndetermined {
+				gotUndet++
+			} else {
+				gotResolved++
 			}
 		}
-		if count != tc.want {
-			t.Errorf("resolved %s call count = %d, want %d; all=%+v", tc.callee, count, tc.want, rf.Calls)
+		if gotResolved != tc.resolved || gotUndet != tc.undet {
+			t.Errorf("%s calls: resolved=%d undet=%d, want resolved=%d undet=%d; all=%+v",
+				tc.callee, gotResolved, gotUndet, tc.resolved, tc.undet, rf.Calls)
 		}
+	}
+}
+
+func TestUndeterminedReceiverDoesNotGuessStdlib(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub fn drive() {
+    let x = unknown_val();
+    let _ = x.get();
+    let _ = x.read();
+    let _ = x.clone();
+    let _ = x.unwrap();
+    let _ = x.iter();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+	for _, callee := range []string{"get", "read", "clone", "unwrap", "iter"} {
+		c, ok := findCall(lib.Calls, "", "drive", callee)
+		if !ok {
+			t.Fatalf("missing call %s", callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s on undetermined receiver = %+v, want ResolutionUndetermined", callee, c.Target)
+		}
+	}
+}
+
+func TestGenericRepoAndCustomWrapperNotShadowedByStd(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub struct Order;
+pub struct Option<T>(pub T);
+
+pub struct Repo<T> {
+    item: T,
+}
+
+impl<T> Repo<T> {
+    pub fn get(&self) -> &T { &self.item }
+    pub fn read(&self) -> &T { &self.item }
+}
+
+pub struct Holder {
+    repo: Repo<Order>,
+    wrapped: Option<Order>,
+}
+
+impl Holder {
+    pub fn run(&self) {
+        let _ = self.repo.get();
+        let _ = self.repo.read();
+    }
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls, rule.FactFieldTypes)
+	lib := facts["src/lib.rs"]
+
+	// Custom generic Repo<Order> must NOT be unwrapped as std wrapper, and Hold.wrapped (custom Option) must stay Option.
+	if f, ok := findField(lib.Declarations, "Holder", "repo"); !ok || !f.Type.Declares("src/lib.rs", "Repo") {
+		t.Errorf("Holder.repo Type = %+v, want Repo", f.Type)
+	}
+	if f, ok := findField(lib.Declarations, "Holder", "wrapped"); !ok || !f.Type.Declares("src/lib.rs", "Option") {
+		t.Errorf("Holder.wrapped Type = %+v, want local Option (not unwrapped std::Option)", f.Type)
+	}
+	for _, callee := range []string{"get", "read"} {
+		c, ok := findCall(lib.Calls, "Holder", "run", callee)
+		if !ok || !c.Target.Declares("src/lib.rs", "Repo") || c.Target.Name != callee {
+			t.Errorf("repo.%s() = %+v, want Repo::%s", callee, c, callee)
+		}
+	}
+}
+
+func TestUnobservedDeclaredMethodIsUndetermined(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `#[derive(Clone)]
+pub struct Token;
+
+impl Token {
+    pub fn copy_self(&self) {
+        let _ = self.clone();
+        let _ = self.generated_only();
+    }
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+	for _, callee := range []string{"clone", "generated_only"} {
+		c, ok := findCall(lib.Calls, "Token", "copy_self", callee)
+		if !ok {
+			t.Fatalf("missing call %s", callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("Token.%s() = %+v, want ResolutionUndetermined", callee, c.Target)
+		}
+	}
+}
+
+func TestExternalCallsAndFieldsRespectUnresolvedIsUndetermined(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `use std::collections::HashSet;
+
+pub trait Ext {
+    fn custom(&self);
+}
+
+pub fn run(mut vec: Vec<i32>, ext: std::time::Duration) {
+    vec.push(1);
+    let _ = vec.pop().unwrap_or(0);
+    vec.custom();
+    let _ = [1, 2].len();
+    let _ = ext.inner.check();
+    HashSet::with_capacity(4).insert(1);
+    let _ = ::bare();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	if c, ok := findCall(lib.Calls, "", "run", "push"); !ok || c.Target.Resolution != conformance.ResolutionExternal {
+		t.Errorf("vec.push() = %+v, want ResolutionExternal", c.Target)
+	}
+	if c, ok := findCall(lib.Calls, "", "run", "with_capacity"); !ok || c.Target.Resolution != conformance.ResolutionExternal {
+		t.Errorf("HashSet::with_capacity() = %+v, want ResolutionExternal", c.Target)
+	}
+	for _, callee := range []string{"unwrap_or", "custom", "len", "check", "insert", "bare"} {
+		c, ok := findCall(lib.Calls, "", "run", callee)
+		if !ok {
+			t.Fatalf("missing call %s", callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s target = %+v, want ResolutionUndetermined", callee, c.Target)
+		}
+	}
+}
+
+func TestInlineModUseScopesAreIsolated(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod x;
+pub mod y;
+
+pub mod a {
+    use crate::x::Alpha as Target;
+    pub struct Holder {
+        pub field: Target,
+    }
+    pub fn make() {
+        Target::build();
+    }
+}
+
+pub mod b {
+    use crate::y::Beta as Target;
+    pub struct Holder {
+        pub field: Target,
+    }
+    pub fn make() {
+        Target::build();
+    }
+}
+`,
+		"src/x.rs": `pub struct Alpha;
+impl Alpha {
+    pub fn build() {}
+}
+`,
+		"src/y.rs": `pub struct Beta;
+impl Beta {
+    pub fn build() {}
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls, rule.FactFieldTypes)
+	lib := facts["src/lib.rs"]
+
+	var gotFields []conformance.Reference
+	for _, d := range lib.Declarations {
+		if d.Kind == "field" && d.Owner == "Holder" && d.Name == "field" {
+			gotFields = append(gotFields, d.Type)
+		}
+	}
+	if len(gotFields) != 2 || !gotFields[0].Declares("src/x.rs", "Alpha") || !gotFields[1].Declares("src/y.rs", "Beta") {
+		t.Errorf("inline mod fields = %+v, want [src/x.rs:Alpha, src/y.rs:Beta]", gotFields)
+	}
+
+	var gotCalls []conformance.Reference
+	for _, c := range lib.Calls {
+		if c.Enclosing == "make" && c.Callee == "build" {
+			gotCalls = append(gotCalls, c.Target)
+		}
+	}
+	if len(gotCalls) != 2 || !gotCalls[0].Declares("src/x.rs", "Alpha") || !gotCalls[1].Declares("src/y.rs", "Beta") {
+		t.Errorf("inline mod build calls = %+v, want [src/x.rs:Alpha::build, src/y.rs:Beta::build]", gotCalls)
+	}
+}
+
+func TestUndeclaredSingleLetterNotAssumedTypeParam(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub struct Bad {
+    pub f: X,
+}
+
+pub struct Good<Elem> {
+    pub f: Elem,
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactFieldTypes)
+	lib := facts["src/lib.rs"]
+
+	bad, ok := findField(lib.Declarations, "Bad", "f")
+	if !ok || bad.Type.Resolution != conformance.ResolutionUndetermined || !strings.Contains(bad.Type.Reason, "neither declared") {
+		t.Errorf("Bad.f = %+v, want undetermined with neither declared", bad.Type)
+	}
+	good, ok := findField(lib.Declarations, "Good", "f")
+	if !ok || good.Type.Resolution != conformance.ResolutionUndetermined || !strings.Contains(good.Type.Reason, "unconstrained type parameter") {
+		t.Errorf("Good.f = %+v, want undetermined unconstrained type parameter", good.Type)
 	}
 }
