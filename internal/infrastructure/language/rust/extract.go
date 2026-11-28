@@ -32,6 +32,7 @@ const (
 	nodeTypeIdentifier       = "type_identifier"
 	nodeAttribute            = "attribute"
 	nodeBlock                = "block"
+	nodeClosureExpr          = "closure_expression"
 	nodeMutPattern           = "mut_pattern"
 	nodeTupleStructPattern   = "tuple_struct_pattern"
 )
@@ -332,7 +333,7 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		e.seedPatternBindings(n.ChildByFieldName("pattern", e.lang), bodyScope)
 		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "")
 		return
-	case "closure_expression":
+	case nodeClosureExpr:
 		bodyScope := newLexicalScope(scope)
 		e.seedParamsBindings(n.ChildByFieldName("parameters", e.lang), bodyScope)
 		e.visitNode(n.ChildByFieldName("return_type", e.lang), bodyScope, inlineMod, "")

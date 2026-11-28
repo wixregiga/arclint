@@ -356,3 +356,52 @@ version = "0.1.0"
 		}
 	}
 }
+
+func TestModRsSubmodulePubUseResolvesAsInternal(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "sample"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": "pub mod role;\n",
+		"src/role/mod.rs": `pub mod role;
+pub mod role_id;
+
+pub use role::Role;
+pub use role_id::RoleID;
+`,
+		"src/role/role_id.rs": "pub struct RoleID;\n",
+		"src/role/role.rs":    "pub struct Role;\n",
+		"src/use_case.rs":     "use crate::role::{Role, RoleID};\n",
+	})
+	facts := produce(t, root, files)
+
+	roleMod := facts["src/role/mod.rs"]
+	wantTargets := map[string]string{
+		"role::Role":      "src/role/role.rs",
+		"role_id::RoleID": "src/role/role_id.rs",
+	}
+	seenReexport := map[string]bool{}
+	for _, imp := range roleMod.Imports {
+		if imp.Class != conformance.ImportInternal {
+			t.Errorf("src/role/mod.rs import %+v want ImportInternal", imp)
+		}
+		if wantFile, ok := wantTargets[imp.Path]; ok {
+			if imp.TargetFile != wantFile {
+				t.Errorf("re-export %q target = %q, want %q", imp.Path, imp.TargetFile, wantFile)
+			}
+			seenReexport[imp.Path] = true
+		}
+	}
+	for k := range wantTargets {
+		if !seenReexport[k] {
+			t.Errorf("missing import classification for %q in %+v", k, roleMod.Imports)
+		}
+	}
+
+	uc := facts["src/use_case.rs"]
+	if len(uc.Imports) != 2 || uc.Imports[0].TargetFile != "src/role/role.rs" || uc.Imports[1].TargetFile != "src/role/role_id.rs" {
+		t.Errorf("use_case imports = %+v, want role.rs and role_id.rs", uc.Imports)
+	}
+}

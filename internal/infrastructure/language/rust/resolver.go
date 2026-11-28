@@ -684,15 +684,33 @@ func (r *resolver) resolveRelativeToCrate(c *crateInfo, modPath string, u rawImp
 		}
 		// Unprefixed module path inside the same crate (e.g. `pub use domain::Order;`
 		// in Rust 2018+ or `mod domain;` submodule).
-		sub := joinSplitSegments(modPath, segs)
-		if _, hasMod := c.modules[strings.Join(sub, "::")]; hasMod {
-			return c, sub, true
+		if modPath != "" {
+			sub := joinSplitSegments(modPath, segs)
+			minLen := len(splitModPath(modPath)) + 1
+			if hasModulePrefix(c, sub, minLen) {
+				return c, sub, true
+			}
+		}
+		if hasModulePrefix(c, segs, 1) {
+			return c, segs, true
 		}
 		if modPath == "" {
 			return c, segs, true
 		}
 		return nil, nil, false
 	}
+}
+
+func hasModulePrefix(c *crateInfo, segs []string, minLen int) bool {
+	if c == nil || minLen < 1 {
+		return false
+	}
+	for l := len(segs); l >= minLen; l-- {
+		if _, ok := c.modules[strings.Join(segs[:l], "::")]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func splitModPath(modPath string) []string {
@@ -871,10 +889,13 @@ func (r *resolver) classify(rel string, raw rawImport) (conformance.Import, bool
 	// 5. In Rust `use foo::bar` in a non-root module can refer to a sibling/child
 	// module path (e.g. `use crate_mod::item` or 2015-style submodule use).
 	if raw.kind == rawUse && !raw.leadingColonColon {
-		relSub := joinSplitSegments(modPath, segs)
-		if _, ok := c.modules[strings.Join(relSub, "::")]; ok {
-			target := r.resolveModuleTarget(c, relSub, 0, map[string]bool{})
-			return internalImport(raw.path, raw.line, target, c.dir), true
+		if modPath != "" {
+			relSub := joinSplitSegments(modPath, segs)
+			minLen := len(splitModPath(modPath)) + 1
+			if hasModulePrefix(c, relSub, minLen) {
+				target := r.resolveModuleTarget(c, relSub, 0, map[string]bool{})
+				return internalImport(raw.path, raw.line, target, c.dir), true
+			}
 		}
 		// Or crate-root module in 2018/2021 fixture without `crate::` prefix.
 		if _, ok := c.modules[root]; ok {

@@ -181,6 +181,9 @@ func joinModPath(prefix, name string) string {
 	if prefix == "" {
 		return name
 	}
+	if name == "" {
+		return prefix
+	}
 	return prefix + "::" + name
 }
 

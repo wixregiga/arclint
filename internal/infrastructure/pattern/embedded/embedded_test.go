@@ -166,7 +166,7 @@ func TestVerticalPatternCarriesExtensions(t *testing.T) {
 
 // hexagonalTestFiles are test files skipped by every non-structure
 // hexagonal rule.
-var hexagonalTestFiles = []string{"internal/domain/order_test.go", "src/domain/order.test.ts", "src/routes/orders.spec.tsx", "app/domain/test_order.py"}
+var hexagonalTestFiles = []string{"internal/domain/order_test.go", "src/domain/order.test.ts", "src/routes/orders.spec.tsx", "app/domain/test_order.py", "crates/domain/tests/order.rs", "crates/domain/src/order_test.rs"}
 
 func TestHexagonalPatternLoads(t *testing.T) {
 	p := builtIn(t, "hexagonal")
@@ -177,8 +177,8 @@ func TestHexagonalPatternLoads(t *testing.T) {
 	for _, l := range p.Coverage() {
 		coverage = append(coverage, string(l))
 	}
-	if strings.Join(coverage, ",") != "go,typescript,python" {
-		t.Errorf("coverage = %v, want go, typescript, python", coverage)
+	if strings.Join(coverage, ",") != "go,typescript,python,rust" {
+		t.Errorf("coverage = %v, want go, typescript, python, rust", coverage)
 	}
 	if strings.TrimSpace(p.Documentation()) == "" {
 		t.Errorf("the hexagonal pattern must document itself")

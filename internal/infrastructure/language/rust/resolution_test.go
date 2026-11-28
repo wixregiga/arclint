@@ -206,3 +206,96 @@ impl<R: OrderRepository> AppService<R> {
 		t.Errorf("broken parse facts = %+v", bf)
 	}
 }
+
+func TestSuperImportContainersIfBranchesAndStdCollectionsResolve(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "sample"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": "pub mod role;\n",
+		"src/role/mod.rs": `pub mod item;
+pub mod role;
+pub mod role_id;
+
+pub use item::Item;
+pub use role::Role;
+pub use role_id::RoleID;
+`,
+		"src/role/role_id.rs": `pub struct RoleID;
+impl RoleID {
+    pub fn create() -> Self { RoleID }
+}
+`,
+		"src/role/item.rs": `pub struct Item;
+impl Item {
+    pub fn matches(&self, want: &str) -> bool { !want.is_empty() }
+    pub fn check(&self) -> bool { true }
+}
+`,
+		"src/role/role.rs": `use std::collections::HashSet;
+use super::{Item, RoleID};
+
+pub struct Role {
+    pub id: RoleID,
+    items: Vec<Item>,
+}
+
+impl Role {
+    pub fn new(id: RoleID) -> Self {
+        let _ = RoleID::create();
+        Self { id, items: Vec::new() }
+    }
+
+    pub fn scan(&self, want: &str, opt: Option<usize>) -> Result<(), String> {
+        let mut seen = HashSet::with_capacity(self.items.len());
+        seen.insert(want);
+        for item in &self.items {
+            if item.matches(want) {
+                return Ok(());
+            }
+        }
+        let _ = self.items.iter().position(|item| item.matches(want));
+        if let Some(idx) = opt {
+            let _ = self.items[idx].check();
+        }
+        let _ = opt.is_some_and(|i| self.items[i].check());
+        Err(String::new())
+    }
+}
+`,
+	})
+
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls, rule.FactFieldTypes)
+	rf := facts["src/role/role.rs"]
+	if f, ok := findField(rf.Declarations, "Role", "id"); !ok || !f.Type.Declares("src/role/role_id.rs", "RoleID") {
+		t.Errorf("Role.id Type = %+v, want src/role/role_id.rs RoleID", f.Type)
+	}
+	if c, ok := findCall(rf.Calls, "Role", "new", "create"); !ok || !c.Target.Declares("src/role/role_id.rs", "RoleID") {
+		t.Errorf("RoleID::create() = %+v", c)
+	}
+	for _, tc := range []struct {
+		callee string
+		want   int
+	}{
+		{"matches", 2},
+		{"check", 2},
+		{"Ok", 1},
+		{"Err", 1},
+		{"insert", 1},
+	} {
+		count := 0
+		for _, c := range rf.Calls {
+			if c.Callee == tc.callee {
+				if c.Target.Resolution == conformance.ResolutionUndetermined {
+					t.Errorf("call %s unresolved: %+v", tc.callee, c.Target)
+				}
+				count++
+			}
+		}
+		if count != tc.want {
+			t.Errorf("resolved %s call count = %d, want %d; all=%+v", tc.callee, count, tc.want, rf.Calls)
+		}
+	}
+}

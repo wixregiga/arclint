@@ -184,25 +184,37 @@ release:
 # Hiding targets from shell auto-completion is done by defining them via variables
 # or prefixing with an underscore.
 
-.PHONY: _quick-verify _verify _examples-go _skill-scripts _lint-no-fix _leak _leak-ci _leak-check _noop
+.PHONY: _quick-verify _verify _examples-go _examples-rs _skill-scripts _lint-no-fix _leak _leak-ci _leak-check _noop
 
 # The workflow's finish gate: fast tests and arclint check over the repository.
-_quick-verify: _examples-go _skill-scripts
+_quick-verify: _examples-go _examples-rs _skill-scripts
 	$(GO) vet ./...
 	$(GO) test -short ./...
 	$(GO) run -tags "$(GRAMMARS)" ./cmd/arclint check .
 
-_verify: vet test _examples-go _skill-scripts
+_verify: vet test _examples-go _examples-rs _skill-scripts
 	$(MAKE) build
 	$(BIN) check .
 	cd docs/examples/go && $(abspath $(BIN)) check .
 	cd docs/examples/ts && $(abspath $(BIN)) check .
+	cd docs/examples/rs && $(abspath $(BIN)) check .
 
 # The Go example the Classifying page quotes is its own module, outside
-# ./..., so it is vetted and tested here. Both examples pass arclint
-# check in _verify; the TypeScript one is parsed by arclint, not run.
+# ./..., so it is vetted and tested here. All three examples pass arclint
+# check in _verify; the Rust example tests offline via a temporary copy
+# when cargo is present so read-only checks stay non-mutating.
 _examples-go:
 	cd docs/examples/go && $(GO) vet ./... && $(GO) test ./...
+
+_examples-rs:
+	@if command -v cargo >/dev/null 2>&1; then \
+		tmp="$$(mktemp -d)"; \
+		trap 'rm -rf "$$tmp"' EXIT; \
+		cp -r docs/examples/rs "$$tmp/crate"; \
+		CARGO_TARGET_DIR="$$tmp/target" RUSTFLAGS="-D warnings" cargo test --manifest-path "$$tmp/crate/Cargo.toml" --offline; \
+	else \
+		echo "skipping _examples-rs: cargo not installed"; \
+	fi
 
 # The domain-sweep skill's script, tested against real git repositories it
 # creates in a temporary directory, and its lexers compared with go/scanner
