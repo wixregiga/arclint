@@ -117,6 +117,7 @@ impl TenantProvisioningService {
     }
 
     /// Provisions a new active tenant, administrator account, and role.
+    // ANCHOR: service-operation
     pub fn provision_tenant(
         &self,
         name: TenantName,
@@ -172,6 +173,7 @@ impl TenantProvisioningService {
             events,
         })
     }
+    // ANCHOR_END: service-operation
 
     fn register_administrator(
         &self,
@@ -198,6 +200,7 @@ impl TenantProvisioningService {
     }
 
     /// Checks assertion `tenant-active-on-completion`.
+    // ANCHOR: service-assert
     pub fn assert_tenant_active_on_completion(
         &self,
         tenant: &Tenant,
@@ -207,6 +210,7 @@ impl TenantProvisioningService {
         }
         Ok(())
     }
+    // ANCHOR_END: service-assert
 
     /// Checks assertion `administrator-registered`.
     pub fn assert_administrator_registered(

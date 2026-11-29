@@ -44,7 +44,7 @@ arclint init --languages go,ts
 Adopt a Pattern instead of starting bare:
 
 ```bash
-arclint init --pattern arclint/hexagonal@0.1.0-beta.2   # or --pattern hexagonal, or --pattern vertical
+arclint init --pattern arclint/hexagonal@0.1.0-beta.3   # or --pattern hexagonal, or --pattern vertical
 ```
 
 That writes a `rules.arclint.yaml` whose `extends` block pins the Pattern by
@@ -70,7 +70,7 @@ ruleset extends it, so `arclint check` never touches the network. See
 [Patterns](/docs/patterns/) for vendoring, Registries, and publishing
 your own.
 
-Accepted values for `--languages` are `go`, `ts`, and `py`
+Accepted values for `--languages` are `go`, `ts`, `py`, and `rs`
 (comma-separated).
 
 On success:

@@ -12,6 +12,7 @@ pub struct TenantName {
 
 impl TenantName {
     /// Enforces `length-within-bounds`: trimmed length is 1 to 100 characters.
+    // ANCHOR: value-door
     pub fn new(text: &str) -> Result<Self, TenantError> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -24,6 +25,7 @@ impl TenantName {
             value: trimmed.to_owned(),
         })
     }
+    // ANCHOR_END: value-door
 
     /// Borrowed name string.
     pub fn as_str(&self) -> &str {

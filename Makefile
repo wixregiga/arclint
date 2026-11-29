@@ -154,6 +154,7 @@ CHECK_LEAK ?= _leak
 CHECK_VERIFY ?= _quick-verify
 CHECK_SCHEMA ?= lint-schema
 CHECK_WEB ?= _web-quick
+REQUIRE_CARGO ?= 0
 
 # Canonical local check: auto-fixes lint errors, runs fast tests and
 # arclint check, lints the committed schemas, and checks staged secrets.
@@ -169,7 +170,7 @@ check-ro:
 
 # CI gate: calls check but overrides steps to be CI-appropriate and full.
 ci:
-	$(MAKE) check CHECK_LINT=_lint-no-fix CHECK_VERIFY=_verify CHECK_LEAK=_leak-ci CHECK_WEB=_web-verify
+	$(MAKE) check CHECK_LINT=_lint-no-fix CHECK_VERIFY=_verify CHECK_LEAK=_leak-ci CHECK_WEB=_web-verify REQUIRE_CARGO=1
 
 # Build the same Linux amd64/arm64 archives and checksums as a beta release,
 # without publishing. Requires goreleaser (mise install / mise run release).
@@ -212,6 +213,9 @@ _examples-rs:
 		trap 'rm -rf "$$tmp"' EXIT; \
 		cp -r docs/examples/rs "$$tmp/crate"; \
 		CARGO_TARGET_DIR="$$tmp/target" RUSTFLAGS="-D warnings" cargo test --manifest-path "$$tmp/crate/Cargo.toml" --offline; \
+	elif [ "$(REQUIRE_CARGO)" = "1" ]; then \
+		echo "error: _examples-rs requires cargo" >&2; \
+		exit 1; \
 	else \
 		echo "skipping _examples-rs: cargo not installed"; \
 	fi

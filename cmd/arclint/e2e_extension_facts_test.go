@@ -221,3 +221,103 @@ export default defineRule({
 		t.Fatalf("wanted both target Scope breaches: %s", stdout)
 	}
 }
+
+func TestExtensionRustFactsAndInlineTestIsolationEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rules.arclint.yaml", `runtime: [rs]
+zones:
+  domain: src/domain/**
+  adapter: src/adapter/**
+rules:
+  incoming:
+    on: domain
+    uses: rust-facts
+`)
+	write(t, root, "Cargo.toml", `[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+`)
+	write(t, root, "src/lib.rs", "pub mod adapter;\npub mod domain;\n")
+	write(t, root, "src/domain/mod.rs", "pub mod order;\n")
+	write(t, root, "src/domain/order.rs", `pub struct Order {
+    pub id: u64,
+}
+
+impl Order {
+    pub fn total(&self) -> u64 {
+        self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    #[test]
+    fn inline_helper() {
+        let _ = fs::read_to_string("x");
+    }
+}
+`)
+	write(t, root, "src/adapter/mod.rs", "pub mod handler;\n")
+	write(t, root, "src/adapter/handler.rs", `use crate::domain::order::Order;
+
+pub fn handle(order: &Order) -> u64 {
+    order.total()
+}
+`)
+	write(t, root, ".arclint/extensions/rust-facts.ts", `import { defineRule } from "arclint";
+export default defineRule({
+  type: "rust-facts",
+  check(ctx) {
+    function assert(ok, message) { if (!ok) throw new Error(message); }
+    const subject = "src/domain/order.rs";
+    const facts = ctx.facts(subject);
+    assert(facts !== null, "missing domain order facts");
+    assert(facts.importsAvailable === true, "importsAvailable must be true");
+    assert(facts.declarationsAvailable === true, "declarationsAvailable must be true");
+    assert(JSON.stringify(facts.zones) === JSON.stringify(["domain"]), "wrong zones: " + JSON.stringify(facts.zones));
+    assert(facts.imports.length === 0, "inline test imports leaked: " + JSON.stringify(facts.imports));
+    assert(facts.decls.some(d => d.name === "Order"), "missing Order decl");
+    assert(facts.decls.some(d => d.name === "total"), "missing total decl");
+    assert(!facts.decls.some(d => d.name === "inline_helper"), "inline test decl leaked");
+    const edge = facts.dependencies.find(d => d.sourcePath === "src/adapter/handler.rs");
+    assert(edge !== undefined, "missing incoming edge from handler.rs");
+    assert(edge.line === 1 && edge.targetKind === "file" && edge.targetPath === subject &&
+      JSON.stringify(edge.sourceZones) === JSON.stringify(["adapter"]) &&
+      JSON.stringify(edge.targetZones) === JSON.stringify(["domain"]) &&
+      edge.targetObserved === true, "incoming edge attributes mismatch: " + JSON.stringify(edge));
+    assert(ctx.facts("src/adapter/handler.rs") === null, "out-of-scope facts leaked");
+    let denied = false;
+    try { ctx.read("src/adapter/handler.rs"); } catch (_) { denied = true; }
+    assert(denied, "out-of-scope read did not throw");
+    ctx.report({subjectPath: subject, path: edge.sourcePath, line: edge.line, message: "rust incoming adapter"});
+  }
+});
+`)
+
+	stdout, stderr, code := runBin(t, root, os.Environ(), "check", "--format", "json")
+	if code != 1 {
+		t.Fatalf("exit %d: %s\n%s", code, stdout, stderr)
+	}
+	var diagnostics []diagnosticDoc
+	if err := json.Unmarshal([]byte(stdout), &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	var violations, operational int
+	for _, d := range diagnostics {
+		if d.Kind == "operational" {
+			operational++
+		}
+		if d.Kind == "violation" {
+			violations++
+			if d.Path != "src/adapter/handler.rs" || d.Line != 1 || d.Message != "rust incoming adapter" {
+				t.Fatalf("unexpected violation: %+v", d)
+			}
+		}
+	}
+	if operational != 0 || violations != 1 {
+		t.Fatalf("wanted 0 operational and 1 violation, got %d operational and %d violations:\n%s", operational, violations, stdout)
+	}
+}

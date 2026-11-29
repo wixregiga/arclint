@@ -195,7 +195,7 @@ func TestHexagonalInitExtendsThePattern(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"extends:\n  - pattern: arclint/hexagonal@0.1.0-beta.2\n",
+		"extends:\n  - pattern: arclint/hexagonal@0.1.0-beta.3\n",
 		"      domain:", "      application:", "      inbound:",
 		"      outbound:", "      shared:", "      composition:",
 	} {
@@ -410,7 +410,7 @@ func TestHexagonalEffectCoreAndFileRoutes(t *testing.T) {
 `)
 	write(t, root, "rules.arclint.yaml", `runtime: [ts]
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: src/domain/**
       application: src/application/**
@@ -554,7 +554,7 @@ dependencies = ["sqlalchemy>=2"]
 `)
 	ruleset := `runtime: [py]
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: orders/domain/**
       application: orders/service_layer/**
@@ -729,7 +729,7 @@ func TestHexagonalContextZonesIsolateEachHexagon(t *testing.T) {
 domain:
   file: domain.arclint.yaml
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: "internal/*/domain/**"
       application: "internal/*/app/**"
@@ -811,7 +811,7 @@ scan:
   exclude:
     - "target/**"
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: src/domain/**
       application: src/application/**

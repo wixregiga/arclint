@@ -124,6 +124,7 @@ impl Tenant {
     }
 
     /// Deactivates an active tenant.
+    // ANCHOR: command-ensure
     pub fn deactivate(&mut self) -> Result<(), TenantError> {
         if !self.active {
             return Err(TenantError::TenantAlreadyInactive);
@@ -136,8 +137,10 @@ impl Tenant {
         ));
         Ok(())
     }
+    // ANCHOR_END: command-ensure
 
     /// Offers an open-ended registration invitation and returns its identifier.
+    // ANCHOR: command-assert
     pub fn offer_registration_invitation(
         &mut self,
         description: &str,
@@ -152,6 +155,7 @@ impl Tenant {
         self.ensure_one_open_invitation_per_description()?;
         Ok(invitation_id)
     }
+    // ANCHOR_END: command-assert
 
     /// Restricts an offered invitation to the `[starting_on, until]` window.
     pub fn limit_invitation(
@@ -178,13 +182,16 @@ impl Tenant {
     }
 
     /// Reports whether `identifier` refers to an invitation available now.
+    // ANCHOR: query
     pub fn is_registration_available_through(&self, identifier: &str) -> bool {
         let now = self.clock.now();
         self.invitation_index(identifier)
             .is_some_and(|idx| self.invitations[idx].is_available(now))
     }
+    // ANCHOR_END: query
 
     /// Enforces aggregate invariant `one-open-invitation-per-description`.
+    // ANCHOR: ensure
     pub fn ensure_one_open_invitation_per_description(&self) -> Result<(), TenantError> {
         let now = self.clock.now();
         let mut seen = HashSet::with_capacity(self.invitations.len());
@@ -198,14 +205,17 @@ impl Tenant {
         }
         Ok(())
     }
+    // ANCHOR_END: ensure
 
     /// Checks assertion `invites-only-while-active`.
+    // ANCHOR: assert
     pub fn assert_invites_only_while_active(&self) -> Result<(), TenantError> {
         if !self.active {
             return Err(TenantError::TenantInactive);
         }
         Ok(())
     }
+    // ANCHOR_END: assert
 
     /// Drains pending domain events raised by commands on this aggregate.
     pub fn drain_events(&mut self) -> Vec<Box<dyn Event>> {

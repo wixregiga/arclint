@@ -41,8 +41,8 @@ Rules run. The class names appear throughout the Rule surface:
 | class | meaning |
 |---|---|
 | `internal` | resolves to a file inside this repository: another Zone, or undeclared internal code |
-| `external` | a third-party dependency declared in your manifest: `go.mod` require, `package.json` dependencies, `pyproject.toml` |
-| `stdlib` | the language's standard library (embedded tables generated from each toolchain) |
+| `external` | a third-party dependency declared in your manifest: `go.mod` require, `package.json` dependencies, `pyproject.toml`, `Cargo.toml` |
+| `stdlib` | the language's standard library (embedded tables generated from each toolchain, plus Rust's built-in standard crate roots) |
 | `unknown` | none of the above; governed by `scan.unknown_imports: warn/error/ignore` |
 
 So in an `imports` Rule, `internal: [app]` means "may import the app
@@ -50,7 +50,10 @@ Zone and nothing else internal", and `external: forbid` means "no
 third-party libraries here at all". Go classification follows toolchain
 semantics. TypeScript and Python are lexer-grade with documented
 limits: computed specifiers like `import(x)` or
-`importlib.import_module(name)` are invisible by design.
+`importlib.import_module(name)` are invisible by design. Rust uses its
+pinned tree-sitter grammar and Cargo/module resolution without invoking
+`cargo` or `rustc`, omits `#[cfg(test)]` items from production facts,
+and macro-expanded imports remain invisible by design.
 
 TypeScript follows the project's `tsconfig.json` the way the compiler
 does: an import written with a `compilerOptions.paths` alias

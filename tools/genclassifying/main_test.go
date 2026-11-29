@@ -91,6 +91,9 @@ func TestScanRefusesOneAnchorInTwoFilesOfAnExample(t *testing.T) {
 	if err := s.scan("docs/examples/ts", "docs/examples/ts/a.ts", src); err != nil {
 		t.Fatalf("the same anchor in another example is its own region: %v", err)
 	}
+	if err := s.scan("docs/examples/rs", "docs/examples/rs/a.rs", src); err != nil {
+		t.Fatalf("the same anchor in the Rust example is its own region: %v", err)
+	}
 }
 
 func TestDedentKeepsRelativeIndentation(t *testing.T) {

@@ -24,13 +24,25 @@ var (
 const (
 	goExample        = "docs/examples/go"
 	tsExample        = "docs/examples/ts"
-	exampleDomain    = goExample + "/domain.arclint.yaml"
+	rsExample        = "docs/examples/rs"
+	domainFile       = "/domain.arclint.yaml"
+	exampleDomain    = goExample + domainFile
 	exampleContext   = "identityaccess"
 	exampleValue     = "TenantName"
 	exampleAggregate = "Tenant"
 	exampleService   = "TenantProvisioningService"
 	exampleServiceAs = "tenant-active-on-completion"
 )
+
+type exampleEntries struct {
+	value    vocab.ValueObject
+	valueInv vocab.Invariant
+	agg      vocab.Aggregate
+	aggInv   vocab.Invariant
+	aggAs    vocab.Assertion
+	svc      vocab.DomainService
+	svcAs    vocab.Assertion
+}
 
 // render builds the page from the meta-model, the librarian's questions,
 // the rules the meta-model declines to enforce, and the examples read
@@ -40,28 +52,9 @@ func render(repo fs.FS) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := fs.ReadFile(repo, exampleDomain)
+	entries, err := readExampleDomain(repo)
 	if err != nil {
-		return nil, fmt.Errorf("read the Go example's domain file: %w", err)
-	}
-	tsData, err := fs.ReadFile(repo, tsExample+"/domain.arclint.yaml")
-	if err != nil {
-		return nil, fmt.Errorf("read the TypeScript example's domain file: %w", err)
-	}
-	if string(data) != string(tsData) {
-		return nil, fmt.Errorf("domain.arclint.yaml differs between %s and %s; the two examples record one domain", goExample, tsExample)
-	}
-	recording, err := vocab.DefaultDomainRecording()
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", exampleDomain, err)
-	}
-	lang, err := vocabyaml.Parse(data, recording)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", exampleDomain, err)
-	}
-	ctx, ok := lang.Context(exampleContext)
-	if !ok {
-		return nil, fmt.Errorf("%s records no context %q", exampleDomain, exampleContext)
+		return nil, err
 	}
 
 	p := &page{m: vocab.DDD(), sn: sn, index: map[string]int{}}
@@ -75,7 +68,7 @@ func render(repo fs.FS) ([]byte, error) {
 	if err := p.family("Behavior: which operation carries it", "A rule is checked by an operation. These are the operations a model and the application around it are built from, and the one record of what they did.", behaviorFamily); err != nil {
 		return nil, err
 	}
-	if err := p.homes(ctx); err != nil {
+	if err := p.homes(entries); err != nil {
 		return nil, err
 	}
 	if err := p.walkThrough(); err != nil {
@@ -88,6 +81,73 @@ func render(repo fs.FS) ([]byte, error) {
 		return nil, fmt.Errorf("anchors the page never quotes: %s", strings.Join(unused, ", "))
 	}
 	return []byte(p.b.String()), nil
+}
+
+func readExampleDomain(repo fs.FS) (exampleEntries, error) {
+	data, err := fs.ReadFile(repo, exampleDomain)
+	if err != nil {
+		return exampleEntries{}, fmt.Errorf("read the Go example's domain file: %w", err)
+	}
+	tsData, err := fs.ReadFile(repo, tsExample+domainFile)
+	if err != nil {
+		return exampleEntries{}, fmt.Errorf("read the TypeScript example's domain file: %w", err)
+	}
+	if string(data) != string(tsData) {
+		return exampleEntries{}, fmt.Errorf("domain.arclint.yaml differs between %s and %s; the two examples record one domain", goExample, tsExample)
+	}
+	rsDomain := rsExample + domainFile
+	rsData, err := fs.ReadFile(repo, rsDomain)
+	if err != nil {
+		return exampleEntries{}, fmt.Errorf("read the Rust example's domain file: %w", err)
+	}
+	recording, err := vocab.DefaultDomainRecording()
+	if err != nil {
+		return exampleEntries{}, fmt.Errorf("%s: %w", exampleDomain, err)
+	}
+	entries, err := parseExampleEntries(exampleDomain, data, recording)
+	if err != nil {
+		return exampleEntries{}, err
+	}
+	if _, err := parseExampleEntries(rsDomain, rsData, recording); err != nil {
+		return exampleEntries{}, err
+	}
+	return entries, nil
+}
+
+func parseExampleEntries(domainPath string, data []byte, recording vocab.DomainRecording) (exampleEntries, error) {
+	lang, err := vocabyaml.Parse(data, recording)
+	if err != nil {
+		return exampleEntries{}, fmt.Errorf("%s: %w", domainPath, err)
+	}
+	ctx, ok := lang.Context(exampleContext)
+	if !ok {
+		return exampleEntries{}, fmt.Errorf("%s records no context %q", domainPath, exampleContext)
+	}
+	value, ok := ctx.ValueObject(exampleValue)
+	if !ok || len(value.Invariants) == 0 {
+		return exampleEntries{}, fmt.Errorf("%s records no value object %s with an invariant", domainPath, exampleValue)
+	}
+	agg, ok := ctx.Aggregate(exampleAggregate)
+	if !ok || len(agg.Invariants) == 0 || len(agg.Assertions) == 0 {
+		return exampleEntries{}, fmt.Errorf("%s records no aggregate %s with an invariant and an assertion", domainPath, exampleAggregate)
+	}
+	svc, ok := ctx.Service(exampleService)
+	if !ok {
+		return exampleEntries{}, fmt.Errorf("%s records no service %s", domainPath, exampleService)
+	}
+	svcAs, ok := svc.Assertion(exampleServiceAs)
+	if !ok {
+		return exampleEntries{}, fmt.Errorf("%s: service %s records no assertion %s", domainPath, exampleService, exampleServiceAs)
+	}
+	return exampleEntries{
+		value:    value,
+		valueInv: value.Invariants[0],
+		agg:      agg,
+		aggInv:   agg.Invariants[0],
+		aggAs:    agg.Assertions[0],
+		svc:      svc,
+		svcAs:    svcAs,
+	}, nil
 }
 
 // page accumulates the Markdown and the numbered list of references the
@@ -143,7 +203,7 @@ func (p *page) front() {
 	p.printf("<!-- Code generated by tools/genclassifying from the meta-model in internal/domain/vocab and the examples under docs/examples; DO NOT EDIT. -->\n\n")
 	p.printf("A domain expert states a rule; the model has to put it somewhere. This page is the vocabulary arclint and the domain-librarian skill use to place it: ")
 	p.printf("the definitions, recordings, and checks come from the Domain-Driven Design meta-model arclint carries (`arclint domain`), ")
-	p.printf("the questions are the ones the skill asks, and every code sample is quoted from a worked example under `docs/examples`: the Go example compiles and passes its tests, and both examples pass `arclint check`. ")
+	p.printf("the questions are the ones the skill asks, and every code sample is quoted from a worked example under `docs/examples`: the Go and Rust examples compile and pass their tests, and all three examples pass `arclint check`. ")
 	p.printf("A rule id such as `invariant/enforced-at-every-mutation` is a built-in rule; `arclint rules <id>` prints it in full.\n\n")
 	p.printf("Each reference ends with its standing: the tier of the work, where tier 1 may ground a rule, tier 2 may ground guidance, and tier 3 only illustrates; and whether the cited passage was read or the page was carried from a draft unverified. Words a source does not state are labelled as ArcLint's own convention.\n\n")
 }
@@ -236,30 +296,16 @@ func checked(inv vocab.BlockInvariant) string {
 
 // homes writes the table of where each kind of rule lives, quoting the
 // example's recorded entries and the method names they spell.
-func (p *page) homes(ctx vocab.BoundedContext) error {
-	value, ok := ctx.ValueObject(exampleValue)
-	if !ok || len(value.Invariants) == 0 {
-		return fmt.Errorf("%s records no value object %s with an invariant", exampleDomain, exampleValue)
-	}
-	agg, ok := ctx.Aggregate(exampleAggregate)
-	if !ok || len(agg.Invariants) == 0 || len(agg.Assertions) == 0 {
-		return fmt.Errorf("%s records no aggregate %s with an invariant and an assertion", exampleDomain, exampleAggregate)
-	}
-	svc, ok := ctx.Service(exampleService)
-	if !ok {
-		return fmt.Errorf("%s records no service %s", exampleDomain, exampleService)
-	}
-	svcAs, ok := svc.Assertion(exampleServiceAs)
-	if !ok {
-		return fmt.Errorf("%s: service %s records no assertion %s", exampleDomain, exampleService, exampleServiceAs)
-	}
-	valueInv, aggInv, aggAs := value.Invariants[0], agg.Invariants[0], agg.Assertions[0]
+func (p *page) homes(entries exampleEntries) error {
+	value, valueInv := entries.value, entries.valueInv
+	agg, aggInv, aggAs := entries.agg, entries.aggInv, entries.aggAs
+	svc, svcAs := entries.svc, entries.svcAs
 
-	door, err := p.declared("value-door")
+	door, err := p.declared("value-door", exampleValue)
 	if err != nil {
 		return err
 	}
-	flow, err := p.declared("application-service")
+	flow, err := p.declared("application-service", "")
 	if err != nil {
 		return err
 	}
@@ -277,48 +323,48 @@ func (p *page) homes(ctx vocab.BoundedContext) error {
 	}
 
 	type row struct {
-		rule, recorded, lives, check, example, goCell, tsCell string
-		rules                                                 []string
+		rule, recorded, lives, check, example, goCell, tsCell, rsCell string
+		rules                                                         []string
 	}
 	rows := []row{
 		{
 			"invariant of a value", "`invariants` under the value object", "value object", "its constructor, the one door",
-			fmt.Sprintf("`%s`: `%s`", value.Name, valueInv.Key), door[0], door[1],
+			fmt.Sprintf("`%s`: `%s`", value.Name, valueInv.Key), door[0], door[1], door[2],
 			[]string{"value_object/constructed-through-one-door"},
 		},
 		{
 			"invariant of a cluster", "`invariants` under the aggregate", "aggregate root", "`Ensure` and the key, called by every constructor and command",
-			fmt.Sprintf("`%s`: `%s`", agg.Name, aggInv.Key), ensure[0], ensure[1],
+			fmt.Sprintf("`%s`: `%s`", agg.Name, aggInv.Key), ensure[0], ensure[1], ensure[2],
 			[]string{"aggregate/invariants-enforced-by-root", "invariant/enforced-at-every-mutation"},
 		},
 		{
 			"assertion on a command", "`assertions` under the aggregate, `on` the command", "aggregate root", "`Assert` and the key, called by that command",
-			fmt.Sprintf("`%s`: `%s` on `%s`", agg.Name, aggAs.Key, aggAs.On), assert[0], assert[1],
+			fmt.Sprintf("`%s`: `%s` on `%s`", agg.Name, aggAs.Key, aggAs.On), assert[0], assert[1], assert[2],
 			[]string{"assertion/checked-by-its-operation"},
 		},
 		{
 			"assertion on a service operation", "`assertions` under the domain service, `on` the operation", "domain service", "`Assert` and the key, called by that operation",
-			fmt.Sprintf("`%s`: `%s` on `%s`", svc.Name, svcAs.Key, svcAs.On), svcAssert[0], svcAssert[1],
+			fmt.Sprintf("`%s`: `%s` on `%s`", svc.Name, svcAs.Key, svcAs.On), svcAssert[0], svcAssert[1], svcAssert[2],
 			[]string{"assertion/checked-by-its-operation"},
 		},
 		{
 			"specification", "`specifications`", "its own type", "`SatisfiedBy`",
-			"the example records none", "", "",
+			"the example records none", "", "", "",
 			[]string{"specification/satisfaction-method"},
 		},
 		{
 			"delivery policy: notify, export, retry, commit", "not recorded", "application service, or a subscriber to a domain event", "plain code",
-			"publishing the events after the unit of work", flow[0], flow[1], nil,
+			"publishing the events after the unit of work", flow[0], flow[1], flow[2], nil,
 		},
 		{
 			"programming guard: a nil check, a parse failure", "not recorded", "the code that needs it", "plain code",
-			"", "", "", nil,
+			"", "", "", "", nil,
 		},
 	}
 	p.printf("## Where each rule lives\n\n")
-	p.printf("The example column quotes the worked example's `domain.arclint.yaml`; the Go and TypeScript columns name the method each language spells for it, read from the example's code.\n\n")
-	p.printf("| The rule is | Recorded as | Lives on | Checked by | In the example | Go | TypeScript | Built-in rules |\n")
-	p.printf("|---|---|---|---|---|---|---|---|\n")
+	p.printf("The example column quotes the worked example's `domain.arclint.yaml`; the Go, TypeScript, and Rust columns name the method each language spells for it, read from the example's code.\n\n")
+	p.printf("| The rule is | Recorded as | Lives on | Checked by | In the example | Go | TypeScript | Rust | Built-in rules |\n")
+	p.printf("|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range rows {
 		var ids []string
 		for _, id := range r.rules {
@@ -331,8 +377,8 @@ func (p *page) homes(ctx vocab.BoundedContext) error {
 			}
 			ids = append(ids, "`"+id+"`")
 		}
-		p.printf("| %s | %s | %s | %s | %s | %s | %s | %s |\n",
-			r.rule, r.recorded, r.lives, r.check, r.example, code(r.goCell), code(r.tsCell), strings.Join(ids, "<br>"))
+		p.printf("| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			r.rule, r.recorded, r.lives, r.check, r.example, code(r.goCell), code(r.tsCell), code(r.rsCell), strings.Join(ids, "<br>"))
 	}
 	p.printf("\n")
 	ab, err := p.block("application_service")
@@ -347,11 +393,12 @@ func (p *page) homes(ctx vocab.BoundedContext) error {
 	return nil
 }
 
-// declared reads the name the Go and TypeScript snippets of an anchor
-// declare first: a Go function or method, a TypeScript method, a static
-// factory spelled Type.method.
-func (p *page) declared(anchor string) ([2]string, error) {
-	var out [2]string
+// declared reads the name the Go, TypeScript, and Rust snippets of an
+// anchor declare first: a Go function or method, a TypeScript method, a
+// static factory spelled Type.method, and a Rust function optionally
+// qualified with rsOwner::fn.
+func (p *page) declared(anchor, rsOwner string) ([3]string, error) {
+	var out [3]string
 	g, err := p.sn.get(goExample, anchor)
 	if err != nil {
 		return out, err
@@ -360,10 +407,15 @@ func (p *page) declared(anchor string) ([2]string, error) {
 	if err != nil {
 		return out, err
 	}
+	r, err := p.sn.get(rsExample, anchor)
+	if err != nil {
+		return out, err
+	}
 	gm := goDecl.FindStringSubmatch(g.text)
 	tm := tsDecl.FindStringSubmatch(t.text)
-	if gm == nil || tm == nil {
-		return out, fmt.Errorf("anchor %q: no declaration in the Go or the TypeScript snippet", anchor)
+	rm := rsDecl.FindStringSubmatch(r.text)
+	if gm == nil || tm == nil || rm == nil {
+		return out, fmt.Errorf("anchor %q: no declaration in the Go, TypeScript, or Rust snippet", anchor)
 	}
 	out[0] = gm[1]
 	out[1] = tm[2]
@@ -376,6 +428,10 @@ func (p *page) declared(anchor string) ([2]string, error) {
 		}
 		out[1] = ret[1] + "." + tm[2]
 	}
+	out[2] = rm[1]
+	if rsOwner != "" {
+		out[2] = rsOwner + "::" + rm[1]
+	}
 	return out, nil
 }
 
@@ -383,11 +439,13 @@ var (
 	goDecl         = regexp.MustCompile(`(?m)^func (?:\([^)]*\) )?(\w+)\(`)
 	tsDecl         = regexp.MustCompile(`(?m)^(static )?(?:async )?([a-zA-Z]\w*)\(`)
 	tsStaticReturn = regexp.MustCompile(`(?m)^static \w+\([^)]*\): (\w+)`)
+	rsDecl         = regexp.MustCompile(`(?m)^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-zA-Z_]\w*)\(`)
 )
 
-// spelled returns the Go and TypeScript spellings of a method named for
-// a key, and requires both snippets of the anchor to declare them.
-func (p *page) spelled(anchor, term string) ([2]string, error) {
+// spelled returns the Go, TypeScript, and Rust spellings of a method
+// named for a key, and requires all three snippets of the anchor to
+// declare them.
+func (p *page) spelled(anchor, term string) ([3]string, error) {
 	names, err := spellings(term)
 	if err != nil {
 		return names, err
@@ -400,21 +458,28 @@ func (p *page) spelled(anchor, term string) ([2]string, error) {
 	if err != nil {
 		return names, err
 	}
-	if !strings.Contains(g.text, ") "+names[0]+"(") || !strings.Contains(t.text, names[1]+"(") {
-		return names, fmt.Errorf("anchor %q does not declare %s in Go and %s in TypeScript", anchor, names[0], names[1])
+	r, err := p.sn.get(rsExample, anchor)
+	if err != nil {
+		return names, err
+	}
+	if !strings.Contains(g.text, ") "+names[0]+"(") || !strings.Contains(t.text, names[1]+"(") || !strings.Contains(r.text, "fn "+names[2]+"(") {
+		return names, fmt.Errorf("anchor %q does not declare %s in Go, %s in TypeScript, and %s in Rust", anchor, names[0], names[1], names[2])
 	}
 	return names, nil
 }
 
-// spellings renders a term in the method case of Go and of TypeScript.
-func spellings(term string) ([2]string, error) {
-	var out [2]string
+// spellings renders a term in the method case of Go, TypeScript, and Rust.
+func spellings(term string) ([3]string, error) {
+	var out [3]string
 	var err error
 	if out[0], err = rule.CaseTerm(term, "PascalCase"); err != nil {
 		return out, fmt.Errorf("spell %q for Go: %w", term, err)
 	}
 	if out[1], err = rule.CaseTerm(term, "camelCase"); err != nil {
 		return out, fmt.Errorf("spell %q for TypeScript: %w", term, err)
+	}
+	if out[2], err = rule.CaseTerm(term, "snake_case"); err != nil {
+		return out, fmt.Errorf("spell %q for Rust: %w", term, err)
 	}
 	return out, nil
 }
@@ -424,7 +489,7 @@ func spellings(term string) ([2]string, error) {
 // value's door, the event, and the rule no one owns.
 func (p *page) walkThrough() error {
 	p.printf("## Provisioning a tenant, top to bottom\n\n")
-	p.printf("The worked example is the identity and access context of Vernon's *Implementing Domain-Driven Design*, written twice: in Go under `docs/examples/go` and in TypeScript under `docs/examples/ts`, from one `domain.arclint.yaml`. ")
+	p.printf("The worked example is the identity and access context of Vernon's *Implementing Domain-Driven Design*, written three times: in Go under `docs/examples/go`, in TypeScript under `docs/examples/ts`, and in Rust under `docs/examples/rs`, from one domain model. ")
 	p.printf("Provisioning a tenant touches every word above.\n\n")
 	steps := []struct {
 		title, text string
@@ -507,8 +572,13 @@ func (p *page) walkThrough() error {
 			if err != nil {
 				return err
 			}
+			r, err := p.sn.get(rsExample, a)
+			if err != nil {
+				return err
+			}
 			p.fence("go", g.file, g.text)
 			p.fence("ts", t.file, t.text)
+			p.fence("rust", r.file, r.text)
 		}
 	}
 	return nil

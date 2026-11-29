@@ -38,7 +38,7 @@ func TestBuiltInPatternsAreAvailableWithDigests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Available: %v", err)
 	}
-	want := []string{"arclint/hexagonal@0.1.0-beta.2", "arclint/vertical@0.1.0"}
+	want := []string{"arclint/hexagonal@0.1.0-beta.3", "arclint/vertical@0.1.0"}
 	if len(available) != len(want) {
 		t.Fatalf("available = %d, want %d", len(available), len(want))
 	}
@@ -170,8 +170,8 @@ var hexagonalTestFiles = []string{"internal/domain/order_test.go", "src/domain/o
 
 func TestHexagonalPatternLoads(t *testing.T) {
 	p := builtIn(t, "hexagonal")
-	if p.Reference().String() != "arclint/hexagonal@0.1.0-beta.2" {
-		t.Errorf("reference = %q, want arclint/hexagonal@0.1.0-beta.2", p.Reference())
+	if p.Reference().String() != "arclint/hexagonal@0.1.0-beta.3" {
+		t.Errorf("reference = %q, want arclint/hexagonal@0.1.0-beta.3", p.Reference())
 	}
 	var coverage []string
 	for _, l := range p.Coverage() {
@@ -219,7 +219,7 @@ func TestHexagonalPatternLoads(t *testing.T) {
 		if r.Rationale().String() == "" {
 			t.Errorf("%s: missing rationale", id)
 		}
-		if ref, ok := r.Provenance(); !ok || ref.String() != "arclint/hexagonal@0.1.0-beta.2" {
+		if ref, ok := r.Provenance(); !ok || ref.String() != "arclint/hexagonal@0.1.0-beta.3" {
 			t.Errorf("%s provenance = %v %v", id, ref, ok)
 		}
 		if want, ok := wantTypes[id]; !ok {

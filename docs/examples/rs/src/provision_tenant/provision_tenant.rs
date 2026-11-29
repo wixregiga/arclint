@@ -105,6 +105,7 @@ impl ProvisionTenant {
     }
 
     /// Executes the tenant provisioning flow.
+    // ANCHOR: application-service
     pub fn execute(&self, req: ProvisionTenantRequest) -> Result<Outcome, ProvisionTenantError> {
         let name = TenantName::new(&req.tenant_name)?;
         let full_name = FullName::new(&req.administrator_first_name, &req.administrator_last_name)?;
@@ -132,4 +133,5 @@ impl ProvisionTenant {
             initial_password: provisioned.initial_password,
         })
     }
+    // ANCHOR_END: application-service
 }

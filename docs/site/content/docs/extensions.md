@@ -262,10 +262,11 @@ no findings evaluate undetermined, never conformance.
 
 ## Dependency facts
 
-Go, TypeScript, and Python supply observations through the same scoped Facts
+Go, TypeScript, Python, and Rust supply observations through the same scoped Facts
 contract and the same SDK methods. The observations retain language-specific
-precision: a Go package target remains a directory, while a resolved TypeScript
-or Python file target retains its exact path.
+precision: a Go package target remains a directory, while a resolved TypeScript,
+Python, or Rust file target retains its exact path (falling back to a crate or
+module directory when unresolved to a single file).
 
 `ctx.facts(path)` includes already-collected imports by default alongside
 `decls`. No opt-in, command, second query, or additional parse is needed.
@@ -387,7 +388,7 @@ carries `params` and `results`. Types are whitespace-collapsed source
 text, not resolved types, so signature comparison is structural rather
 than proof.
 
-Go facts are parser-exact. TypeScript and Python declarations come from
+Go facts are parser-exact. TypeScript, Python, and Rust declarations come from
 their pinned tree-sitter grammars. Check `facts.declarationsAvailable`
 before treating an empty `decls` array as an observed absence of declarations.
 
@@ -400,8 +401,9 @@ before treating an empty `decls` array as an observed absence of declarations.
 
 Parameters may carry `name`, `type`, `optional`, and `variadic`. Python
 splats retain their prefix, TypeScript destructuring has an empty name,
-and Go result names are dropped. Use these facts for syntax-level checks
-such as arity and parameter shape.
+Rust `self` receivers are omitted from `params`, and Go result names are
+dropped. Use these facts for syntax-level checks such as arity and
+parameter shape.
 
 ## Params schemas
 

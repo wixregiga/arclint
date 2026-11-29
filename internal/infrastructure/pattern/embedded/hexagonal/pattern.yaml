@@ -3,7 +3,7 @@
 # Adopt from rules.arclint.yaml:
 #
 #   extends:
-#     - pattern: arclint/hexagonal@0.1.0-beta.2
+#     - pattern: arclint/hexagonal@0.1.0-beta.3
 #       bind:
 #         domain: internal/domain/**
 #         ...
@@ -13,7 +13,7 @@
 pattern:
   namespace: arclint
   name: hexagonal
-  version: 0.1.0-beta.2
+  version: 0.1.0-beta.3
   coverage: [go, ts, py, rs]
   documentation: |
     Ports and adapters around an isolated core (domain and application).

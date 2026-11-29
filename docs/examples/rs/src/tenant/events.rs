@@ -8,12 +8,14 @@ use crate::event::Event;
 use super::{TenantID, TenantName};
 
 /// Raised when a new tenant is provisioned.
+// ANCHOR: event
 #[derive(Debug, Clone)]
 pub struct TenantProvisioned {
     pub tenant_id: TenantID,
     pub name: TenantName,
     occurred_on: SystemTime,
 }
+// ANCHOR_END: event
 
 impl TenantProvisioned {
     pub(crate) fn new(tenant_id: TenantID, name: TenantName, occurred_on: SystemTime) -> Self {

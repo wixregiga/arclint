@@ -1,7 +1,7 @@
 package main
 
 // The context command lists the recorded entries a worksite uses apart
-// from those it declares: in Go, TypeScript, and Python, each used
+// from those it declares: in Go, TypeScript, Python, and Rust, each used
 // entry with the lines that reach it and the contracts that bind them,
 // and every reference resolution could not follow, with its reason.
 
@@ -291,6 +291,104 @@ zones:
 			undetermined: []string{
 				"    ordering/app/place_order.py:10: order has no declared type\n",
 				"    ordering/app/place_order.py:11: handler has no declared type\n",
+			},
+		},
+		{
+			name: "rust",
+			files: map[string]string{
+				"Cargo.toml": `[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+`,
+				"rules.arclint.yaml": `runtime: [rs]
+zones:
+  ordering:
+    paths: [src/ordering/**]
+  app:
+    paths: [src/app/**]
+`,
+				"src/lib.rs": `pub mod app;
+pub mod ordering;
+`,
+				"src/ordering/mod.rs": `pub mod money;
+pub mod order;
+`,
+				"src/ordering/money.rs": `pub struct Money {
+    pub cents: i64,
+}
+
+impl Money {
+    pub fn of(cents: i64) -> Money {
+        if cents < 0 {
+            panic!("negative");
+        }
+        Money { cents }
+    }
+}
+`,
+				"src/ordering/order.rs": `use crate::ordering::money::Money;
+
+pub struct Order {
+    pub total: Money,
+}
+
+impl Order {
+    pub fn new(total: Money) -> Self {
+        Self { total }
+    }
+
+    pub fn place(&self) {
+        self.ensure_has_total();
+    }
+
+    pub fn ensure_has_total(&self) {}
+}
+
+pub struct Pricing;
+
+impl Pricing {
+    pub fn quote(&self, order: &Order) -> Money {
+        self.assert_quote_positive();
+        Money { cents: order.total.cents }
+    }
+
+    pub fn assert_quote_positive(&self) {}
+}
+`,
+				"src/app/mod.rs": `pub mod place_order;
+`,
+				"src/app/place_order.rs": `use crate::ordering::money::Money;
+use crate::ordering::order::{Order, Pricing};
+
+pub struct PlaceOrder {
+    pricing: Pricing,
+}
+
+impl PlaceOrder {
+    pub fn run<H>(&self, cents: i64, handler: H) -> Money {
+        let order = Order::new(Money::of(cents));
+        order.place();
+        handler.notify(&order);
+        self.pricing.quote(&order)
+    }
+}
+`,
+			},
+			worksite: "src/app/place_order.rs",
+			headline: "nothing recorded is declared here; 3 entries used here, 1 reference undetermined;",
+			roles:    map[string]string{"Order": "aggregate", "Money": "value_object", "Pricing": "domain_service"},
+			used: []string{
+				"  used here, context ordering:\n",
+				"    service Pricing: src/app/place_order.rs:5,13\n",
+				"      assertion quote-positive (Pricing, on Quote): A quote is positive. src/ordering/order.rs:27\n",
+				"    aggregate Order: src/app/place_order.rs:10,11\n",
+				"      invariant has-total (Order): An Order carries a total. src/ordering/order.rs:16\n",
+				"    value object Money: src/app/place_order.rs:10\n",
+				"      invariant not-negative (Money): Money is never negative. src/ordering/money.rs:6\n",
+			},
+			undetermined: []string{
+				"    src/app/place_order.rs:12: H is an unconstrained type parameter\n",
 			},
 		},
 	} {
