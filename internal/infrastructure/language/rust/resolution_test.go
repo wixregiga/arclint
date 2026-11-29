@@ -1721,3 +1721,87 @@ pub fn call_spec_trait_generic<T>(x: &SpecBox<T>) {
 	assertMethodSave("", "call_spec_trait_u16", "Widget")
 	assertUndetermined("call_spec_trait_generic", "fetch")
 }
+
+func TestBindingsShadowPreludeFunctionDropAndTypeOnlyItems(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Braced {
+    pub x: i32,
+}
+
+pub enum Status {
+    Active,
+}
+
+pub struct Aggregate;
+
+impl Aggregate {
+    pub fn run_param(&self, drop: &dyn Repository) {
+        drop.save();
+    }
+
+    pub fn run_local(&self, repo: &dyn Repository) {
+        let drop = repo;
+        drop.save();
+    }
+
+    pub fn run_match(&self, opt: Option<&dyn Repository>) {
+        match opt {
+            Some(drop) => drop.save(),
+            None => {}
+        }
+    }
+
+    pub fn run_braced_and_enum(&self, Braced: &dyn Repository, Status: &dyn Repository) {
+        Braced.save();
+        Status.save();
+    }
+
+    pub fn run_unshadowed_drop(&self, x: i32) {
+        drop(x);
+    }
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	for _, fnName := range []string{"run_param", "run_local", "run_match"} {
+		sv, ok := findCall(lib.Calls, "Aggregate", fnName, "save")
+		if !ok {
+			t.Fatalf("Aggregate::%s missing save() call", fnName)
+		}
+		if !sv.Target.Declares("src/lib.rs", "Repository") || sv.Target.Name != "save" {
+			t.Errorf("Aggregate::%s save() Target = %+v, want src/lib.rs:Repository::save", fnName, sv.Target)
+		}
+		if !sv.Receiver.Declares("src/lib.rs", "Repository") {
+			t.Errorf("Aggregate::%s save() Receiver = %+v, want src/lib.rs:Repository", fnName, sv.Receiver)
+		}
+	}
+
+	var beSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.EnclosingOwner == "Aggregate" && c.Enclosing == "run_braced_and_enum" && c.Callee == "save" {
+			beSaves = append(beSaves, c)
+		}
+	}
+	if len(beSaves) != 2 {
+		t.Fatalf("Aggregate::run_braced_and_enum save() count = %d, want 2; calls=%+v", len(beSaves), lib.Calls)
+	}
+	for i, sv := range beSaves {
+		if !sv.Target.Declares("src/lib.rs", "Repository") || sv.Target.Name != "save" {
+			t.Errorf("Aggregate::run_braced_and_enum save[%d] Target = %+v, want Repository::save", i, sv.Target)
+		}
+	}
+
+	dr, ok := findCall(lib.Calls, "Aggregate", "run_unshadowed_drop", "drop")
+	if !ok {
+		t.Fatal("Aggregate::run_unshadowed_drop missing drop() call")
+	}
+	if dr.Target.Resolution != conformance.ResolutionExternal || dr.Target.Package != "std" || dr.Target.Name != "drop" {
+		t.Errorf("Aggregate::run_unshadowed_drop drop() Target = %+v, want External std drop", dr.Target)
+	}
+}

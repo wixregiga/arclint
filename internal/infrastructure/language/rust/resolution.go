@@ -97,6 +97,10 @@ var rustPreludeTypes = map[string]bool{
 	"From": true, "Into": true, "TryFrom": true, "TryInto": true, "AsRef": true, "AsMut": true,
 }
 
+var rustPreludeVariants = map[string]bool{
+	ctorSome: true, "None": true, ctorOk: true, ctorErr: true,
+}
+
 var rustPreludeFuncs = map[string]bool{
 	ctorSome: true, "None": true, ctorOk: true, ctorErr: true, "drop": true,
 }
@@ -1405,14 +1409,30 @@ func (idx *resIndex) bindPatternType(bctx patternBindCtx, pat *gotreesitter.Node
 }
 
 func (idx *resIndex) isNonBindingPatternIdent(bctx patternBindCtx, name string) bool {
-	if rustPreludeFuncs[name] {
+	if rustPreludeVariants[name] {
 		return true
 	}
 	ref, sym := idx.lookupSegsInScope(bctx.fc, bctx.modPath, []string{name}, bctx.selfSym, bctx.bounds, bctx.scope)
 	if ref.Resolution == conformance.ResolutionDeclared && sym != nil {
-		return sym.kind == declKindConst || sym.kind == declKindStruct || sym.kind == declKindEnum
+		return sym.kind == declKindConst || sym.kind == declKindVar || idx.isValueNamespaceStruct(sym)
 	}
 	return false
+}
+
+func (idx *resIndex) isValueNamespaceStruct(sym *resolvedSymbol) bool {
+	if sym == nil || sym.kind != declKindStruct {
+		return false
+	}
+	fc := idx.files[sym.file]
+	if fc == nil || sym.itemIdx < 0 || sym.itemIdx >= len(fc.df.items) || fc.pf.lang == nil {
+		return false
+	}
+	n := fc.df.items[sym.itemIdx].node
+	if n == nil {
+		return false
+	}
+	body := n.ChildByFieldName(nodeBody, fc.pf.lang)
+	return body == nil || body.Type(fc.pf.lang) != nodeFieldDeclList
 }
 
 func (idx *resIndex) bindNamedPatternChildren(bctx patternBindCtx, pat, skip *gotreesitter.Node, vt valType, scope *varScope) {
