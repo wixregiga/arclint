@@ -682,7 +682,7 @@ func (r *resolver) collectReexports(c *crateInfo) {
 			continue
 		}
 		for _, u := range pf.uses {
-			if !u.exported || len(u.segments) == 0 {
+			if !u.exported || u.blockLocal || len(u.segments) == 0 {
 				continue
 			}
 			useMod := joinModPath(modPath, strings.Join(u.inlineModPrefix, "::"))

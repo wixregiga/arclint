@@ -36,6 +36,7 @@ const (
 	nodeMutPattern           = "mut_pattern"
 	nodeTupleStructPattern   = "tuple_struct_pattern"
 	nodeStructPattern        = "struct_pattern"
+	nodeUseDecl              = "use_declaration"
 )
 
 type rawImport struct {
@@ -44,6 +45,7 @@ type rawImport struct {
 	segments          []string
 	line              int
 	exported          bool
+	blockLocal        bool
 	alias             string
 	wildcard          bool
 	attrPath          string
@@ -129,7 +131,7 @@ func extractFile(ps *parsers, src []byte, keepAST bool) parsedFile {
 		}
 		return out
 	}
-	ex.walkContainer(root, newLexicalScope(nil), nil)
+	ex.walkContainer(root, newLexicalScope(nil), nil, false)
 	if keepAST {
 		ex.out.src, ex.out.lang, ex.out.root = src, lang, root
 	}
@@ -189,7 +191,7 @@ type extractor struct {
 // walkContainer visits a source_file, declaration_list, or block.
 // Outer attribute_item siblings attach to the following item so
 // #[cfg(test)] excludes the whole item and #[path = "..."] annotates mod.
-func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
+func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
 	items := e.collectAnnotatedItems(container)
 	// Seed item-level declarations first because Rust items are visible
 	// throughout their enclosing module or block regardless of order.
@@ -206,7 +208,7 @@ func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalSc
 		for _, attr := range it.attrs {
 			e.extractAttrNode(attr, scope, inlineMod)
 		}
-		e.visitNode(it.node, scope, inlineMod, it.modPathAttr)
+		e.visitNode(it.node, scope, inlineMod, it.modPathAttr, inBlock)
 	}
 }
 
@@ -244,6 +246,9 @@ func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annota
 				item.modPathAttr = p
 			}
 		}
+		if kind == nodeFunctionItem && hasTestAttr(pending, e.lang, e.src) {
+			item.cfgTest = true
+		}
 		pending = nil
 		items = append(items, item)
 	}
@@ -257,8 +262,8 @@ func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
 		if nm := n.ChildByFieldName("name", e.lang); nm != nil {
 			scope.add(nm.Text(e.src))
 		}
-	case "use_declaration":
-		for _, leaf := range e.extractUseDecl(n, nil) {
+	case nodeUseDecl:
+		for _, leaf := range e.extractUseDecl(n, nil, false) {
 			if leaf.wildcard {
 				continue
 			}
@@ -279,7 +284,7 @@ func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
 	}
 }
 
-func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, modPathAttr string) {
+func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, modPathAttr string, inBlock bool) {
 	if n == nil {
 		return
 	}
@@ -290,64 +295,64 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 	case "attribute_item":
 		e.extractAttrNode(n, scope, inlineMod)
 		return
-	case "use_declaration":
-		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod)...)
+	case nodeUseDecl:
+		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod, inBlock)...)
 		return
 	case "extern_crate_declaration":
 		e.extractExternCrate(n)
 		return
 	case "mod_item":
-		e.visitModItem(n, inlineMod, modPathAttr)
+		e.visitModItem(n, inlineMod, modPathAttr, inBlock)
 		return
 	case nodeBlock:
-		e.walkContainer(n, newLexicalScope(scope), inlineMod)
+		e.walkContainer(n, newLexicalScope(scope), inlineMod, true)
 		return
 	case "function_item":
-		e.visitFunctionItem(n, scope, inlineMod)
+		e.visitFunctionItem(n, scope, inlineMod, inBlock)
 		return
 	case "struct_item", "enum_item", "trait_item", "type_item", "union_item", "impl_item":
 		childScope := newLexicalScope(scope)
 		e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), childScope)
-		e.visitChildren(n, childScope, inlineMod)
+		e.visitChildren(n, childScope, inlineMod, inBlock)
 		return
 	case "declaration_list":
-		e.walkContainer(n, scope, inlineMod)
+		e.walkContainer(n, scope, inlineMod, inBlock)
 		return
 	case "let_declaration":
 		// Evaluate initializer before introducing the binding.
 		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, scope, inlineMod, "")
+			e.visitNode(val, scope, inlineMod, "", inBlock)
 		}
 		if typ := n.ChildByFieldName("type", e.lang); typ != nil {
-			e.visitNode(typ, scope, inlineMod, "")
+			e.visitNode(typ, scope, inlineMod, "", inBlock)
 		}
 		if alt := n.ChildByFieldName("alternative", e.lang); alt != nil {
-			e.visitNode(alt, scope, inlineMod, "")
+			e.visitNode(alt, scope, inlineMod, "", inBlock)
 		}
 		e.seedPatternBindings(n.ChildByFieldName("pattern", e.lang), scope)
 		return
 	case "for_expression":
 		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, scope, inlineMod, "")
+			e.visitNode(val, scope, inlineMod, "", inBlock)
 		}
 		bodyScope := newLexicalScope(scope)
 		e.seedPatternBindings(n.ChildByFieldName("pattern", e.lang), bodyScope)
-		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "")
+		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "", inBlock)
 		return
 	case nodeClosureExpr:
 		bodyScope := newLexicalScope(scope)
 		e.seedParamsBindings(n.ChildByFieldName("parameters", e.lang), bodyScope)
-		e.visitNode(n.ChildByFieldName("return_type", e.lang), bodyScope, inlineMod, "")
-		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "")
+		e.visitNode(n.ChildByFieldName("return_type", e.lang), bodyScope, inlineMod, "", inBlock)
+		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "", inBlock)
 		return
 	case "match_arm":
 		armScope := newLexicalScope(scope)
 		if pat := n.ChildByFieldName("pattern", e.lang); pat != nil {
-			e.visitNode(pat, scope, inlineMod, "")
+			e.visitNode(pat, scope, inlineMod, "", inBlock)
 			e.seedPatternBindings(pat, armScope)
 		}
 		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, armScope, inlineMod, "")
+			e.visitNode(val, armScope, inlineMod, "", inBlock)
 		}
 		return
 	case nodeScopedIdentifier, nodeScopedTypeIdentifier:
@@ -355,7 +360,7 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		return
 	case "macro_invocation":
 		if mac := n.ChildByFieldName("macro", e.lang); mac != nil {
-			e.visitNode(mac, scope, inlineMod, "")
+			e.visitNode(mac, scope, inlineMod, "", inBlock)
 		}
 		if tt := n.ChildByFieldName("arguments", e.lang); tt != nil {
 			e.scanTokenTree(tt, scope, inlineMod)
@@ -369,16 +374,16 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		}
 		return
 	}
-	e.visitChildren(n, scope, inlineMod)
+	e.visitChildren(n, scope, inlineMod, inBlock)
 }
 
-func (e *extractor) visitChildren(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
+func (e *extractor) visitChildren(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
 	for i := 0; i < n.NamedChildCount(); i++ {
-		e.visitNode(n.NamedChild(i), scope, inlineMod, "")
+		e.visitNode(n.NamedChild(i), scope, inlineMod, "", inBlock)
 	}
 }
 
-func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPathAttr string) {
+func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPathAttr string, inBlock bool) {
 	nm := n.ChildByFieldName("name", e.lang)
 	if nm == nil {
 		return
@@ -401,10 +406,10 @@ func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPa
 	}
 	nextInline := append(append([]string(nil), inlineMod...), modName)
 	// Inline modules establish an isolated module scope in Rust.
-	e.walkContainer(body, newLexicalScope(nil), nextInline)
+	e.walkContainer(body, newLexicalScope(nil), nextInline, inBlock)
 }
 
-func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
+func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
 	fnScope := newLexicalScope(scope)
 	e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), fnScope)
 	params := n.ChildByFieldName("parameters", e.lang)
@@ -415,7 +420,7 @@ func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope,
 		case nodeIdentifier, "visibility_modifier", "function_modifiers":
 			continue
 		default:
-			e.visitNode(c, fnScope, inlineMod, "")
+			e.visitNode(c, fnScope, inlineMod, "", inBlock)
 		}
 	}
 }
@@ -506,7 +511,7 @@ func (e *extractor) extractExternCrate(n *gotreesitter.Node) {
 	})
 }
 
-func (e *extractor) extractUseDecl(n *gotreesitter.Node, inlineMod []string) []rawImport {
+func (e *extractor) extractUseDecl(n *gotreesitter.Node, inlineMod []string, blockLocal bool) []rawImport {
 	exported := false
 	for i := 0; i < n.NamedChildCount(); i++ {
 		if n.NamedChild(i).Type(e.lang) == "visibility_modifier" {
@@ -520,8 +525,9 @@ func (e *extractor) extractUseDecl(n *gotreesitter.Node, inlineMod []string) []r
 	}
 	var out []rawImport
 	e.flattenUseTree(arg, nil, false, exported, int(n.StartPoint().Row)+1, &out)
-	if len(inlineMod) > 0 {
-		for i := range out {
+	for i := range out {
+		out[i].blockLocal = blockLocal
+		if len(inlineMod) > 0 {
 			out[i].inlineModPrefix = append([]string(nil), inlineMod...)
 		}
 	}
@@ -627,7 +633,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 func (e *extractor) extractScopedPath(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
 	segs, leading, extras := e.flattenScopedNode(n)
 	for _, extra := range extras {
-		e.visitNode(extra, scope, inlineMod, "")
+		e.visitNode(extra, scope, inlineMod, "", false)
 	}
 	if len(segs) >= 2 || (leading && len(segs) >= 1) {
 		e.recordQualifiedCandidate(segs, leading, int(n.StartPoint().Row)+1, scope, inlineMod)

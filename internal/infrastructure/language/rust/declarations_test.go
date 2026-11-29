@@ -191,3 +191,47 @@ fn integrates_order() {}
 		t.Fatalf("tests/integration_test.rs DeclaredTests = %+v", integ.DeclaredTests)
 	}
 }
+
+func TestStandaloneTestFunctionsExcludedFromProductionFacts(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/domain.rs": `pub fn domain_op() {}
+
+#[test]
+fn reads_fixture() {
+    use std::fs;
+    let _ = fs::read_to_string("fixture");
+    let _ = std::fs::read_to_string("fixture");
+    domain_op();
+}
+
+#[tokio::test]
+async fn async_fixture() {
+    let _ = std::env::var("X");
+}
+`,
+	})
+
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls)
+	dom := facts["src/domain.rs"]
+
+	if len(dom.Imports) != 0 {
+		t.Errorf("standalone test function imports leaked into production Imports: %+v", dom.Imports)
+	}
+	if len(dom.Declarations) != 1 || dom.Declarations[0].Kind != "func" || dom.Declarations[0].Name != "domain_op" {
+		t.Errorf("production Declarations = %+v, want only domain_op", dom.Declarations)
+	}
+	if len(dom.Calls) != 0 {
+		t.Errorf("standalone test function calls leaked into production Calls: %+v", dom.Calls)
+	}
+
+	wantTests := []string{"reads_fixture", "async_fixture"}
+	if len(dom.DeclaredTests) != len(wantTests) {
+		t.Fatalf("DeclaredTests = %+v, want %d", dom.DeclaredTests, len(wantTests))
+	}
+	for i, wantName := range wantTests {
+		got := dom.DeclaredTests[i]
+		if got.Name != wantName || got.Module != "" {
+			t.Errorf("DeclaredTests[%d] = %+v, want {Name:%q Module:\"\"}", i, got, wantName)
+		}
+	}
+}

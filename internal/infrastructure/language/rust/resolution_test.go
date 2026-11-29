@@ -1055,3 +1055,100 @@ pub fn unshadowed() {
 		t.Errorf("unshadowed value.save() Target = %+v, want Repository::save", sv.Target)
 	}
 }
+
+func TestBlockLocalUsesStayScopedToEnclosingBlock(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod alt;
+pub mod repo;
+pub mod ui;
+
+use crate::ui::Widget as Thing;
+
+pub fn uses_module_alias_before(thing: &Thing) {
+    thing.save();
+}
+
+pub fn local_use_fn() {
+    use crate::repo::Repository as Thing;
+    let t: &Thing = todo!();
+    t.save();
+    {
+        use crate::alt::Alt as Thing;
+        let a: &Thing = todo!();
+        a.save();
+    }
+    let t2: &Thing = todo!();
+    t2.save();
+}
+
+pub fn uses_module_alias_after(thing: &Thing) {
+    thing.save();
+}
+`,
+		"src/ui.rs": `pub struct Widget;
+impl Widget {
+    pub fn save(&self) {}
+}
+`,
+		"src/repo.rs": `pub struct Repository;
+impl Repository {
+    pub fn save(&self) {}
+}
+`,
+		"src/alt.rs": `pub struct Alt;
+impl Alt {
+    pub fn save(&self) {}
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	imported := map[string]string{}
+	for _, imp := range lib.Imports {
+		imported[imp.Path] = imp.TargetFile
+	}
+	for rawPath, wantTarget := range map[string]string{
+		"crate::ui::Widget":      "src/ui.rs",
+		"crate::repo::Repository": "src/repo.rs",
+		"crate::alt::Alt":        "src/alt.rs",
+	} {
+		if imported[rawPath] != wantTarget {
+			t.Errorf("src/lib.rs Imports = %+v, want %q -> %q", lib.Imports, rawPath, wantTarget)
+		}
+	}
+
+	for _, fnName := range []string{"uses_module_alias_before", "uses_module_alias_after"} {
+		sv, ok := findCall(lib.Calls, "", fnName, "save")
+		if !ok {
+			t.Fatalf("%s missing save() call", fnName)
+		}
+		if !sv.Target.Declares("src/ui.rs", "Widget") || sv.Target.Name != "save" {
+			t.Errorf("%s thing.save() Target = %+v, want src/ui.rs:Widget::save", fnName, sv.Target)
+		}
+	}
+
+	var localSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "local_use_fn" && c.Callee == "save" {
+			localSaves = append(localSaves, c)
+		}
+	}
+	wantLocal := []struct {
+		file  string
+		owner string
+	}{
+		{"src/repo.rs", "Repository"},
+		{"src/alt.rs", "Alt"},
+		{"src/repo.rs", "Repository"},
+	}
+	if len(localSaves) != len(wantLocal) {
+		t.Fatalf("local_use_fn save count = %d, want %d; calls=%+v", len(localSaves), len(wantLocal), localSaves)
+	}
+	for i, w := range wantLocal {
+		got := localSaves[i]
+		if !got.Target.Declares(w.file, w.owner) || got.Target.Name != "save" {
+			t.Errorf("local_use_fn save[%d] (line %d) Target = %+v, want %s:%s::save", i, got.Line, got.Target, w.file, w.owner)
+		}
+	}
+}

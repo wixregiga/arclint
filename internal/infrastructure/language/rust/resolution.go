@@ -145,12 +145,13 @@ type fileResolveCtx struct {
 }
 
 type valType struct {
-	ref      conformance.Reference
-	sym      *resolvedSymbol
-	typeNode *gotreesitter.Node // original syntax node when available
-	nodeFile string             // file where typeNode lives
-	nodeMod  string
-	nodeSelf *resolvedSymbol // enclosing Self type for typeNode (e.g., -> Result<Self, E>)
+	ref       conformance.Reference
+	sym       *resolvedSymbol
+	typeNode  *gotreesitter.Node // original syntax node when available
+	nodeFile  string             // file where typeNode lives
+	nodeMod   string
+	nodeSelf  *resolvedSymbol // enclosing Self type for typeNode (e.g., -> Result<Self, E>)
+	nodeScope *varScope       // lexical block scope for block-local `use` bindings
 }
 
 type boundTarget struct {
@@ -249,17 +250,30 @@ func (idx *resIndex) indexFileItems(fc *fileResolveCtx) {
 	}
 }
 
+func useBindName(u rawImport) string {
+	if u.wildcard {
+		return ""
+	}
+	if u.alias != "" {
+		return u.alias
+	}
+	if len(u.segments) > 0 {
+		return u.segments[len(u.segments)-1]
+	}
+	return ""
+}
+
 func (idx *resIndex) indexFileUses(fc *fileResolveCtx) {
 	for _, u := range fc.pf.uses {
+		if u.blockLocal {
+			continue
+		}
 		scopeKey := strings.Join(u.inlineModPrefix, "::")
 		if u.wildcard {
 			fc.wildcardsByScope[scopeKey] = append(fc.wildcardsByScope[scopeKey], u)
 			continue
 		}
-		bind := u.alias
-		if bind == "" && len(u.segments) > 0 {
-			bind = u.segments[len(u.segments)-1]
-		}
+		bind := useBindName(u)
 		if bind == "" {
 			continue
 		}
@@ -497,16 +511,16 @@ func isMarkerTraitRef(ref conformance.Reference) bool {
 }
 
 func (idx *resIndex) fieldOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
-	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, false, map[typeKey]bool{})
+	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, nil, false, map[typeKey]bool{})
 }
 
 func (idx *resIndex) resultOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
-	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, true, map[typeKey]bool{})
+	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, nil, true, map[typeKey]bool{})
 }
 
 // resolveOwnType follows Rust references, pointers, smart pointers, Option,
 // (optionally) Result<T, E>, and repository type aliases targeting repo types.
-func (idx *resIndex) resolveOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, unwrapResult bool, seen map[typeKey]bool) (conformance.Reference, *resolvedSymbol) {
+func (idx *resIndex) resolveOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope, unwrapResult bool, seen map[typeKey]bool) (conformance.Reference, *resolvedSymbol) {
 	if tn == nil {
 		return undeterminedRef("missing type node"), nil
 	}
@@ -517,36 +531,36 @@ func (idx *resIndex) resolveOwnType(fc *fileResolveCtx, modPath string, tn *gotr
 		if inner == nil && tn.NamedChildCount() > 0 {
 			inner = tn.NamedChild(tn.NamedChildCount() - 1)
 		}
-		return idx.resolveOwnType(fc, modPath, inner, selfSym, bounds, unwrapResult, seen)
+		return idx.resolveOwnType(fc, modPath, inner, selfSym, bounds, useScope, unwrapResult, seen)
 	case nodeDynType, nodeAbsType:
 		tr := tn.ChildByFieldName(nodeTrait, lang)
 		if tr == nil && tn.NamedChildCount() > 0 {
 			tr = tn.NamedChild(0)
 		}
-		return idx.resolveOwnType(fc, modPath, tr, selfSym, bounds, unwrapResult, seen)
+		return idx.resolveOwnType(fc, modPath, tr, selfSym, bounds, useScope, unwrapResult, seen)
 	case nodeBoundedType:
-		return idx.resolveBoundedType(fc, modPath, tn, selfSym, bounds, seen)
+		return idx.resolveBoundedType(fc, modPath, tn, selfSym, bounds, useScope, seen)
 	case nodeFuncType:
 		return localRef(normalizeTypeText(tn.Text(fc.pf.src))), nil
 	case nodeArrayType, nodeTupleType, nodeUnitType:
 		return localRef(normalizeTypeText(tn.Text(fc.pf.src))), nil
 	case nodeGenericType:
 		base := tn.ChildByFieldName(nodeType, lang)
-		if baseName, isStd := idx.isProvenStdGeneric(fc, modPath, base); isStd {
+		if baseName, isStd := idx.isProvenStdGenericInScope(fc, modPath, base, useScope); isStd {
 			if transparentWrappers[baseName] || (unwrapResult && baseName == typeResultName) {
 				if firstArg := firstTypeArg(tn, lang); firstArg != nil {
-					return idx.resolveOwnType(fc, modPath, firstArg, selfSym, bounds, unwrapResult, seen)
+					return idx.resolveOwnType(fc, modPath, firstArg, selfSym, bounds, useScope, unwrapResult, seen)
 				}
 			}
 		}
-		return idx.resolveNamedTypeNode(fc, modPath, base, selfSym, bounds)
+		return idx.resolveNamedTypeNodeInScope(fc, modPath, base, selfSym, bounds, useScope)
 	default:
-		ref, sym := idx.resolveNamedTypeNode(fc, modPath, tn, selfSym, bounds)
+		ref, sym := idx.resolveNamedTypeNodeInScope(fc, modPath, tn, selfSym, bounds, useScope)
 		aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen)
 		if aliasNode == nil {
 			return ref, sym
 		}
-		rhsRef, rhsSym := idx.resolveOwnType(targetFC, aliasMod, aliasNode, nil, nil, unwrapResult, seen)
+		rhsRef, rhsSym := idx.resolveOwnType(targetFC, aliasMod, aliasNode, nil, nil, nil, unwrapResult, seen)
 		if rhsRef.Resolution == conformance.ResolutionDeclared {
 			return rhsRef, rhsSym
 		}
@@ -574,10 +588,10 @@ func (idx *resIndex) typeAliasTarget(sym *resolvedSymbol, seen map[typeKey]bool)
 	return aliasNode, targetFC, sym.modPath
 }
 
-func (idx *resIndex) resolveBoundedType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, seen map[typeKey]bool) (conformance.Reference, *resolvedSymbol) {
+func (idx *resIndex) resolveBoundedType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope, seen map[typeKey]bool) (conformance.Reference, *resolvedSymbol) {
 	for i := 0; i < tn.NamedChildCount(); i++ {
 		c := tn.NamedChild(i)
-		ref, sym := idx.resolveOwnType(fc, modPath, c, selfSym, bounds, false, seen)
+		ref, sym := idx.resolveOwnType(fc, modPath, c, selfSym, bounds, useScope, false, seen)
 		if isMarkerTraitRef(ref) || c.Type(fc.pf.lang) == nodeLifetime {
 			continue
 		}
@@ -675,10 +689,18 @@ func firstTypeArg(genericNode *gotreesitter.Node, lang *gotreesitter.Language) *
 }
 
 func (idx *resIndex) resolveTypeNode(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
-	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, false, map[typeKey]bool{})
+	return idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, nil)
+}
+
+func (idx *resIndex) resolveTypeNodeInScope(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope) (conformance.Reference, *resolvedSymbol) {
+	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, useScope, false, map[typeKey]bool{})
 }
 
 func (idx *resIndex) resolveNamedTypeNode(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
+	return idx.resolveNamedTypeNodeInScope(fc, modPath, tn, selfSym, bounds, nil)
+}
+
+func (idx *resIndex) resolveNamedTypeNodeInScope(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope) (conformance.Reference, *resolvedSymbol) {
 	if tn == nil {
 		return undeterminedRef("missing type node"), nil
 	}
@@ -689,19 +711,19 @@ func (idx *resIndex) resolveNamedTypeNode(fc *fileResolveCtx, modPath string, tn
 	case nodeScopedTypeIdentifier, nodeScopedIdentifier:
 		ex := &extractor{lang: lang, src: fc.pf.src}
 		segs, _, _ := ex.flattenScopedNode(tn)
-		return idx.lookupSegs(fc, modPath, segs, selfSym, bounds)
+		return idx.lookupSegsInScope(fc, modPath, segs, selfSym, bounds, useScope)
 	case nodeTypeIdentifier, nodeIdentifier, kwCrate, kwSelf, kwSuper:
 		name := tn.Text(fc.pf.src)
-		return idx.lookupSegs(fc, modPath, []string{name}, selfSym, bounds)
+		return idx.lookupSegsInScope(fc, modPath, []string{name}, selfSym, bounds, useScope)
 	case nodeGenericType:
-		return idx.resolveNamedTypeNode(fc, modPath, tn.ChildByFieldName(nodeType, lang), selfSym, bounds)
+		return idx.resolveNamedTypeNodeInScope(fc, modPath, tn.ChildByFieldName(nodeType, lang), selfSym, bounds, useScope)
 	case nodeFuncType:
 		return localRef(normalizeTypeText(tn.Text(fc.pf.src))), nil
 	}
 	return undeterminedRef(fmt.Sprintf("unsupported type form %q", normalizeTypeText(tn.Text(fc.pf.src)))), nil
 }
 
-func (idx *resIndex) lookupSegs(fc *fileResolveCtx, modPath string, segs []string, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
+func (idx *resIndex) lookupSegsInScope(fc *fileResolveCtx, modPath string, segs []string, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope) (conformance.Reference, *resolvedSymbol) {
 	if len(segs) == 0 {
 		return undeterminedRef("empty type path"), nil
 	}
@@ -721,7 +743,7 @@ func (idx *resIndex) lookupSegs(fc *fileResolveCtx, modPath string, segs []strin
 	}
 	effectiveMod := joinModPath(fileMod, modPath)
 
-	return idx.resolveQualifiedFromScope(fc, c, modPath, effectiveMod, segs, 0)
+	return idx.resolveQualifiedFromScope(fc, c, modPath, effectiveMod, segs, 0, useScope)
 }
 
 func lookupSingleSegment(name string, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol, bool) {
@@ -753,10 +775,14 @@ func isStdPackage(pkg string) bool {
 }
 
 func (idx *resIndex) isProvenStdGeneric(fc *fileResolveCtx, modPath string, base *gotreesitter.Node) (string, bool) {
+	return idx.isProvenStdGenericInScope(fc, modPath, base, nil)
+}
+
+func (idx *resIndex) isProvenStdGenericInScope(fc *fileResolveCtx, modPath string, base *gotreesitter.Node, useScope *varScope) (string, bool) {
 	if base == nil {
 		return "", false
 	}
-	ref, _ := idx.resolveNamedTypeNode(fc, modPath, base, nil, nil)
+	ref, _ := idx.resolveNamedTypeNodeInScope(fc, modPath, base, nil, nil, useScope)
 	if ref.Resolution == conformance.ResolutionExternal && isStdPackage(ref.Package) {
 		return ref.Name, true
 	}
@@ -768,14 +794,14 @@ func (idx *resIndex) provenStdGenericName(fc *fileResolveCtx, vt valType) string
 	if resFC == nil || tn == nil || tn.Type(resFC.pf.lang) != nodeGenericType {
 		return ""
 	}
-	name, ok := idx.isProvenStdGeneric(resFC, resMod, tn.ChildByFieldName(nodeType, resFC.pf.lang))
+	name, ok := idx.isProvenStdGenericInScope(resFC, resMod, tn.ChildByFieldName(nodeType, resFC.pf.lang), vt.nodeScope)
 	if !ok {
 		return ""
 	}
 	return name
 }
 
-func (idx *resIndex) resolveQualifiedFromScope(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int) (conformance.Reference, *resolvedSymbol) {
+func (idx *resIndex) resolveQualifiedFromScope(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int, useScope *varScope) (conformance.Reference, *resolvedSymbol) {
 	if depth > 12 || len(segs) == 0 {
 		return undeterminedRef("unresolvable path"), nil
 	}
@@ -790,12 +816,20 @@ func (idx *resIndex) resolveQualifiedFromScope(fc *fileResolveCtx, c *crateInfo,
 		return idx.resolveInTarget(targetTree, crateSegs, depth+1)
 	}
 
-	// 2. Local item or child inline submodule item.
+	// 2. Block-local `use` binding before module items and module-wide uses.
+	if u, ok := useScope.lookupUse(first); ok {
+		expanded := append(append([]string(nil), u.segments...), segs[1:]...)
+		if len(expanded) != len(segs) || expanded[0] != first {
+			return idx.resolveImportPath(fc, c, effectiveMod, expanded, depth+1)
+		}
+	}
+
+	// 3. Local item or child inline submodule item.
 	if ref, sym, ok := idx.lookupLocalOrChildMod(fc, inlineMod, segs); ok {
 		return ref, sym
 	}
 
-	// 3. Explicit `use` binding in this scope (`use crate::...` / `use std::...`).
+	// 4. Explicit `use` binding in this module scope (`use crate::...` / `use std::...`).
 	if u, ok := fc.usesByScope[inlineMod][first]; ok {
 		expanded := append(append([]string(nil), u.segments...), segs[1:]...)
 		// Avoid self-loop if `use foo;` has identical single segment.
@@ -804,14 +838,14 @@ func (idx *resIndex) resolveQualifiedFromScope(fc *fileResolveCtx, c *crateInfo,
 		}
 	}
 
-	// 4. Direct module/external/stdlib root reference.
+	// 5. Direct module/external/stdlib root reference.
 	if isStdlibRoot(first) {
 		return externalRef(normalizeStdlibPath(first, segs[1:]), "", segs[len(segs)-1]), nil
 	}
 	if len(segs) == 1 && (rustPreludeTypes[first] || rustPreludeFuncs[first]) {
 		return externalRef(stdPkgName, "", first), nil
 	}
-	if ref, sym, ok := idx.resolveQualifiedFromCrate(fc, c, inlineMod, effectiveMod, segs, depth); ok {
+	if ref, sym, ok := idx.resolveQualifiedFromCrate(fc, c, inlineMod, effectiveMod, segs, depth, useScope); ok {
 		return ref, sym
 	}
 	return undeterminedRef(strings.Join(segs, "::") + " is neither declared in the file nor imported"), nil
@@ -832,7 +866,7 @@ func (idx *resIndex) lookupLocalOrChildMod(fc *fileResolveCtx, inlineMod string,
 	return conformance.Reference{}, nil, false
 }
 
-func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int) (conformance.Reference, *resolvedSymbol, bool) {
+func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int, useScope *varScope) (conformance.Reference, *resolvedSymbol, bool) {
 	if c == nil {
 		return conformance.Reference{}, nil, false
 	}
@@ -850,7 +884,7 @@ func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo,
 		}
 		return externalRef(dep.externalName, "", segs[len(segs)-1]), nil, true
 	}
-	if ref, sym, ok := idx.resolveFromWildcards(fc, c, inlineMod, effectiveMod, segs, depth); ok {
+	if ref, sym, ok := idx.resolveFromWildcards(fc, c, inlineMod, effectiveMod, segs, depth, useScope); ok {
 		return ref, sym, true
 	}
 	origin := c.targetForFile(fc.file)
@@ -869,10 +903,22 @@ func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo,
 	return conformance.Reference{}, nil, false
 }
 
-func (idx *resIndex) resolveFromWildcards(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int) (conformance.Reference, *resolvedSymbol, bool) {
+func (idx *resIndex) resolveFromWildcards(fc *fileResolveCtx, c *crateInfo, inlineMod, effectiveMod string, segs []string, depth int, useScope *varScope) (conformance.Reference, *resolvedSymbol, bool) {
+	for cur := useScope; cur != nil; cur = cur.parent {
+		if len(cur.wildcards) == 0 {
+			continue
+		}
+		if ref, sym, ok := idx.matchWildcardList(fc, c, effectiveMod, cur.wildcards, segs, depth); ok {
+			return ref, sym, true
+		}
+	}
+	return idx.matchWildcardList(fc, c, effectiveMod, fc.wildcardsByScope[inlineMod], segs, depth)
+}
+
+func (idx *resIndex) matchWildcardList(fc *fileResolveCtx, c *crateInfo, effectiveMod string, wildcards []rawImport, segs []string, depth int) (conformance.Reference, *resolvedSymbol, bool) {
 	var matches []*resolvedSymbol
 	var extRef *conformance.Reference
-	for _, wc := range fc.wildcardsByScope[inlineMod] {
+	for _, wc := range wildcards {
 		expanded := append(append([]string(nil), wc.segments...), segs...)
 		ref, sym := idx.resolveImportPath(fc, c, effectiveMod, expanded, depth+1)
 		if sym != nil {
@@ -999,8 +1045,10 @@ func (idx *resIndex) followReexport(t *targetTree, modName string, tailSegs []st
 // ---- Call Resolution inside Function Bodies ---------------------------
 
 type varScope struct {
-	parent *varScope
-	vars   map[string]valType
+	parent    *varScope
+	vars      map[string]valType
+	uses      map[string]rawImport
+	wildcards []rawImport
 }
 
 func newVarScope(parent *varScope) *varScope {
@@ -1021,6 +1069,15 @@ func (s *varScope) get(name string) (valType, bool) {
 		}
 	}
 	return valType{}, false
+}
+
+func (s *varScope) lookupUse(name string) (rawImport, bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if u, ok := cur.uses[name]; ok {
+			return u, true
+		}
+	}
+	return rawImport{}, false
 }
 
 type callSpan struct {
@@ -1110,6 +1167,7 @@ type patternBindCtx struct {
 	modPath string
 	selfSym *resolvedSymbol
 	bounds  map[string][]boundTarget
+	scope   *varScope
 }
 
 func (idx *resIndex) bindPatternType(bctx patternBindCtx, pat *gotreesitter.Node, vt valType, scope *varScope) {
@@ -1161,7 +1219,7 @@ func (idx *resIndex) isNonBindingPatternIdent(bctx patternBindCtx, name string) 
 	if rustPreludeFuncs[name] {
 		return true
 	}
-	ref, sym := idx.lookupSegs(bctx.fc, bctx.modPath, []string{name}, bctx.selfSym, bctx.bounds)
+	ref, sym := idx.lookupSegsInScope(bctx.fc, bctx.modPath, []string{name}, bctx.selfSym, bctx.bounds, bctx.scope)
 	if ref.Resolution == conformance.ResolutionDeclared && sym != nil {
 		return sym.kind == declKindConst || sym.kind == declKindStruct || sym.kind == declKindEnum
 	}
@@ -1190,15 +1248,15 @@ func (idx *resIndex) bindClosureParams(fc *fileResolveCtx, modPath string, param
 		return
 	}
 	lang := fc.pf.lang
-	bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+	bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: child}
 	untyped := valType{ref: undeterminedRef("closure parameter has no declared type")}
 	for i := 0; i < params.NamedChildCount(); i++ {
 		p := params.NamedChild(i)
 		if p.Type(lang) == nodeParameter {
 			pat := p.ChildByFieldName(nodePattern, lang)
 			if tn := p.ChildByFieldName(nodeType, lang); tn != nil {
-				ref, sym := idx.resolveTypeNode(fc, modPath, tn, selfSym, bounds)
-				idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym}, child)
+				ref, sym := idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, child)
+				idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: child}, child)
 				continue
 			}
 			idx.bindPatternType(bctx, pat, untyped, child)
@@ -1218,7 +1276,7 @@ func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitt
 	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
 		return unknown
 	}
-	baseName, isStd := idx.isProvenStdGeneric(resFC, resMod, inner.ChildByFieldName(nodeType, resFC.pf.lang))
+	baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, inner.ChildByFieldName(nodeType, resFC.pf.lang), vt.nodeScope)
 	if !isStd {
 		return unknown
 	}
@@ -1230,8 +1288,8 @@ func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitt
 	if arg == nil {
 		return unknown
 	}
-	ref, sym := idx.resolveTypeNode(resFC, resMod, arg, vt.nodeSelf, nil)
-	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf}
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, vt.nodeScope)
+	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf, nodeScope: vt.nodeScope}
 }
 
 func tupleStructPayloadArgIndex(baseName, ctor string) int {
@@ -1255,8 +1313,10 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		return valType{}
 	case nodeBlock:
 		child := newVarScope(scope)
+		items := collectAnnotatedNodes(n, lang, fc.pf.src)
+		idx.seedBlockUses(fc, items, child)
 		var last valType
-		for _, it := range collectAnnotatedNodes(n, lang, fc.pf.src) {
+		for _, it := range items {
 			if it.cfgTest || it.node == nil {
 				continue
 			}
@@ -1269,8 +1329,8 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 			valVT = idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
 		}
 		if tn := n.ChildByFieldName(nodeType, lang); tn != nil {
-			ref, sym := idx.resolveTypeNode(fc, modPath, tn, selfSym, bounds)
-			valVT = valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym}
+			ref, sym := idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, scope)
+			valVT = valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
 		}
 		if alt := n.ChildByFieldName("alternative", lang); alt != nil {
 			idx.walkBodyResolve(fc, modPath, alt, scope, selfSym, bounds, resolved)
@@ -1278,7 +1338,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		if valVT.ref.IsZero() {
 			valVT = valType{ref: undeterminedRef("let binding type could not be determined")}
 		}
-		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: scope}
 		idx.bindPatternType(bctx, n.ChildByFieldName(nodePattern, lang), valVT, scope)
 		return valType{}
 	case nodeClosureExpr:
@@ -1295,7 +1355,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		}
 		elemVT := idx.loopElementValType(fc, iterVT, selfSym, bounds)
 		if pat := n.ChildByFieldName(nodePattern, lang); pat != nil {
-			bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+			bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: child}
 			idx.bindPatternType(bctx, pat, elemVT, child)
 		}
 		if body := n.ChildByFieldName(nodeBody, lang); body != nil {
@@ -1317,7 +1377,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 	case "let_condition":
 		val := n.ChildByFieldName("value", lang)
 		valVT := idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
-		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: scope}
 		idx.bindPatternType(bctx, n.ChildByFieldName(nodePattern, lang), valVT, scope)
 		return valVT
 	case "match_expression":
@@ -1345,7 +1405,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		if vt, ok := scope.get(n.Text(fc.pf.src)); ok {
 			return vt
 		}
-		ref, sym := idx.lookupSegs(fc, modPath, []string{n.Text(fc.pf.src)}, selfSym, bounds)
+		ref, sym := idx.lookupSegsInScope(fc, modPath, []string{n.Text(fc.pf.src)}, selfSym, bounds, scope)
 		return idx.valueExprValType(fc, modPath, ref, sym)
 	case nodeFieldExpression:
 		recvVT := idx.walkBodyResolve(fc, modPath, n.ChildByFieldName("value", lang), scope, selfSym, bounds, resolved)
@@ -1363,8 +1423,8 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 			}
 		}
 		if nm != nil {
-			ref, sym := idx.resolveNamedTypeNode(fc, modPath, nm, selfSym, bounds)
-			return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym}
+			ref, sym := idx.resolveNamedTypeNodeInScope(fc, modPath, nm, selfSym, bounds, scope)
+			return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
 		}
 		return valType{}
 	case nodeCallExpression:
@@ -1374,6 +1434,33 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
 	}
 	return valType{ref: undeterminedRef("expression type not statically tracked")}
+}
+
+func (idx *resIndex) seedBlockUses(fc *fileResolveCtx, items []annotatedItem, child *varScope) {
+	lang := fc.pf.lang
+	var ex *extractor
+	for _, it := range items {
+		if it.cfgTest || it.node == nil || it.node.Type(lang) != nodeUseDecl {
+			continue
+		}
+		if ex == nil {
+			ex = &extractor{lang: lang, src: fc.pf.src}
+		}
+		for _, u := range ex.extractUseDecl(it.node, nil, true) {
+			if u.wildcard {
+				child.wildcards = append(child.wildcards, u)
+				continue
+			}
+			bind := useBindName(u)
+			if bind == "" {
+				continue
+			}
+			if child.uses == nil {
+				child.uses = map[string]rawImport{}
+			}
+			child.uses[bind] = u
+		}
+	}
 }
 
 func (idx *resIndex) resolveConditionalExpr(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
@@ -1391,7 +1478,7 @@ func (idx *resIndex) resolveConditionalExpr(fc *fileResolveCtx, modPath string, 
 	}
 	pat := n.ChildByFieldName(nodePattern, lang)
 	if pat != nil {
-		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: child}
 		idx.bindPatternType(bctx, pat, condVT, child)
 	}
 	alt := n.ChildByFieldName("alternative", lang)
@@ -1442,7 +1529,7 @@ func (idx *resIndex) resolveMatchArm(fc *fileResolveCtx, modPath string, armNode
 	}
 	pat := armNode.ChildByFieldName(nodePattern, lang)
 	if pat != nil {
-		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds, scope: child}
 		idx.bindMatchPattern(bctx, pat, scrutineeVT, child, resolved)
 	}
 	for i := 0; i < armNode.NamedChildCount(); i++ {
@@ -1496,7 +1583,7 @@ func unwrapResultOrOption(idx *resIndex, fc *fileResolveCtx, vt valType) valType
 	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
 		return vt
 	}
-	baseName, isStd := idx.isProvenStdGeneric(resFC, resMod, inner.ChildByFieldName(nodeType, resFC.pf.lang))
+	baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, inner.ChildByFieldName(nodeType, resFC.pf.lang), vt.nodeScope)
 	if !isStd || (baseName != typeOptionName && baseName != typeResultName) {
 		return vt
 	}
@@ -1504,8 +1591,8 @@ func unwrapResultOrOption(idx *resIndex, fc *fileResolveCtx, vt valType) valType
 	if arg == nil {
 		return vt
 	}
-	ref, sym := idx.resolveTypeNode(resFC, resMod, arg, vt.nodeSelf, nil)
-	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf}
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, vt.nodeScope)
+	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf, nodeScope: vt.nodeScope}
 }
 
 func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileResolveCtx, string, *gotreesitter.Node) {
@@ -1514,6 +1601,7 @@ func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileRes
 		resFC = fc
 	}
 	resMod := vt.nodeMod
+	resScope := vt.nodeScope
 	tn := vt.typeNode
 	seen := map[typeKey]bool{}
 	for step := 0; step < 8 && tn != nil; step++ {
@@ -1527,9 +1615,9 @@ func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileRes
 			tn = next
 			continue
 		case nodeTypeIdentifier, nodeScopedTypeIdentifier:
-			_, sym := idx.resolveNamedTypeNode(resFC, resMod, tn, nil, nil)
+			_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, nil, resScope)
 			if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
-				tn, resFC, resMod = aliasNode, targetFC, aliasMod
+				tn, resFC, resMod, resScope = aliasNode, targetFC, aliasMod, nil
 				continue
 			}
 		}
@@ -1580,10 +1668,10 @@ func (idx *resIndex) elementValType(fc *fileResolveCtx, vt valType, selfSym *res
 		if elemNode == nil {
 			return valType{}, false
 		}
-		ref, sym := idx.resolveTypeNode(resFC, resMod, elemNode, ownerSelf, bounds)
-		return valType{ref: ref, sym: sym, typeNode: elemNode, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf}, true
+		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, elemNode, ownerSelf, bounds, vt.nodeScope)
+		return valType{ref: ref, sym: sym, typeNode: elemNode, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: vt.nodeScope}, true
 	case nodeGenericType:
-		baseName, isStd := idx.isProvenStdGeneric(resFC, resMod, tn.ChildByFieldName(nodeType, lang))
+		baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, tn.ChildByFieldName(nodeType, lang), vt.nodeScope)
 		if !isStd {
 			return valType{}, false
 		}
@@ -1595,8 +1683,8 @@ func (idx *resIndex) elementValType(fc *fileResolveCtx, vt valType, selfSym *res
 		if arg == nil {
 			return valType{}, false
 		}
-		ref, sym := idx.resolveTypeNode(resFC, resMod, arg, ownerSelf, bounds)
-		return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf}, true
+		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, ownerSelf, bounds, vt.nodeScope)
+		return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: vt.nodeScope}, true
 	}
 	return valType{}, false
 }
@@ -1676,11 +1764,11 @@ func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNod
 			resolved[span] = callResultPair{target: undeterminedRef(reason)}
 			return valType{ref: undeterminedRef(fmt.Sprintf("return type of local callable %s is unknown", fnName))}
 		}
-		ref, sym := idx.lookupSegs(fc, modPath, []string{fnName}, selfSym, bounds)
+		ref, sym := idx.lookupSegsInScope(fc, modPath, []string{fnName}, selfSym, bounds, scope)
 		resolved[span] = callResultPair{target: ref}
 		return idx.callReturnValType(ref, sym, fnName)
 	case nodeScopedIdentifier:
-		target, retVT := idx.resolveScopedCall(fc, modPath, fnExpr, selfSym, bounds)
+		target, retVT := idx.resolveScopedCall(fc, modPath, fnExpr, selfSym, bounds, scope)
 		resolved[span] = callResultPair{target: target}
 		return retVT
 	default:
@@ -1788,7 +1876,7 @@ func (idx *resIndex) lookupMethodOnType(tk typeKey, methodName string, seen map[
 	return methodTarget{}, false
 }
 
-func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scoped *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, valType) {
+func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scoped *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, scope *varScope) (conformance.Reference, valType) {
 	lang := fc.pf.lang
 	pathNode := scoped.ChildByFieldName("path", lang)
 	nameNode := scoped.ChildByFieldName(nodeName, lang)
@@ -1804,7 +1892,7 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 		// e.g. <R as RoleRepository>::save
 		if qt := findChildOfType(pathNode, nodeQualified, lang); qt != nil {
 			if alias := qt.ChildByFieldName("alias", lang); alias != nil {
-				traitRef, traitSym := idx.resolveNamedTypeNode(fc, modPath, alias, selfSym, bounds)
+				traitRef, traitSym := idx.resolveNamedTypeNodeInScope(fc, modPath, alias, selfSym, bounds, scope)
 				return idx.resolveAssocCallOnRef(traitRef, traitSym, calleeName)
 			}
 		}
@@ -1818,7 +1906,7 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 		return undeterminedRef("empty qualified call"), valType{}
 	}
 	// First check if pathNode names a declared or external type (`Type::assoc`, `HashSet::with_capacity`).
-	ownerRef, ownerSym := idx.lookupSegs(fc, modPath, segs, selfSym, bounds)
+	ownerRef, ownerSym := idx.lookupSegsInScope(fc, modPath, segs, selfSym, bounds, scope)
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
 		return idx.resolveAssocCallOnRef(ownerRef, ownerSym, calleeName)
 	}
@@ -1827,7 +1915,7 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 	}
 	// Otherwise resolve full `path::fn` as a module-level function (`crate::m::helper`, `std::mem::drop`).
 	full := append(append([]string(nil), segs...), calleeName)
-	fnRef, fnSym := idx.lookupSegs(fc, modPath, full, selfSym, bounds)
+	fnRef, fnSym := idx.lookupSegsInScope(fc, modPath, full, selfSym, bounds, scope)
 	if fnRef.Resolution != conformance.ResolutionUndetermined {
 		return fnRef, idx.callReturnValType(fnRef, fnSym, calleeName)
 	}
