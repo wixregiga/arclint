@@ -126,7 +126,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		if fieldNode == nil {
 			return valType{ref: undeterminedRef("missing field name")}
 		}
-		return idx.resolveFieldAccess(recvVT, fieldNode.Text(fc.pf.src))
+		return idx.resolveFieldAccess(fc, recvVT, fieldNode.Text(fc.pf.src))
 	case nodeStructExpr:
 		return idx.resolveStructExpr(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case nodeCallExpression:
@@ -146,7 +146,7 @@ func (idx *resIndex) resolveLetDecl(fc *fileResolveCtx, modPath string, n *gotre
 	}
 	if tn := n.ChildByFieldName(nodeType, lang); tn != nil {
 		ref, sym := idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, scope)
-		valVT = valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+		valVT = valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope, nodeBounds: bounds}
 	}
 	if alt := n.ChildByFieldName(fieldAlternative, lang); alt != nil {
 		idx.walkBodyResolve(fc, modPath, alt, scope, selfSym, bounds, resolved)
@@ -218,7 +218,7 @@ func (idx *resIndex) resolveStructExpr(fc *fileResolveCtx, modPath string, n *go
 		return valType{}
 	}
 	ref, sym := idx.resolveNamedTypeNodeInScope(fc, modPath, nm, selfSym, bounds, scope)
-	return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+	return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope, nodeBounds: bounds}
 }
 
 func (idx *resIndex) refExprValType(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
@@ -449,7 +449,7 @@ func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, modPath strin
 }
 
 func (idx *resIndex) refCellInnerValType(fc *fileResolveCtx, vt valType) (valType, bool) {
-	resFC, resMod, resScope, tn := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, resBounds, tn := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || tn == nil || tn.Type(resFC.pf.lang) != nodeGenericType {
 		return valType{}, false
 	}
@@ -457,10 +457,10 @@ func (idx *resIndex) refCellInnerValType(fc *fileResolveCtx, vt valType) (valTyp
 	if arg == nil {
 		return valType{}, false
 	}
-	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, resScope)
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, resBounds, resScope)
 	return valType{
 		ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod,
-		nodeSelf: vt.nodeSelf, nodeScope: resScope,
+		nodeSelf: vt.nodeSelf, nodeScope: resScope, nodeBounds: resBounds,
 	}, true
 }
 
@@ -743,7 +743,7 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 	}
 	ownerRef, ownerSym := idx.lookupSegsOrAbsolute(fc, modPath, segs, leading, selfSym, bounds, scope, nsType)
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
-		recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: pathNode, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+		recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: pathNode, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope, nodeBounds: bounds}
 		if !leading && len(segs) == 1 && segs[0] == kwSelfType {
 			if selfVT, ok := scope.getSelf(); ok {
 				recvVT = selfVT
@@ -788,7 +788,7 @@ func (idx *resIndex) resolveBracketedScopedCall(fc *fileResolveCtx, modPath stri
 	}
 	inner := pathNode.NamedChild(0)
 	ownerRef, ownerSym := idx.resolveTypeNodeInScope(fc, modPath, inner, selfSym, bounds, scope)
-	recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: inner, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+	recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: inner, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope, nodeBounds: bounds}
 	target, retVT := idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, ownerSym, recvVT, calleeName)
 	return target, retVT, true
 }
@@ -828,7 +828,7 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	if dm.returnNode == nil {
 		return valType{}
 	}
-	bounds := idx.callableBounds(fc, dm)
+	bounds := idx.unsubstitutedCallableTypeParams(fc, dm)
 	owner := idx.callableSelfSymbol(fc, dm)
 	if dm.traitOwnerIdx >= 0 && fallbackSelf != nil && fallbackSelf.kind != declKindInterface {
 		owner = fallbackSelf
@@ -839,7 +839,7 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, owner, bounds)
 	return valType{
 		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
-		nodeSelf: owner,
+		nodeSelf: owner, nodeBounds: bounds,
 	}
 }
 
@@ -864,7 +864,10 @@ func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resol
 	if dm.returnNode == nil {
 		return valType{}
 	}
-	bounds := idx.callableBounds(fc, dm)
+	bounds := idx.unsubstitutedCallableTypeParams(fc, dm)
 	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, nil, bounds)
-	return valType{ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath}
+	return valType{
+		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
+		nodeBounds: bounds,
+	}
 }

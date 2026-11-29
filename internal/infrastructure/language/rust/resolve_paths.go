@@ -241,12 +241,15 @@ func (idx *resIndex) resolveQualifiedFromScope(
 		}
 	}
 
-	// 3. Function/impl generic type parameters and Rust primitives (single-segment type lookups).
-	if len(segs) == 1 && ns == nsType {
+	// 3. Function/impl generic type parameters and Rust primitives (type lookups).
+	if ns == nsType {
 		if bTargets, ok := bounds[first]; ok {
-			return resolveBoundTargets(first, bTargets)
+			if len(segs) == 1 {
+				return resolveBoundTargets(first, bTargets)
+			}
+			return undeterminedRef(fmt.Sprintf("associated path %s on type parameter %s is undetermined", strings.Join(segs, "::"), first)), nil
 		}
-		if rustPrimitives[first] {
+		if len(segs) == 1 && rustPrimitives[first] {
 			return externalRef("", "", first), nil
 		}
 	}

@@ -2377,3 +2377,213 @@ pub fn run(s: crate::shared::SharedType) {
 		t.Errorf("shared common.rs crate::shared::helper() = %+v, want Declared(src/shared.rs::helper)", c.Target)
 	}
 }
+
+func TestRustGenericReturnAndFieldSubstitution(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "generic_ret"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub struct T;
+
+impl T {
+    pub fn save(&self) {}
+}
+
+pub trait Repository {
+    fn save(&self);
+}
+
+#[derive(Debug)]
+pub struct Widget;
+
+impl Widget {
+    pub fn save(&self) {}
+}
+
+impl Repository for Widget {
+    fn save(&self) {}
+}
+
+pub fn identity<T: Repository>(x: T) -> T {
+    x.save();
+    x
+}
+
+pub fn wrap_opt<T: Repository>(x: T) -> Option<T> {
+    Some(x)
+}
+
+pub fn wrap_vec<T: Repository>(x: T) -> Vec<T> {
+    vec![x]
+}
+
+pub fn wrap_box<T: Repository>(x: T) -> Box<T> {
+    Box::new(x)
+}
+
+pub fn make_widget<T: Repository>(_x: T) -> Result<Widget, T> {
+    Ok(Widget)
+}
+
+pub fn make_opaque() -> impl Repository {
+    Widget
+}
+
+pub struct Svc;
+
+impl Svc {
+    pub fn pass<T: Repository>(&self, x: T) -> T {
+        x
+    }
+}
+
+pub struct GenericSvc<T: Repository> {
+    pub repo: T,
+}
+
+impl<T: Repository> GenericSvc<T> {
+    pub fn get(&self) -> &T {
+        &self.repo
+    }
+
+    pub fn self_field(&self) {
+        self.repo.save();
+    }
+}
+
+pub struct BorrowedSvc<'a, T: Repository> {
+    pub repo: &'a T,
+}
+
+pub fn call_identity_outside() {
+    let v = identity(Widget);
+    v.save();
+}
+
+pub fn call_svc_pass() {
+    let svc = Svc;
+    svc.pass(Widget).save();
+}
+
+pub fn call_gsvc_get() {
+    let gsvc = GenericSvc { repo: Widget };
+    gsvc.get().save();
+}
+
+pub fn call_gsvc_unannotated_field() {
+    let gsvc = GenericSvc { repo: Widget };
+    gsvc.repo.save();
+}
+
+pub fn generic_caller_unwrap<T: Repository>() {
+    wrap_opt(Widget).unwrap().save();
+}
+
+pub fn generic_caller_if_let<T: Repository>() {
+    if let Some(opt_val) = wrap_opt(Widget) {
+        opt_val.save();
+    }
+}
+
+pub fn generic_caller_for_loop<T: Repository>() {
+    for vec_val in wrap_vec(Widget) {
+        vec_val.save();
+    }
+}
+
+pub fn generic_caller_box<T: Repository>() {
+    wrap_box(Widget).save();
+}
+
+pub fn concrete_ok() {
+    make_widget(Widget).unwrap().save();
+}
+
+pub fn concrete_err() {
+    if let Err(err_val) = make_widget(Widget) {
+        err_val.save();
+    }
+}
+
+pub fn concrete_opaque() {
+    make_opaque().save();
+}
+
+pub fn concrete_field(s: GenericSvc<Widget>) {
+    s.repo.save();
+}
+
+pub fn concrete_ref_field(r: &GenericSvc<Widget>) {
+    r.repo.save();
+}
+
+pub fn concrete_let_field() {
+    let typed: GenericSvc<Widget> = GenericSvc { repo: Widget };
+    typed.repo.save();
+}
+
+pub fn borrowed_field(b: BorrowedSvc<'_, Widget>) {
+    b.repo.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	// Inside the generic function/impl body, bounded type parameter calls still resolve to Repository::save.
+	if c, ok := findCall(lib.Calls, "", "identity", "save"); !ok ||
+		!c.Target.Declares("src/lib.rs", "Repository") || c.Target.Name != "save" {
+		t.Errorf("identity::x.save() = %+v, want Declared(Repository::save)", c.Target)
+	}
+	if c, ok := findCall(lib.Calls, "GenericSvc", "self_field", "save"); !ok ||
+		!c.Target.Declares("src/lib.rs", "Repository") || c.Target.Name != "save" {
+		t.Errorf("GenericSvc::self_field self.repo.save() = %+v, want Declared(Repository::save)", c.Target)
+	}
+
+	// Unsubstituted generic returns and wrapper/field escapes must remain ResolutionUndetermined.
+	for _, tc := range []struct {
+		owner  string
+		caller string
+	}{
+		{"", "call_identity_outside"},
+		{"", "call_svc_pass"},
+		{"", "call_gsvc_get"},
+		{"", "call_gsvc_unannotated_field"},
+		{"", "generic_caller_unwrap"},
+		{"", "generic_caller_if_let"},
+		{"", "generic_caller_for_loop"},
+		{"", "generic_caller_box"},
+		{"", "concrete_err"},
+	} {
+		c, ok := findCall(lib.Calls, tc.owner, tc.caller, "save")
+		if !ok {
+			t.Fatalf("%s.%s save() call not found", tc.owner, tc.caller)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s.%s save() = %+v, want ResolutionUndetermined", tc.owner, tc.caller, c.Target)
+		}
+	}
+
+	// Concrete Result payload, opaque impl Trait, and substituted generic struct fields resolve cleanly.
+	for _, tc := range []struct {
+		caller string
+		target string
+	}{
+		{"concrete_ok", "Widget"},
+		{"concrete_opaque", "Repository"},
+		{"concrete_field", "Widget"},
+		{"concrete_ref_field", "Widget"},
+		{"concrete_let_field", "Widget"},
+		{"borrowed_field", "Widget"},
+	} {
+		c, ok := findCall(lib.Calls, "", tc.caller, "save")
+		if !ok {
+			t.Fatalf("%s save() call not found", tc.caller)
+		}
+		if !c.Target.Declares("src/lib.rs", tc.target) || c.Target.Name != "save" {
+			t.Errorf("%s save() = %+v, want Declared(%s::save)", tc.caller, c.Target, tc.target)
+		}
+	}
+}

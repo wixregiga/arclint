@@ -237,14 +237,15 @@ type fileResolveCtx struct {
 }
 
 type valType struct {
-	ref       conformance.Reference
-	sym       *resolvedSymbol
-	typeNode  *gotreesitter.Node
-	nodeFile  string
-	nodeMod   string
-	nodeSelf  *resolvedSymbol
-	nodeScope *varScope
-	refDelta  int8
+	ref        conformance.Reference
+	sym        *resolvedSymbol
+	typeNode   *gotreesitter.Node
+	nodeFile   string
+	nodeMod    string
+	nodeSelf   *resolvedSymbol
+	nodeScope  *varScope
+	nodeBounds map[string][]boundTarget
+	refDelta   int8
 }
 
 type boundTarget struct {
@@ -778,6 +779,54 @@ func (idx *resIndex) callableBounds(fc *fileResolveCtx, m declNodeMeta) map[stri
 		merged[k] = append(merged[k], v...)
 	}
 	return merged
+}
+
+func declaredTypeParamNames(typeParams *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (names []string, hasOther bool) {
+	if typeParams == nil || lang == nil {
+		return nil, false
+	}
+	for i := 0; i < typeParams.NamedChildCount(); i++ {
+		c := typeParams.NamedChild(i)
+		switch c.Type(lang) {
+		case nodeLifetime, nodeLifetimeParam:
+			continue
+		case nodeConstrainedTypeParam:
+			if left := c.ChildByFieldName(fieldLeft, lang); left != nil && (left.Type(lang) == nodeLifetime || left.Type(lang) == nodeLifetimeParam) {
+				continue
+			}
+		}
+		param, _ := declaredTypeParam(c, lang, src)
+		if param != "" {
+			names = append(names, param)
+		} else {
+			hasOther = true
+		}
+	}
+	return names, hasOther
+}
+
+func (idx *resIndex) unsubstitutedCallableTypeParams(fc *fileResolveCtx, m declNodeMeta) map[string][]boundTarget {
+	if fc == nil || fc.pf.lang == nil {
+		return nil
+	}
+	var out map[string][]boundTarget
+	addNames := func(typeParams *gotreesitter.Node) {
+		names, _ := declaredTypeParamNames(typeParams, fc.pf.lang, fc.pf.src)
+		for _, name := range names {
+			if out == nil {
+				out = make(map[string][]boundTarget)
+			}
+			out[name] = nil
+		}
+	}
+	if m.implOwnerIdx >= 0 && m.implOwnerIdx < len(fc.df.impls) {
+		addNames(fc.df.impls[m.implOwnerIdx].typeParams)
+	}
+	if m.traitOwnerIdx >= 0 && m.traitOwnerIdx < len(fc.df.items) {
+		addNames(fc.df.items[m.traitOwnerIdx].typeParams)
+	}
+	addNames(m.typeParams)
+	return out
 }
 
 func (idx *resIndex) callableSelfSymbol(fc *fileResolveCtx, m declNodeMeta) *resolvedSymbol {

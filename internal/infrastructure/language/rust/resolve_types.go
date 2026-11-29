@@ -308,13 +308,14 @@ func typeArgAt(genericNode *gotreesitter.Node, lang *gotreesitter.Language, want
 	return nil
 }
 
-func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileResolveCtx, string, *varScope, *gotreesitter.Node) {
+func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileResolveCtx, string, *varScope, map[string][]boundTarget, *gotreesitter.Node) {
 	resFC := idx.files[vt.nodeFile]
 	if resFC == nil {
 		resFC = fc
 	}
 	resMod := vt.nodeMod
 	resScope := vt.nodeScope
+	resBounds := vt.nodeBounds
 	tn := vt.typeNode
 	seen := map[typeKey]bool{}
 	for step := 0; step < 8 && tn != nil && resFC != nil && resFC.pf.lang != nil; step++ {
@@ -325,16 +326,16 @@ func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileRes
 		}
 		if kind := tn.Type(lang); kind == nodeTypeIdentifier || kind == nodeScopedTypeIdentifier {
 			if tn.Text(resFC.pf.src) != kwSelfType {
-				_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, nil, resScope)
+				_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, resBounds, resScope)
 				if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
-					resFC, resMod, resScope, tn = targetFC, aliasMod, nil, aliasNode
+					resFC, resMod, resScope, resBounds, tn = targetFC, aliasMod, nil, nil, aliasNode
 					continue
 				}
 			}
 		}
 		break
 	}
-	return resFC, resMod, resScope, tn
+	return resFC, resMod, resScope, resBounds, tn
 }
 
 func (idx *resIndex) receiverShape(fc *fileResolveCtx, vt valType) (wrapped bool, refDepth int) {
@@ -344,6 +345,7 @@ func (idx *resIndex) receiverShape(fc *fileResolveCtx, vt valType) (wrapped bool
 	}
 	resMod := vt.nodeMod
 	resScope := vt.nodeScope
+	resBounds := vt.nodeBounds
 	tn := vt.typeNode
 	seen := map[typeKey]bool{}
 	for step := 0; step < 8 && tn != nil && resFC != nil && resFC.pf.lang != nil; step++ {
@@ -365,9 +367,9 @@ func (idx *resIndex) receiverShape(fc *fileResolveCtx, vt valType) (wrapped bool
 				tn = nil
 				continue
 			}
-			_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, nil, resScope)
+			_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, resBounds, resScope)
 			if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
-				resFC, resMod, resScope, tn = targetFC, aliasMod, nil, aliasNode
+				resFC, resMod, resScope, resBounds, tn = targetFC, aliasMod, nil, nil, aliasNode
 				continue
 			}
 			tn = nil
@@ -383,7 +385,7 @@ func (idx *resIndex) receiverShape(fc *fileResolveCtx, vt valType) (wrapped bool
 }
 
 func (idx *resIndex) unwrapDerefWrapperNode(fc *fileResolveCtx, vt valType) (valType, bool) {
-	resFC, resMod, resScope, inner := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, resBounds, inner := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
 		return valType{}, false
 	}
@@ -395,15 +397,15 @@ func (idx *resIndex) unwrapDerefWrapperNode(fc *fileResolveCtx, vt valType) (val
 	if firstArg == nil {
 		return valType{}, false
 	}
-	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, firstArg, vt.nodeSelf, nil, resScope)
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, firstArg, vt.nodeSelf, resBounds, resScope)
 	return valType{
 		ref: ref, sym: sym, typeNode: firstArg, nodeFile: resFC.file, nodeMod: resMod,
-		nodeSelf: vt.nodeSelf, nodeScope: resScope,
+		nodeSelf: vt.nodeSelf, nodeScope: resScope, nodeBounds: resBounds,
 	}, true
 }
 
 func (idx *resIndex) provenStdGenericName(fc *fileResolveCtx, vt valType) string {
-	resFC, resMod, resScope, tn := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, _, tn := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || tn == nil || tn.Type(resFC.pf.lang) != nodeGenericType {
 		return ""
 	}
@@ -418,7 +420,7 @@ func unwrapResultOrOption(idx *resIndex, fc *fileResolveCtx, vt valType) valType
 	if vt.typeNode == nil {
 		return vt
 	}
-	resFC, resMod, resScope, inner := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, resBounds, inner := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
 		return vt
 	}
@@ -430,10 +432,10 @@ func unwrapResultOrOption(idx *resIndex, fc *fileResolveCtx, vt valType) valType
 	if arg == nil {
 		return vt
 	}
-	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, resScope)
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, resBounds, resScope)
 	return valType{
 		ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod,
-		nodeSelf: vt.nodeSelf, nodeScope: resScope,
+		nodeSelf: vt.nodeSelf, nodeScope: resScope, nodeBounds: resBounds,
 	}
 }
 
@@ -445,13 +447,15 @@ func (idx *resIndex) loopElementValType(fc *fileResolveCtx, iterVT valType, self
 }
 
 func (idx *resIndex) elementValType(fc *fileResolveCtx, vt valType, selfSym *resolvedSymbol, bounds map[string][]boundTarget, forLoop bool) (valType, bool) {
-	resFC, resMod, resScope, tn := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, resBounds, tn := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || tn == nil {
 		return valType{}, false
 	}
-	ownerSelf := selfSym
-	if ownerSelf == nil {
-		ownerSelf = vt.nodeSelf
+	ownerSelf := vt.nodeSelf
+	elemBounds := resBounds
+	if vt.nodeFile == "" {
+		ownerSelf = selfSym
+		elemBounds = bounds
 	}
 	lang := resFC.pf.lang
 	switch tn.Type(lang) {
@@ -460,8 +464,8 @@ func (idx *resIndex) elementValType(fc *fileResolveCtx, vt valType, selfSym *res
 		if elemNode == nil {
 			return valType{}, false
 		}
-		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, elemNode, ownerSelf, bounds, resScope)
-		return valType{ref: ref, sym: sym, typeNode: elemNode, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: resScope}, true
+		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, elemNode, ownerSelf, elemBounds, resScope)
+		return valType{ref: ref, sym: sym, typeNode: elemNode, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: resScope, nodeBounds: elemBounds}, true
 	case nodeGenericType:
 		baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, tn.ChildByFieldName(nodeType, lang), resScope)
 		if !isStd {
@@ -475,8 +479,8 @@ func (idx *resIndex) elementValType(fc *fileResolveCtx, vt valType, selfSym *res
 		if arg == nil {
 			return valType{}, false
 		}
-		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, ownerSelf, bounds, resScope)
-		return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: resScope}, true
+		ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, ownerSelf, elemBounds, resScope)
+		return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: ownerSelf, nodeScope: resScope, nodeBounds: elemBounds}, true
 	}
 	return valType{}, false
 }
@@ -500,10 +504,10 @@ func collectionElemArgIndex(name string, forLoop bool) (int, bool) {
 	}
 }
 
-func (idx *resIndex) resolveFieldAccess(recv valType, fieldName string) valType {
+func (idx *resIndex) resolveFieldAccess(fc *fileResolveCtx, recv valType, fieldName string) valType {
 	switch recv.ref.Resolution {
 	case conformance.ResolutionDeclared:
-		return idx.resolveDeclaredFieldAccess(recv, fieldName)
+		return idx.resolveDeclaredFieldAccess(fc, recv, fieldName)
 	case conformance.ResolutionExternal:
 		return valType{ref: undeterminedRef(fmt.Sprintf("field %s on external type %s is unobserved", fieldName, recv.ref.Name))}
 	case conformance.ResolutionLocal, conformance.ResolutionUndetermined:
@@ -513,7 +517,7 @@ func (idx *resIndex) resolveFieldAccess(recv valType, fieldName string) valType 
 	}
 }
 
-func (idx *resIndex) resolveDeclaredFieldAccess(recv valType, fieldName string) valType {
+func (idx *resIndex) resolveDeclaredFieldAccess(fc *fileResolveCtx, recv valType, fieldName string) valType {
 	if recv.sym == nil {
 		return valType{ref: undeterminedRef(fmt.Sprintf("field %s on %s has no resolved owner symbol", fieldName, recv.ref.Name))}
 	}
@@ -523,14 +527,113 @@ func (idx *resIndex) resolveDeclaredFieldAccess(recv valType, fieldName string) 
 	if !exists || targetFC == nil || ft.typeNode == nil {
 		return valType{ref: undeterminedRef(fmt.Sprintf("field %s on %s could not be resolved", fieldName, recv.ref.Name))}
 	}
-	var bounds map[string][]boundTarget
-	if recv.sym.itemIdx >= 0 && recv.sym.itemIdx < len(targetFC.df.items) {
-		it := targetFC.df.items[recv.sym.itemIdx]
-		bounds = collectBounds(targetFC, it.modPath, it.typeParams, it.whereNode, idx)
+	if recv.sym.itemIdx < 0 || recv.sym.itemIdx >= len(targetFC.df.items) {
+		ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, nil)
+		return valType{
+			ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
+			nodeSelf: recv.sym,
+		}
 	}
-	ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, bounds)
+	it := targetFC.df.items[recv.sym.itemIdx]
+	paramNames, hasOther := declaredTypeParamNames(it.typeParams, targetFC.pf.lang, targetFC.pf.src)
+	if len(paramNames) == 0 {
+		ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, nil)
+		return valType{
+			ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
+			nodeSelf: recv.sym,
+		}
+	}
+	return idx.resolveGenericFieldAccess(fc, recv, targetFC, tk, paramNames, hasOther, ft)
+}
+
+func (idx *resIndex) resolveGenericFieldAccess(
+	fc *fileResolveCtx,
+	recv valType,
+	targetFC *fileResolveCtx,
+	tk typeKey,
+	paramNames []string,
+	hasOther bool,
+	ft fieldTarget,
+) valType {
+	fieldBounds := make(map[string][]boundTarget, len(paramNames))
+	for _, p := range paramNames {
+		fieldBounds[p] = nil
+	}
+	if !hasOther {
+		if vt, ok := idx.substituteFieldTypeParam(fc, recv, targetFC, tk, paramNames, ft, fieldBounds); ok {
+			return vt
+		}
+	}
+	ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, fieldBounds)
 	return valType{
 		ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
-		nodeSelf: recv.sym,
+		nodeSelf: recv.sym, nodeBounds: fieldBounds,
 	}
+}
+
+func (idx *resIndex) substituteFieldTypeParam(
+	fc *fileResolveCtx,
+	recv valType,
+	targetFC *fileResolveCtx,
+	tk typeKey,
+	paramNames []string,
+	ft fieldTarget,
+	fieldBounds map[string][]boundTarget,
+) (valType, bool) {
+	resFC, resMod, resScope, resBounds, recvTN := idx.unwrapRefAndAlias(fc, recv)
+	if resFC == nil || resFC.pf.lang == nil || recvTN == nil || recvTN.Type(resFC.pf.lang) != nodeGenericType {
+		return valType{}, false
+	}
+	lang := resFC.pf.lang
+	baseRef, baseSym := idx.resolveNamedTypeNodeInScope(resFC, resMod, recvTN.ChildByFieldName(nodeType, lang), recv.nodeSelf, resBounds, resScope)
+	if baseRef.Resolution != conformance.ResolutionDeclared || baseSym == nil || baseSym.key() != tk {
+		return valType{}, false
+	}
+	paramArgs := make(map[string]*gotreesitter.Node, len(paramNames))
+	for i, p := range paramNames {
+		arg := typeArgAt(recvTN, lang, i)
+		if arg == nil || normalizeTypeText(arg.Text(resFC.pf.src)) == "_" {
+			continue
+		}
+		paramArgs[p] = arg
+		if arg.Type(lang) == nodeTypeIdentifier {
+			if bt, ok := resBounds[arg.Text(resFC.pf.src)]; ok {
+				fieldBounds[p] = bt
+			}
+		}
+	}
+	param, refDepth := unwrapFieldParamIdent(ft.typeNode, targetFC.pf.lang, targetFC.pf.src)
+	if param == "" {
+		return valType{}, false
+	}
+	arg, ok := paramArgs[param]
+	if !ok {
+		return valType{}, false
+	}
+	argRef, argSym := idx.resolveTypeNodeInScope(resFC, resMod, arg, recv.nodeSelf, resBounds, resScope)
+	return valType{
+		ref: argRef, sym: argSym, typeNode: arg,
+		nodeFile: resFC.file, nodeMod: resMod, nodeSelf: recv.nodeSelf,
+		nodeScope: resScope, nodeBounds: resBounds, refDelta: refDepth,
+	}, true
+}
+
+func unwrapFieldParamIdent(tn *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, int8) {
+	var refDepth int8
+	for tn != nil {
+		switch tn.Type(lang) {
+		case nodeParenType:
+			tn = unwrapTypeField(tn, lang)
+		case nodeRefType:
+			if refDepth < 127 {
+				refDepth++
+			}
+			tn = unwrapTypeField(tn, lang)
+		case nodeTypeIdentifier:
+			return tn.Text(src), refDepth
+		default:
+			return "", 0
+		}
+	}
+	return "", 0
 }

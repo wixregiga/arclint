@@ -181,7 +181,8 @@ func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, e
 		selfVT := valType{
 			ref: declaredRef(sCopy.file, "", sCopy.name), sym: &sCopy,
 			typeNode: selfNode, nodeFile: fc.file, nodeMod: meta.modPath, nodeSelf: &sCopy,
-			refDelta: selfRefDelta(meta.fnNode, fc.pf.lang, fc.pf.src),
+			nodeBounds: bounds,
+			refDelta:   selfRefDelta(meta.fnNode, fc.pf.lang, fc.pf.src),
 		}
 		scope.set(kwSelf, selfVT)
 	}
@@ -203,7 +204,7 @@ func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, e
 		ref, sym := idx.resolveTypeNodeInScope(fc, meta.modPath, tn, selfSym, bounds, scope)
 		idx.bindPatternType(bctx, pat, valType{
 			ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: meta.modPath,
-			nodeSelf: selfSym, nodeScope: scope,
+			nodeSelf: selfSym, nodeScope: scope, nodeBounds: bounds,
 		}, scope)
 	}
 	return scope
@@ -323,7 +324,7 @@ func (idx *resIndex) bindClosureParams(fc *fileResolveCtx, modPath string, param
 			pat := p.ChildByFieldName(nodePattern, lang)
 			if tn := p.ChildByFieldName(nodeType, lang); tn != nil {
 				ref, sym := idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, child)
-				idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: child}, child)
+				idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: child, nodeBounds: bounds}, child)
 				continue
 			}
 			idx.bindPatternType(bctx, pat, untyped, child)
@@ -339,7 +340,7 @@ func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitt
 		return unknown
 	}
 	ctor := baseTypeIdent(pat.ChildByFieldName(nodeType, fc.pf.lang), fc.pf.lang, fc.pf.src)
-	resFC, resMod, resScope, inner := idx.unwrapRefAndAlias(fc, vt)
+	resFC, resMod, resScope, resBounds, inner := idx.unwrapRefAndAlias(fc, vt)
 	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
 		return unknown
 	}
@@ -355,10 +356,10 @@ func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitt
 	if arg == nil {
 		return unknown
 	}
-	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, resScope)
+	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, resBounds, resScope)
 	return valType{
 		ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod,
-		nodeSelf: vt.nodeSelf, nodeScope: resScope,
+		nodeSelf: vt.nodeSelf, nodeScope: resScope, nodeBounds: resBounds,
 	}
 }
 
