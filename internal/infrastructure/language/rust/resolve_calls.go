@@ -116,6 +116,20 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 			inner := idx.walkBodyResolve(fc, modPath, n.NamedChild(0), scope, selfSym, bounds, resolved)
 			return unwrapResultOrOption(idx, fc, inner)
 		}
+	case nodeAsyncBlock:
+		var last valType
+		for i := 0; i < n.NamedChildCount(); i++ {
+			last = idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
+		}
+		return wrapFutureValType("async block returns a future", last)
+	case nodeAwaitExpr:
+		if n.NamedChildCount() > 0 {
+			inner := idx.walkBodyResolve(fc, modPath, n.NamedChild(0), scope, selfSym, bounds, resolved)
+			if inner.futureOutput != nil {
+				return *inner.futureOutput
+			}
+		}
+		return valType{ref: undeterminedRef("awaited future output type is unobserved")}
 	case nodeRefExpr:
 		return idx.refExprValType(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case nodeUnaryExpr:
@@ -1174,16 +1188,42 @@ func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, s
 	return undeterminedRef(ownerRef.Reason), valType{}
 }
 
+func wrapFutureValType(reason string, output valType) valType {
+	if output.ref.IsZero() && output.typeNode == nil {
+		return valType{ref: undeterminedRef(reason)}
+	}
+	out := output
+	return valType{
+		ref:          undeterminedRef(reason),
+		futureOutput: &out,
+	}
+}
+
+func (idx *resIndex) callableReturnValType(fc *fileResolveCtx, dm declNodeMeta, owner *resolvedSymbol) valType {
+	if fc == nil || dm.returnNode == nil {
+		if dm.isAsync {
+			return valType{ref: undeterminedRef("async call returns a future")}
+		}
+		return valType{}
+	}
+	bounds := idx.unsubstitutedCallableTypeParams(fc, dm)
+	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, owner, bounds)
+	out := valType{
+		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
+		nodeSelf: owner, nodeBounds: bounds,
+	}
+	if dm.isAsync {
+		return wrapFutureValType("async call returns a future", out)
+	}
+	return out
+}
+
 func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolvedSymbol) valType {
 	fc := idx.files[mt.file]
 	if fc == nil || mt.declIdx < 0 || mt.declIdx >= len(fc.df.declMetas) {
 		return valType{}
 	}
 	dm := fc.df.declMetas[mt.declIdx]
-	if dm.returnNode == nil {
-		return valType{}
-	}
-	bounds := idx.unsubstitutedCallableTypeParams(fc, dm)
 	owner := idx.callableSelfSymbol(fc, dm)
 	if dm.traitOwnerIdx >= 0 && fallbackSelf != nil && fallbackSelf.kind != declKindInterface {
 		owner = fallbackSelf
@@ -1191,11 +1231,7 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	if owner == nil {
 		owner = fallbackSelf
 	}
-	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, owner, bounds)
-	return valType{
-		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
-		nodeSelf: owner, nodeBounds: bounds,
-	}
+	return idx.callableReturnValType(fc, dm, owner)
 }
 
 func externalCallReturnValType(fnRef conformance.Reference) valType {
@@ -1229,14 +1265,5 @@ func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resol
 	if fc == nil || fnSym.declIdx < 0 || fnSym.declIdx >= len(fc.df.declMetas) {
 		return valType{}
 	}
-	dm := fc.df.declMetas[fnSym.declIdx]
-	if dm.returnNode == nil {
-		return valType{}
-	}
-	bounds := idx.unsubstitutedCallableTypeParams(fc, dm)
-	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, nil, bounds)
-	return valType{
-		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
-		nodeBounds: bounds,
-	}
+	return idx.callableReturnValType(fc, fc.df.declMetas[fnSym.declIdx], nil)
 }

@@ -50,6 +50,7 @@ const (
 	nodeUnaryExpr     = "unary_expression"
 	nodeTryExpr       = "try_expression"
 	nodeAwaitExpr     = "await_expression"
+	nodeAsyncBlock    = "async_block"
 	nodeIndexExpr     = "index_expression"
 	nodeRangeExpr     = "range_expression"
 	nodeTupleExpr     = "tuple_expression"
@@ -245,16 +246,17 @@ type fileResolveCtx struct {
 }
 
 type valType struct {
-	ref        conformance.Reference
-	sym        *resolvedSymbol
-	typeNode   *gotreesitter.Node
-	nodeFile   string
-	nodeMod    string
-	nodeSelf   *resolvedSymbol
-	nodeScope  *varScope
-	nodeBounds map[string][]boundTarget
-	refDelta   int8
-	isRange    bool
+	ref          conformance.Reference
+	sym          *resolvedSymbol
+	typeNode     *gotreesitter.Node
+	nodeFile     string
+	nodeMod      string
+	nodeSelf     *resolvedSymbol
+	nodeScope    *varScope
+	nodeBounds   map[string][]boundTarget
+	refDelta     int8
+	isRange      bool
+	futureOutput *valType
 }
 
 type boundTarget struct {

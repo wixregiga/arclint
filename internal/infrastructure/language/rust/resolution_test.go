@@ -3016,3 +3016,123 @@ pub fn aliased_drop_call() {
 		t.Errorf("aliased_drop_call unwrap() = %+v, want ResolutionUndetermined (must not treat std::mem::drop as Option::Some)", cUnwrap)
 	}
 }
+
+func TestAsyncFnAndAwaitReturnTypes(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `use std::future::IntoFuture;
+
+pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Factory;
+impl Factory {
+    pub async fn make(&self, r: Box<dyn Repository>) -> Box<dyn Repository> {
+        r
+    }
+    pub async fn make_unit(&self) {}
+}
+
+pub trait AsyncFactory {
+    #[allow(async_fn_in_trait)]
+    async fn create(&self, r: Box<dyn Repository>) -> Box<dyn Repository>;
+}
+
+pub async fn make_repo(r: Box<dyn Repository>) -> Box<dyn Repository> {
+    r
+}
+
+pub async fn make_result(r: Box<dyn Repository>) -> Result<Box<dyn Repository>, ()> {
+    Ok(r)
+}
+
+fn dummy_repo() -> Box<dyn Repository> {
+    loop {}
+}
+
+pub async fn unawaited_fn() {
+    let _ = make_repo(dummy_repo()).into_future();
+}
+
+pub async fn unawaited_bound_fn() {
+    let fut = make_repo(dummy_repo());
+    let _ = fut.into_future();
+}
+
+pub async fn unawaited_method(f: &Factory) {
+    let _ = f.make(dummy_repo()).into_future();
+    let _ = f.make_unit().into_future();
+}
+
+pub async fn unawaited_trait<F: AsyncFactory>(af: &F) {
+    let _ = af.create(dummy_repo()).into_future();
+}
+
+pub async fn unawaited_block() {
+    let _ = (async { dummy_repo() }).into_future();
+}
+
+pub async fn awaited_fn() {
+    make_repo(dummy_repo()).await.save();
+}
+
+pub async fn awaited_bound_fn() {
+    let fut = make_repo(dummy_repo());
+    fut.await.save();
+}
+
+pub async fn awaited_method(f: &Factory) {
+    f.make(dummy_repo()).await.save();
+}
+
+pub async fn awaited_trait<F: AsyncFactory>(af: &F) {
+    af.create(dummy_repo()).await.save();
+}
+
+pub async fn awaited_block() {
+    (async { dummy_repo() }).await.save();
+}
+
+pub async fn awaited_try() -> Result<(), ()> {
+    make_result(dummy_repo()).await?.save();
+    Ok(())
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	// Unawaited async calls and blocks produce undetermined future receivers, never the output Repository.
+	for _, fnName := range []string{"unawaited_fn", "unawaited_bound_fn", "unawaited_trait", "unawaited_block"} {
+		c, ok := findCall(lib.Calls, "", fnName, "into_future")
+		if !ok {
+			t.Fatalf("%s missing into_future() call", fnName)
+		}
+		if c.Receiver.Resolution != conformance.ResolutionUndetermined || c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s into_future() = %+v, want undetermined receiver and target", fnName, c)
+		}
+	}
+	var methodFutures int
+	for _, c := range lib.Calls {
+		if c.Enclosing == "unawaited_method" && c.Callee == "into_future" {
+			methodFutures++
+			if c.Receiver.Resolution != conformance.ResolutionUndetermined || c.Target.Resolution != conformance.ResolutionUndetermined {
+				t.Errorf("unawaited_method into_future() = %+v, want undetermined receiver and target", c)
+			}
+		}
+	}
+	if methodFutures != 2 {
+		t.Errorf("unawaited_method into_future() count = %d, want 2", methodFutures)
+	}
+
+	// .await unwraps the future output so downstream calls (including after .await?) resolve to Repository::save.
+	for _, fnName := range []string{"awaited_fn", "awaited_bound_fn", "awaited_method", "awaited_trait", "awaited_block", "awaited_try"} {
+		c, ok := findCall(lib.Calls, "", fnName, "save")
+		if !ok {
+			t.Fatalf("%s missing save() call", fnName)
+		}
+		if !c.Target.Declares("src/lib.rs", "Repository") || c.Target.Name != "save" {
+			t.Errorf("%s save() Target = %+v, want Declared(src/lib.rs::Repository::save)", fnName, c.Target)
+		}
+	}
+}

@@ -32,6 +32,7 @@ const (
 	nodeImplItem           = "impl_item"
 	nodeModItem            = "mod_item"
 	nodeVisibilityModifier = "visibility_modifier"
+	nodeFunctionModifiers  = "function_modifiers"
 	nodeTypeParameters     = "type_parameters"
 	nodeWhereClause        = "where_clause"
 	nodeCallExpression     = "call_expression"
@@ -62,6 +63,7 @@ type declNodeMeta struct {
 	whereNode     *gotreesitter.Node
 	boundsNode    *gotreesitter.Node
 	returnNode    *gotreesitter.Node
+	isAsync       bool
 	implOwnerIdx  int // index into impls when method belongs to an impl block; -1 otherwise
 	traitOwnerIdx int // index into items when method belongs to a trait block; -1 otherwise
 }
@@ -684,6 +686,7 @@ func (w *declWalker) visitFunctionItem(n *gotreesitter.Node, modPath, owner stri
 		typeParams:    typeParams,
 		whereNode:     whereNode,
 		returnNode:    returnNode,
+		isAsync:       isAsyncFunction(n, w.lang, w.src),
 		implOwnerIdx:  implIdx,
 		traitOwnerIdx: traitIdx,
 	})
@@ -704,6 +707,20 @@ func (w *declWalker) visitFunctionItem(n *gotreesitter.Node, modPath, owner stri
 		}
 	}
 	return declIdx
+}
+
+func isAsyncFunction(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	fm := findChildOfType(n, nodeFunctionModifiers, lang)
+	if fm == nil {
+		return false
+	}
+	for i := 0; i < fm.ChildCount(); i++ {
+		c := fm.Child(i)
+		if c != nil && (c.Type(lang) == "async" || c.Text(src) == "async") {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *declWalker) extractParams(paramsNode *gotreesitter.Node) []conformance.DeclarationParam {
