@@ -39,6 +39,7 @@ const (
 	nodeTypeBinding = "type_binding"
 	nodeLetDecl     = "let_declaration"
 	nodeLifetime    = "lifetime"
+	nodeMutableSpec = "mutable_specifier"
 	nodeMatchArm    = "match_arm"
 	wrapBox         = "Box"
 	wrapRc          = "Rc"
@@ -131,10 +132,31 @@ type methodTarget struct {
 	name     string
 	declIdx  int
 	fnNode   *gotreesitter.Node
+	selfKind selfRecvKind
 	specArgs []specArg
 	traitRef conformance.Reference
 	traitKey *typeKey
 }
+
+type selfRecvKind uint8
+
+const (
+	selfRecvNone selfRecvKind = iota
+	selfRecvByValue
+	selfRecvByRef
+	selfRecvByMutRef
+	selfRecvArbitrary
+)
+
+type exprRecvForm uint8
+
+const (
+	exprRecvUnset exprRecvForm = iota
+	exprRecvUnknown
+	exprRecvOwned
+	exprRecvRef
+	exprRecvMutRef
+)
 
 type specArgKind uint8
 
@@ -198,6 +220,7 @@ type valType struct {
 	nodeSelfFile string
 	nodeSelfMod  string
 	nodeScope    *varScope // lexical block scope for block-local `use` bindings
+	recvForm     exprRecvForm
 }
 
 type boundTarget struct {
@@ -359,6 +382,7 @@ func (idx *resIndex) indexTraitBoundsAndMethods(fc *fileResolveCtx) {
 			m := fc.df.declMetas[mIdx]
 			idx.traitMethods[tk][d.Name] = methodTarget{
 				file: fc.file, owner: it.name, ownerSym: ownerSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
+				selfKind: methodSelfKind(m.node, nil, fc.pf.lang, fc.pf.src),
 			}
 			idx.traitMethodNames[d.Name] = true
 		}
@@ -417,7 +441,7 @@ func (idx *resIndex) indexInherentImpl(fc *fileResolveCtx, okKey typeKey, selfSy
 		m := fc.df.declMetas[mIdx]
 		idx.inherentMethods[okKey][d.Name] = append(idx.inherentMethods[okKey][d.Name], methodTarget{
 			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
-			specArgs: specArgs,
+			selfKind: methodSelfKind(m.node, imp.selfNode, fc.pf.lang, fc.pf.src), specArgs: specArgs,
 		})
 	}
 }
@@ -439,7 +463,7 @@ func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *
 		overridden[d.Name] = true
 		idx.traitImpls[okKey][d.Name] = append(idx.traitImpls[okKey][d.Name], methodTarget{
 			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
-			specArgs: specArgs, traitRef: traitRef, traitKey: traitKey,
+			selfKind: methodSelfKind(m.node, imp.selfNode, fc.pf.lang, fc.pf.src), specArgs: specArgs, traitRef: traitRef, traitKey: traitKey,
 		})
 	}
 	if traitKey == nil {
@@ -451,11 +475,58 @@ func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *
 		}
 		def := tmt
 		def.ownerSym = *selfSym
+		if imp.selfNode != nil && fc.pf.lang != nil {
+			if unwrapped := unwrapParenTypeNode(imp.selfNode, fc.pf.lang); unwrapped != nil && (unwrapped.Type(fc.pf.lang) == nodeRefType || unwrapped.Type(fc.pf.lang) == nodePtrType) {
+				def.selfKind = selfRecvArbitrary
+			}
+		}
 		def.specArgs = specArgs
 		def.traitRef = traitRef
 		def.traitKey = traitKey
 		idx.traitImpls[okKey][mName] = append(idx.traitImpls[okKey][mName], def)
 	}
+}
+
+func methodSelfKind(fnNode, selfNode *gotreesitter.Node, lang *gotreesitter.Language, src []byte) selfRecvKind {
+	if fnNode == nil || lang == nil {
+		return selfRecvNone
+	}
+	if selfNode != nil {
+		unwrapped := unwrapParenTypeNode(selfNode, lang)
+		if unwrapped != nil && (unwrapped.Type(lang) == nodeRefType || unwrapped.Type(lang) == nodePtrType) {
+			return selfRecvArbitrary
+		}
+	}
+	params := fnNode.ChildByFieldName("parameters", lang)
+	if params == nil || params.NamedChildCount() == 0 {
+		return selfRecvNone
+	}
+	first := params.NamedChild(0)
+	switch first.Type(lang) {
+	case nodeSelfParameter:
+		if first.ChildByFieldName(nodeType, lang) != nil {
+			return selfRecvArbitrary
+		}
+		hasRef := false
+		for i := 0; i < first.ChildCount(); i++ {
+			if first.Child(i).Text(src) == "&" {
+				hasRef = true
+				break
+			}
+		}
+		if !hasRef {
+			return selfRecvByValue
+		}
+		if findChildOfType(first, nodeMutableSpec, lang) != nil {
+			return selfRecvByMutRef
+		}
+		return selfRecvByRef
+	case nodeParameter:
+		if pat := first.ChildByFieldName(nodePattern, lang); pat != nil && pat.Text(src) == kwSelf {
+			return selfRecvArbitrary
+		}
+	}
+	return selfRecvNone
 }
 
 func (idx *resIndex) extractImplSpecArgs(fc *fileResolveCtx, imp implMeta) []specArg {
@@ -1323,6 +1394,7 @@ func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, s
 			ref: declaredRef(sCopy.file, "", sCopy.name), sym: &sCopy,
 			nodeFile: sCopy.file, nodeMod: sCopy.modPath, nodeSelf: &sCopy,
 			nodeSelfNode: selfNode, nodeSelfFile: selfFile, nodeSelfMod: selfMod,
+			recvForm: selfExprRecvForm(meta.fnNode, selfNode, fc.pf.lang, fc.pf.src),
 		}
 		if selfNode != nil {
 			selfVT.typeNode = selfNode
@@ -1606,13 +1678,9 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 			return unwrapResultOrOption(idx, fc, inner)
 		}
 	case "reference_expression":
-		if val := n.ChildByFieldName("value", lang); val != nil {
-			return idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
-		}
+		return idx.refExprValType(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case "unary_expression":
-		if n.NamedChildCount() > 0 {
-			return idx.walkBodyResolve(fc, modPath, n.NamedChild(n.NamedChildCount()-1), scope, selfSym, bounds, resolved)
-		}
+		return idx.unaryExprValType(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case "parenthesized_expression":
 		if n.NamedChildCount() == 1 {
 			return idx.walkBodyResolve(fc, modPath, n.NamedChild(0), scope, selfSym, bounds, resolved)
@@ -1640,7 +1708,7 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		}
 		if nm != nil {
 			ref, sym := idx.resolveNamedTypeNodeInScope(fc, modPath, nm, selfSym, bounds, scope)
-			return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+			return valType{ref: ref, sym: sym, typeNode: nm, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope, recvForm: exprRecvOwned}
 		}
 		return valType{}
 	case nodeCallExpression:
@@ -1650,6 +1718,55 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
 	}
 	return valType{ref: undeterminedRef("expression type not statically tracked")}
+}
+
+func selfExprRecvForm(fnNode, selfNode *gotreesitter.Node, lang *gotreesitter.Language, src []byte) exprRecvForm {
+	switch methodSelfKind(fnNode, selfNode, lang, src) {
+	case selfRecvByValue:
+		return exprRecvOwned
+	case selfRecvByRef:
+		return exprRecvRef
+	case selfRecvByMutRef:
+		return exprRecvMutRef
+	case selfRecvNone, selfRecvArbitrary:
+		return exprRecvUnknown
+	default:
+		return exprRecvUnknown
+	}
+}
+
+func (idx *resIndex) refExprValType(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
+	val := n.ChildByFieldName("value", fc.pf.lang)
+	if val == nil {
+		return valType{ref: undeterminedRef("empty reference expression")}
+	}
+	innerVT := idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
+	if idx.receiverExprForm(fc, innerVT) != exprRecvOwned {
+		innerVT.recvForm = exprRecvUnknown
+		return innerVT
+	}
+	if findChildOfType(n, nodeMutableSpec, fc.pf.lang) != nil {
+		innerVT.recvForm = exprRecvMutRef
+	} else {
+		innerVT.recvForm = exprRecvRef
+	}
+	return innerVT
+}
+
+func (idx *resIndex) unaryExprValType(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
+	if n.NamedChildCount() == 0 {
+		return valType{ref: undeterminedRef("empty unary expression")}
+	}
+	innerVT := idx.walkBodyResolve(fc, modPath, n.NamedChild(n.NamedChildCount()-1), scope, selfSym, bounds, resolved)
+	if n.ChildCount() > 0 && n.Child(0).Text(fc.pf.src) == "*" {
+		innerForm := idx.receiverExprForm(fc, innerVT)
+		if innerForm == exprRecvRef || innerForm == exprRecvMutRef {
+			innerVT.recvForm = exprRecvOwned
+			return innerVT
+		}
+	}
+	innerVT.recvForm = exprRecvUnknown
+	return innerVT
 }
 
 func (idx *resIndex) seedBlockUses(fc *fileResolveCtx, items []annotatedItem, child *varScope) {
@@ -2046,7 +2163,7 @@ func (idx *resIndex) resolveMethodCall(fc *fileResolveCtx, modPath string, scope
 	case conformance.ResolutionDeclared:
 		if recv.sym != nil {
 			tk := recv.sym.key()
-			mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recv, methodName)
+			mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recv, methodName, true)
 			if ok {
 				target := declaredRef(mt.file, mt.owner, mt.name)
 				ownerSym := mt.ownerSym
@@ -2089,27 +2206,36 @@ func (idx *resIndex) resolveMethodCall(fc *fileResolveCtx, modPath string, scope
 	}
 }
 
-func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recv valType, methodName string) (methodTarget, string, bool) {
+func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recv valType, methodName string, isMethodCall bool) (methodTarget, string, bool) {
 	recvArgs, recvKnown := idx.extractRecvSpecArgs(fc, recv)
 	traitImpls := idx.traitImpls[tk][methodName]
-	if inherents := idx.inherentMethods[tk][methodName]; len(inherents) > 0 {
-		mt, reason, ok, stop := idx.selectInherentMethod(tk, methodName, inherents, recvArgs, recvKnown, len(traitImpls) > 0)
-		if ok {
-			return mt, "", true
+	inherents := idx.inherentMethods[tk][methodName]
+	if !isMethodCall {
+		if len(inherents) > 0 {
+			mt, reason, ok, stop := idx.selectInherentMethod(tk, methodName, inherents, recvArgs, recvKnown, len(traitImpls) > 0)
+			if ok || stop {
+				return mt, reason, ok
+			}
 		}
-		if stop {
-			return methodTarget{}, reason, false
+		if len(traitImpls) > 0 {
+			return idx.selectTraitImplMethod(fc, modPath, useScope, tk, recv, recvArgs, recvKnown, methodName, traitImpls, false)
 		}
+		return idx.lookupTraitMethod(tk, methodName)
 	}
-	if len(traitImpls) > 0 {
-		return idx.selectTraitImplMethod(fc, modPath, useScope, tk, recvArgs, recvKnown, methodName, traitImpls)
+	if len(inherents) == 0 && len(traitImpls) == 0 {
+		return idx.lookupTraitMethod(tk, methodName)
 	}
-	return idx.lookupTraitMethod(tk, methodName)
+	if len(traitImpls) == 0 {
+		mt, reason, ok, _ := idx.selectInherentMethod(tk, methodName, inherents, recvArgs, recvKnown, false)
+		return mt, reason, ok
+	}
+	if len(inherents) == 0 {
+		return idx.selectTraitImplMethod(fc, modPath, useScope, tk, recv, recvArgs, recvKnown, methodName, traitImpls, true)
+	}
+	return idx.lookupCompetingMethods(fc, modPath, useScope, tk, recv, recvArgs, recvKnown, methodName, inherents, traitImpls)
 }
 
-func (idx *resIndex) selectInherentMethod(tk typeKey, methodName string, inherents []methodTarget, recvArgs []specArg, recvKnown, hasTraitFallback bool) (methodTarget, string, bool, bool) {
-	var matches []methodTarget
-	var unknowns []methodTarget
+func (idx *resIndex) partitionInherentCandidates(inherents []methodTarget, recvArgs []specArg, recvKnown bool) (matches, unknowns []methodTarget) {
 	for _, mt := range inherents {
 		switch matchImplSpec(mt.specArgs, recvArgs, recvKnown) {
 		case specMatch:
@@ -2120,6 +2246,11 @@ func (idx *resIndex) selectInherentMethod(tk typeKey, methodName string, inheren
 			// Specialization provably differs from receiver type.
 		}
 	}
+	return matches, unknowns
+}
+
+func (idx *resIndex) selectInherentMethod(tk typeKey, methodName string, inherents []methodTarget, recvArgs []specArg, recvKnown, hasTraitFallback bool) (methodTarget, string, bool, bool) {
+	matches, unknowns := idx.partitionInherentCandidates(inherents, recvArgs, recvKnown)
 	if len(matches) == 1 && len(unknowns) == 0 {
 		return matches[0], "", true, true
 	}
@@ -2138,10 +2269,7 @@ func (idx *resIndex) selectInherentMethod(tk typeKey, methodName string, inheren
 	return methodTarget{}, fmt.Sprintf("method %s on specialized type %s cannot be statically resolved", methodName, tk.name), false, true
 }
 
-func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recvArgs []specArg, recvKnown bool, methodName string, impls []methodTarget) (methodTarget, string, bool) {
-	var inScope []methodTarget
-	var unknownSpec []methodTarget
-	hasUnknownTrait := false
+func (idx *resIndex) partitionTraitCandidates(fc *fileResolveCtx, modPath string, useScope *varScope, recvArgs []specArg, recvKnown bool, impls []methodTarget) (inScope, unknownSpec []methodTarget, hasUnknownTrait bool) {
 	for _, mt := range impls {
 		specState := matchImplSpec(mt.specArgs, recvArgs, recvKnown)
 		if specState == specMismatch {
@@ -2160,6 +2288,18 @@ func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, u
 			// Not in scope at this call site.
 		}
 	}
+	return inScope, unknownSpec, hasUnknownTrait
+}
+
+func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recv valType, recvArgs []specArg, recvKnown bool, methodName string, impls []methodTarget, isMethodCall bool) (methodTarget, string, bool) {
+	inScope, unknownSpec, hasUnknownTrait := idx.partitionTraitCandidates(fc, modPath, useScope, recvArgs, recvKnown, impls)
+	return idx.finishTraitSelection(fc, tk, recv, methodName, inScope, unknownSpec, hasUnknownTrait, isMethodCall)
+}
+
+func (idx *resIndex) finishTraitSelection(fc *fileResolveCtx, tk typeKey, recv valType, methodName string, inScope, unknownSpec []methodTarget, hasUnknownTrait, isMethodCall bool) (methodTarget, string, bool) {
+	if isMethodCall && len(inScope) > 1 && !hasUnknownTrait && len(unknownSpec) == 0 && !sameConcreteSelfKind(nil, inScope) {
+		return idx.selectByReceiverOrder(fc, recv, tk, methodName, nil, inScope)
+	}
 	if len(inScope) > 1 {
 		return methodTarget{}, fmt.Sprintf("trait method %s on %s is ambiguous across multiple traits in scope", methodName, tk.name), false
 	}
@@ -2176,6 +2316,177 @@ func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, u
 		return methodTarget{}, fmt.Sprintf("trait method %s on specialized type %s cannot be statically resolved", methodName, tk.name), false
 	}
 	return methodTarget{}, fmt.Sprintf("trait method %s on %s has no implementing trait in scope", methodName, tk.name), false
+}
+
+func (idx *resIndex) lookupCompetingMethods(
+	fc *fileResolveCtx,
+	modPath string,
+	useScope *varScope,
+	tk typeKey,
+	recv valType,
+	recvArgs []specArg,
+	recvKnown bool,
+	methodName string,
+	inherents []methodTarget,
+	traitImpls []methodTarget,
+) (methodTarget, string, bool) {
+	inhMatches, inhUnknowns := idx.partitionInherentCandidates(inherents, recvArgs, recvKnown)
+	traitMatches, traitUnknownSpec, hasUnknownTrait := idx.partitionTraitCandidates(fc, modPath, useScope, recvArgs, recvKnown, traitImpls)
+
+	if len(inhMatches) == 0 && len(inhUnknowns) == 0 {
+		return idx.finishTraitSelection(fc, tk, recv, methodName, traitMatches, traitUnknownSpec, hasUnknownTrait, true)
+	}
+	if len(traitMatches) == 0 && len(traitUnknownSpec) == 0 && !hasUnknownTrait {
+		mt, reason, ok, _ := idx.selectInherentMethod(tk, methodName, inherents, recvArgs, recvKnown, false)
+		return mt, reason, ok
+	}
+	if hasUnknownTrait || len(inhUnknowns) > 0 || len(traitUnknownSpec) > 0 {
+		return methodTarget{}, fmt.Sprintf("method %s on %s has competing inherent and trait impls that cannot be statically resolved", methodName, tk.name), false
+	}
+	if sameConcreteSelfKind(inhMatches, traitMatches) {
+		if len(inhMatches) == 1 {
+			return inhMatches[0], "", true
+		}
+		return methodTarget{}, fmt.Sprintf("method %s on %s matches multiple inherent impls", methodName, tk.name), false
+	}
+	return idx.selectByReceiverOrder(fc, recv, tk, methodName, inhMatches, traitMatches)
+}
+
+func sameConcreteSelfKind(inhMatches, traitMatches []methodTarget) bool {
+	var kind selfRecvKind
+	set := false
+	for _, list := range [][]methodTarget{inhMatches, traitMatches} {
+		for _, mt := range list {
+			if mt.selfKind != selfRecvByValue && mt.selfKind != selfRecvByRef && mt.selfKind != selfRecvByMutRef {
+				return false
+			}
+			if !set {
+				kind = mt.selfKind
+				set = true
+			} else if mt.selfKind != kind {
+				return false
+			}
+		}
+	}
+	return set
+}
+
+func (idx *resIndex) selectByReceiverOrder(fc *fileResolveCtx, recv valType, tk typeKey, methodName string, inhMatches, traitMatches []methodTarget) (methodTarget, string, bool) {
+	if !allConcreteReceivers(inhMatches) || !allConcreteReceivers(traitMatches) {
+		return methodTarget{}, fmt.Sprintf("method %s on %s depends on receiver adjustment across competing impls", methodName, tk.name), false
+	}
+	var order []selfRecvKind
+	switch idx.receiverExprForm(fc, recv) {
+	case exprRecvOwned:
+		order = []selfRecvKind{selfRecvByValue, selfRecvByRef, selfRecvByMutRef}
+	case exprRecvRef:
+		order = []selfRecvKind{selfRecvByRef, selfRecvByValue}
+	case exprRecvMutRef:
+		order = []selfRecvKind{selfRecvByMutRef, selfRecvByValue, selfRecvByRef}
+	case exprRecvUnset, exprRecvUnknown:
+		return methodTarget{}, fmt.Sprintf("method %s on %s depends on receiver adjustment across competing impls", methodName, tk.name), false
+	}
+	for _, want := range order {
+		if mt, reason, matched, amb := matchAtSelfKind(tk, methodName, want, inhMatches); matched || amb {
+			return mt, reason, matched
+		}
+		if mt, reason, matched, amb := matchAtSelfKind(tk, methodName, want, traitMatches); matched || amb {
+			return mt, reason, matched
+		}
+	}
+	return methodTarget{}, fmt.Sprintf("no method %s on %s matches receiver type", methodName, tk.name), false
+}
+
+func allConcreteReceivers(cands []methodTarget) bool {
+	for _, mt := range cands {
+		if mt.selfKind == selfRecvArbitrary || mt.selfKind == selfRecvNone {
+			return false
+		}
+	}
+	return true
+}
+
+func matchAtSelfKind(tk typeKey, methodName string, want selfRecvKind, cands []methodTarget) (methodTarget, string, bool, bool) {
+	var hits []methodTarget
+	for _, mt := range cands {
+		if mt.selfKind == want {
+			hits = append(hits, mt)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0], "", true, false
+	}
+	if len(hits) > 1 {
+		return methodTarget{}, fmt.Sprintf("method %s on %s is ambiguous at receiver form", methodName, tk.name), false, true
+	}
+	return methodTarget{}, "", false, false
+}
+
+func (idx *resIndex) receiverExprForm(fc *fileResolveCtx, vt valType) exprRecvForm {
+	if vt.recvForm != exprRecvUnset {
+		return vt.recvForm
+	}
+	resFC := idx.files[vt.nodeFile]
+	if resFC == nil {
+		resFC = fc
+	}
+	resMod := vt.nodeMod
+	resScope := vt.nodeScope
+	tn := vt.typeNode
+	if tn == nil && vt.nodeSelfNode != nil {
+		resFC = idx.files[vt.nodeSelfFile]
+		if resFC == nil {
+			resFC = fc
+		}
+		resMod = vt.nodeSelfMod
+		resScope = nil
+		tn = vt.nodeSelfNode
+	}
+	return idx.typeNodeExprRecvForm(resFC, resMod, resScope, tn, vt, map[typeKey]bool{}, 0)
+}
+
+func (idx *resIndex) typeNodeExprRecvForm(resFC *fileResolveCtx, resMod string, resScope *varScope, tn *gotreesitter.Node, vt valType, seen map[typeKey]bool, depth int) exprRecvForm {
+	if resFC == nil || resFC.pf.lang == nil || tn == nil || depth > 8 {
+		return exprRecvUnknown
+	}
+	lang := resFC.pf.lang
+	switch tn.Type(lang) {
+	case nodeParenType:
+		return idx.typeNodeExprRecvForm(resFC, resMod, resScope, unwrapParenTypeNode(tn, lang), vt, seen, depth+1)
+	case nodeRefType:
+		inner := tn.ChildByFieldName(nodeType, lang)
+		if inner == nil && tn.NamedChildCount() > 0 {
+			inner = tn.NamedChild(tn.NamedChildCount() - 1)
+		}
+		if idx.typeNodeExprRecvForm(resFC, resMod, resScope, inner, vt, seen, depth+1) != exprRecvOwned {
+			return exprRecvUnknown
+		}
+		if findChildOfType(tn, nodeMutableSpec, lang) != nil {
+			return exprRecvMutRef
+		}
+		return exprRecvRef
+	case nodeGenericType:
+		base := tn.ChildByFieldName(nodeType, lang)
+		if baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, base, resScope); isStd && transparentWrappers[baseName] {
+			return exprRecvUnknown
+		}
+		return exprRecvOwned
+	case nodeTypeIdentifier, nodeScopedTypeIdentifier, nodeIdentifier:
+		if tn.Type(lang) == nodeTypeIdentifier && tn.Text(resFC.pf.src) == kwSelfType {
+			nextFC := idx.files[vt.nodeSelfFile]
+			if vt.nodeSelfNode == nil || nextFC == nil {
+				return exprRecvUnknown
+			}
+			return idx.typeNodeExprRecvForm(nextFC, vt.nodeSelfMod, nil, vt.nodeSelfNode, vt, seen, depth+1)
+		}
+		_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, nil, resScope)
+		if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
+			return idx.typeNodeExprRecvForm(targetFC, aliasMod, nil, aliasNode, vt, seen, depth+1)
+		}
+		return exprRecvOwned
+	default:
+		return exprRecvUnknown
+	}
 }
 
 func (idx *resIndex) traitInScopeStatus(fc *fileResolveCtx, modPath string, useScope *varScope, mt methodTarget) traitScopeState {
@@ -2464,7 +2775,7 @@ func (idx *resIndex) buildCompoundSpecArg(fc *fileResolveCtx, modPath string, tn
 		}
 		name := "&"
 		isPtr := tn.Type(lang) == nodePtrType
-		isMut := findChildOfType(tn, "mutable_specifier", lang) != nil
+		isMut := findChildOfType(tn, nodeMutableSpec, lang) != nil
 		if isPtr && isMut {
 			name = "*mut"
 		} else if isPtr {
@@ -2843,7 +3154,7 @@ func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, s
 			return undeterminedRef(fmt.Sprintf("%s::%s has no resolved owner symbol", ownerRef.Name, methodName)), valType{}
 		}
 		tk := ownerSym.key()
-		mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recvVT, methodName)
+		mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recvVT, methodName, false)
 		if ok {
 			ownerForRet := mt.ownerSym
 			return declaredRef(mt.file, mt.owner, mt.name), idx.methodReturnValType(mt, &ownerForRet)

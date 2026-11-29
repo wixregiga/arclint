@@ -22,6 +22,7 @@ const (
 
 	nodeStructItem         = "struct_item"
 	nodeEnumItem           = "enum_item"
+	nodeEnumVariant        = "enum_variant"
 	nodeTraitItem          = "trait_item"
 	nodeTypeItem           = "type_item"
 	nodeConstItem          = "const_item"
@@ -314,6 +315,26 @@ func (w *declWalker) visitStructItem(n *gotreesitter.Node, modPath string) {
 }
 
 func (w *declWalker) extractStructFields(body *gotreesitter.Node, owner, modPath string) []int {
+	return w.extractFieldList(body, owner, "", modPath, false)
+}
+
+func (w *declWalker) extractEnumVariantFields(enumBody *gotreesitter.Node, owner, modPath string, exported bool) []int {
+	var idxs []int
+	for _, it := range collectAnnotatedNodes(enumBody, w.lang, w.src) {
+		if it.cfgTest || it.node == nil || it.node.Type(w.lang) != nodeEnumVariant {
+			continue
+		}
+		vNameNode := it.node.ChildByFieldName(nodeName, w.lang)
+		vBody := it.node.ChildByFieldName(nodeBody, w.lang)
+		if vNameNode == nil || vBody == nil {
+			continue
+		}
+		idxs = append(idxs, w.extractFieldList(vBody, owner, vNameNode.Text(w.src)+".", modPath, exported)...)
+	}
+	return idxs
+}
+
+func (w *declWalker) extractFieldList(body *gotreesitter.Node, owner, namePrefix, modPath string, inheritExported bool) []int {
 	var idxs []int
 	switch body.Type(w.lang) {
 	case nodeFieldDeclList:
@@ -330,9 +351,9 @@ func (w *declWalker) extractStructFields(body *gotreesitter.Node, owner, modPath
 			typeNode := f.ChildByFieldName(nodeType, w.lang)
 			idx := w.addDecl(conformance.Declaration{
 				Kind:      declKindField,
-				Name:      nm.Text(w.src),
+				Name:      namePrefix + nm.Text(w.src),
 				Owner:     owner,
-				Exported:  hasVisibilityModifier(f, w.lang),
+				Exported:  inheritExported || hasVisibilityModifier(f, w.lang),
 				StartLine: int(f.StartPoint().Row) + 1,
 				EndLine:   int(f.EndPoint().Row) + 1,
 			}, declNodeMeta{
@@ -359,9 +380,9 @@ func (w *declWalker) extractStructFields(body *gotreesitter.Node, owner, modPath
 			if body.FieldNameForChild(i, w.lang) == nodeType {
 				idx := w.addDecl(conformance.Declaration{
 					Kind:      declKindField,
-					Name:      strconv.Itoa(tupleIdx),
+					Name:      namePrefix + strconv.Itoa(tupleIdx),
 					Owner:     owner,
-					Exported:  pendingVis,
+					Exported:  inheritExported || pendingVis,
 					StartLine: int(c.StartPoint().Row) + 1,
 					EndLine:   int(c.EndPoint().Row) + 1,
 				}, declNodeMeta{
@@ -386,12 +407,13 @@ func (w *declWalker) visitEnumItem(n *gotreesitter.Node, modPath string) {
 		return
 	}
 	name := nm.Text(w.src)
+	exported := hasVisibilityModifier(n, w.lang)
 	typeParams := n.ChildByFieldName(nodeTypeParameters, w.lang)
 	whereNode := findChildOfType(n, nodeWhereClause, w.lang)
 	declIdx := w.addDecl(conformance.Declaration{
 		Kind:      declKindEnum,
 		Name:      name,
-		Exported:  hasVisibilityModifier(n, w.lang),
+		Exported:  exported,
 		Generic:   typeParams != nil,
 		StartLine: int(n.StartPoint().Row) + 1,
 		EndLine:   int(n.EndPoint().Row) + 1,
@@ -403,8 +425,7 @@ func (w *declWalker) visitEnumItem(n *gotreesitter.Node, modPath string) {
 		implOwnerIdx:  -1,
 		traitOwnerIdx: -1,
 	})
-	itemIdx := len(w.out.items)
-	w.out.items = append(w.out.items, itemMeta{
+	item := itemMeta{
 		kind:       declKindEnum,
 		name:       name,
 		modPath:    modPath,
@@ -412,7 +433,12 @@ func (w *declWalker) visitEnumItem(n *gotreesitter.Node, modPath string) {
 		node:       n,
 		typeParams: typeParams,
 		whereNode:  whereNode,
-	})
+	}
+	if body := n.ChildByFieldName(nodeBody, w.lang); body != nil {
+		item.fieldIdxs = w.extractEnumVariantFields(body, name, modPath, exported)
+	}
+	itemIdx := len(w.out.items)
+	w.out.items = append(w.out.items, item)
 	w.out.itemByDecl[declIdx] = itemIdx
 }
 

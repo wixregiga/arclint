@@ -1805,3 +1805,199 @@ impl Aggregate {
 		t.Errorf("Aggregate::run_unshadowed_drop drop() Target = %+v, want External std drop", dr.Target)
 	}
 }
+
+func TestMethodCallRespectsReceiverAdjustmentOrder(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Object;
+impl Object {
+    pub fn save(&self) {}
+}
+
+pub trait Factory {
+    fn make(&self) -> Object {
+        Object
+    }
+}
+
+pub struct Widget;
+
+impl Widget {
+    pub fn make(&mut self) -> Box<dyn Repository> {
+        todo!()
+    }
+
+    pub fn inside_ref(&self) {
+        self.make().save();
+    }
+
+    pub fn inside_mut(&mut self) {
+        self.make().save();
+    }
+}
+
+impl Factory for Widget {}
+
+pub trait ConsumeFactory {
+    fn make(self) -> Object where Self: Sized;
+}
+
+pub struct ByValWidget;
+
+impl ByValWidget {
+    pub fn make(&self) -> Box<dyn Repository> {
+        todo!()
+    }
+}
+
+impl ConsumeFactory for ByValWidget {
+    fn make(self) -> Object {
+        Object
+    }
+}
+
+pub fn on_val(mut w: Widget) {
+    w.make().save();
+}
+
+pub fn on_ref(w: &Widget) {
+    w.make().save();
+}
+
+pub fn on_mut(w: &mut Widget) {
+    w.make().save();
+}
+
+pub fn on_reborrow_ref(mut w: Widget) {
+    (&w).make().save();
+}
+
+pub fn on_reborrow_mut(mut w: Widget) {
+    (&mut w).make().save();
+}
+
+pub fn on_deref(w: &mut Widget) {
+    (*w).make().save();
+}
+
+pub fn on_box(w: Box<Widget>) {
+    w.make().save();
+}
+
+pub fn on_ufcs(w: &mut Widget) {
+    Widget::make(w).save();
+}
+
+pub fn by_val(w: ByValWidget) {
+    w.make().save();
+}
+
+pub fn by_ref(w: &ByValWidget) {
+    w.make().save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	assertSave := func(owner, fnName, wantOwner string) {
+		t.Helper()
+		sv, ok := findCall(lib.Calls, owner, fnName, "save")
+		if !ok {
+			t.Fatalf("%s:%s missing save() call", owner, fnName)
+		}
+		if !sv.Target.Declares("src/lib.rs", wantOwner) || sv.Target.Name != "save" {
+			t.Errorf("%s:%s save() Target = %+v, want src/lib.rs:%s::save", owner, fnName, sv.Target, wantOwner)
+		}
+	}
+
+	assertSave("", "on_val", "Object")
+	assertSave("", "on_ref", "Object")
+	assertSave("", "on_mut", "Repository")
+	assertSave("", "on_reborrow_ref", "Object")
+	assertSave("", "on_reborrow_mut", "Repository")
+	assertSave("", "on_deref", "Object")
+	assertSave("", "on_ufcs", "Repository")
+	assertSave("Widget", "inside_ref", "Object")
+	assertSave("Widget", "inside_mut", "Repository")
+	assertSave("", "by_val", "Object")
+	assertSave("", "by_ref", "Repository")
+
+	// Deref-wrapped Box<Widget> with competing receiver adjustments stays undetermined.
+	for _, callee := range []string{"make", "save"} {
+		c, ok := findCall(lib.Calls, "", "on_box", callee)
+		if !ok {
+			t.Fatalf("on_box missing %s() call", callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
+			t.Errorf("on_box %s() Target = %+v, want ResolutionUndetermined with reason", callee, c.Target)
+		}
+	}
+}
+
+func TestEnumVariantPayloadsEmittedAsResolvedFields(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub struct OrderID(pub String);
+pub struct PricingService;
+
+pub enum Order {
+    Draft,
+    Active {
+        id: OrderID,
+        service: PricingService,
+    },
+    Pending(OrderID, Box<PricingService>),
+    #[cfg(test)]
+    TestOnly(PricingService),
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactFieldTypes)
+	lib := facts["src/lib.rs"]
+	if !lib.FieldTypesAvailable {
+		t.Fatalf("FieldTypesAvailable = false: %+v", lib)
+	}
+
+	wantFields := map[string]string{
+		"Active.id":      "OrderID",
+		"Active.service": "PricingService",
+		"Pending.0":      "OrderID",
+		"Pending.1":      "PricingService",
+	}
+	seen := map[string]bool{}
+	for _, d := range lib.Declarations {
+		if d.Kind != "field" || d.Owner != "Order" {
+			continue
+		}
+		seen[d.Name] = true
+		wantType, ok := wantFields[d.Name]
+		if !ok {
+			t.Errorf("unexpected enum field declaration on Order: %+v", d)
+			continue
+		}
+		if !d.Type.Declares("src/lib.rs", wantType) {
+			t.Errorf("Order.%s Type = %+v, want %s", d.Name, d.Type, wantType)
+		}
+		hasHold := false
+		for _, h := range d.Holds {
+			if h.Declares("src/lib.rs", wantType) {
+				hasHold = true
+				break
+			}
+		}
+		if !hasHold {
+			t.Errorf("Order.%s Holds = %+v, want %s", d.Name, d.Holds, wantType)
+		}
+		if !d.Exported {
+			t.Errorf("Order.%s Exported = false, want true (inherits pub enum)", d.Name)
+		}
+	}
+	for name := range wantFields {
+		if !seen[name] {
+			t.Errorf("missing Order.%s field declaration in %+v", name, lib.Declarations)
+		}
+	}
+}
