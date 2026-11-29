@@ -14,6 +14,9 @@ const (
 	unitTypeText    = "()"
 	typeOptionName  = "Option"
 	typeResultName  = "Result"
+	ctorSome        = "Some"
+	ctorOk          = "Ok"
+	ctorErr         = "Err"
 	traitFn         = "Fn"
 	traitFnMut      = "FnMut"
 	traitFnOnce     = "FnOnce"
@@ -35,6 +38,7 @@ const (
 	nodeTypeBinding = "type_binding"
 	nodeLetDecl     = "let_declaration"
 	nodeLifetime    = "lifetime"
+	nodeMatchArm    = "match_arm"
 	wrapBox         = "Box"
 	wrapRc          = "Rc"
 	wrapArc         = "Arc"
@@ -93,7 +97,7 @@ var rustPreludeTypes = map[string]bool{
 }
 
 var rustPreludeFuncs = map[string]bool{
-	"Some": true, "None": true, "Ok": true, "Err": true, "drop": true,
+	ctorSome: true, "None": true, ctorOk: true, ctorErr: true, "drop": true,
 }
 
 type typeKey struct {
@@ -1095,58 +1099,82 @@ func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, s
 			continue
 		}
 		ref, sym := idx.resolveTypeNode(fc, meta.modPath, tn, selfSym, bounds)
-		idx.bindPatternType(fc, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: meta.modPath, nodeSelf: selfSym}, scope)
+		bctx := patternBindCtx{fc: fc, modPath: meta.modPath, selfSym: selfSym, bounds: bounds}
+		idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: meta.modPath, nodeSelf: selfSym}, scope)
 	}
 	return scope
 }
 
-func (idx *resIndex) bindPatternType(fc *fileResolveCtx, pat *gotreesitter.Node, vt valType, scope *varScope) {
-	if pat == nil {
+type patternBindCtx struct {
+	fc      *fileResolveCtx
+	modPath string
+	selfSym *resolvedSymbol
+	bounds  map[string][]boundTarget
+}
+
+func (idx *resIndex) bindPatternType(bctx patternBindCtx, pat *gotreesitter.Node, vt valType, scope *varScope) {
+	if pat == nil || bctx.fc == nil {
 		return
 	}
-	lang := fc.pf.lang
+	lang := bctx.fc.pf.lang
 	switch pat.Type(lang) {
-	case nodeIdentifier, "shorthand_field_identifier":
-		scope.set(pat.Text(fc.pf.src), vt)
+	case nodeIdentifier:
+		name := pat.Text(bctx.fc.pf.src)
+		if idx.isNonBindingPatternIdent(bctx, name) {
+			return
+		}
+		scope.set(name, vt)
+	case "shorthand_field_identifier":
+		scope.set(pat.Text(bctx.fc.pf.src), vt)
 	case nodeMutPattern, "ref_pattern", "reference_pattern":
-		idx.bindNamedPatternChildren(fc, pat, nil, vt, scope)
+		idx.bindNamedPatternChildren(bctx, pat, nil, vt, scope)
 	case nodeTupleStructPattern:
-		// e.g. Some(x) / Ok(x) when vt.typeNode is Option<T> or Result<T, E>.
-		innerVT := unwrapPatternPayload(idx, fc, vt)
-		idx.bindNamedPatternChildren(fc, pat, pat.ChildByFieldName(nodeType, lang), innerVT, scope)
+		innerVT := unwrapTupleStructPayload(idx, bctx.fc, pat, vt)
+		idx.bindNamedPatternChildren(bctx, pat, pat.ChildByFieldName(nodeType, lang), innerVT, scope)
 	case "captured_pattern":
 		if nm := pat.ChildByFieldName(nodeName, lang); nm != nil {
-			idx.bindPatternType(fc, nm, vt, scope)
+			idx.bindPatternType(bctx, nm, vt, scope)
 		}
 		if sub := pat.ChildByFieldName(nodePattern, lang); sub != nil {
-			idx.bindPatternType(fc, sub, vt, scope)
+			idx.bindPatternType(bctx, sub, vt, scope)
 		}
 	case "tuple_pattern", "slice_pattern", "or_pattern":
 		innerVT := destructuredUnknown(vt, "destructured pattern binding type unknown")
-		idx.bindNamedPatternChildren(fc, pat, nil, innerVT, scope)
+		idx.bindNamedPatternChildren(bctx, pat, nil, innerVT, scope)
 	case nodeStructPattern:
 		innerVT := destructuredUnknown(vt, "destructured struct pattern binding type unknown")
-		idx.bindNamedPatternChildren(fc, pat, pat.ChildByFieldName(nodeType, lang), innerVT, scope)
+		idx.bindNamedPatternChildren(bctx, pat, pat.ChildByFieldName(nodeType, lang), innerVT, scope)
 	case "field_pattern":
 		if sub := pat.ChildByFieldName(nodePattern, lang); sub != nil {
-			idx.bindPatternType(fc, sub, vt, scope)
+			idx.bindPatternType(bctx, sub, vt, scope)
 			return
 		}
 		if alias := pat.ChildByFieldName("alias", lang); alias != nil {
-			idx.bindPatternType(fc, alias, vt, scope)
+			idx.bindPatternType(bctx, alias, vt, scope)
 			return
 		}
-		idx.bindNamedPatternChildren(fc, pat, nil, vt, scope)
+		idx.bindNamedPatternChildren(bctx, pat, nil, vt, scope)
 	}
 }
 
-func (idx *resIndex) bindNamedPatternChildren(fc *fileResolveCtx, pat, skip *gotreesitter.Node, vt valType, scope *varScope) {
+func (idx *resIndex) isNonBindingPatternIdent(bctx patternBindCtx, name string) bool {
+	if rustPreludeFuncs[name] {
+		return true
+	}
+	ref, sym := idx.lookupSegs(bctx.fc, bctx.modPath, []string{name}, bctx.selfSym, bctx.bounds)
+	if ref.Resolution == conformance.ResolutionDeclared && sym != nil {
+		return sym.kind == declKindConst || sym.kind == declKindStruct || sym.kind == declKindEnum
+	}
+	return false
+}
+
+func (idx *resIndex) bindNamedPatternChildren(bctx patternBindCtx, pat, skip *gotreesitter.Node, vt valType, scope *varScope) {
 	for i := 0; i < pat.NamedChildCount(); i++ {
 		c := pat.NamedChild(i)
 		if c == skip {
 			continue
 		}
-		idx.bindPatternType(fc, c, vt, scope)
+		idx.bindPatternType(bctx, c, vt, scope)
 	}
 }
 
@@ -1162,6 +1190,7 @@ func (idx *resIndex) bindClosureParams(fc *fileResolveCtx, modPath string, param
 		return
 	}
 	lang := fc.pf.lang
+	bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
 	untyped := valType{ref: undeterminedRef("closure parameter has no declared type")}
 	for i := 0; i < params.NamedChildCount(); i++ {
 		p := params.NamedChild(i)
@@ -1169,29 +1198,51 @@ func (idx *resIndex) bindClosureParams(fc *fileResolveCtx, modPath string, param
 			pat := p.ChildByFieldName(nodePattern, lang)
 			if tn := p.ChildByFieldName(nodeType, lang); tn != nil {
 				ref, sym := idx.resolveTypeNode(fc, modPath, tn, selfSym, bounds)
-				idx.bindPatternType(fc, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym}, child)
+				idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym}, child)
 				continue
 			}
-			idx.bindPatternType(fc, pat, untyped, child)
+			idx.bindPatternType(bctx, pat, untyped, child)
 			continue
 		}
-		idx.bindPatternType(fc, p, untyped, child)
+		idx.bindPatternType(bctx, p, untyped, child)
 	}
 }
 
-func unwrapPatternPayload(idx *resIndex, fc *fileResolveCtx, vt valType) valType {
+func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitter.Node, vt valType) valType {
+	unknown := valType{ref: undeterminedRef("tuple struct pattern payload type unknown")}
 	if vt.typeNode == nil {
-		return valType{ref: undeterminedRef("unwrapped pattern value type unknown")}
+		return unknown
 	}
-	resFC := idx.files[vt.nodeFile]
-	if resFC == nil {
-		resFC = fc
+	ctor := baseTypeIdent(pat.ChildByFieldName(nodeType, fc.pf.lang), fc.pf.lang, fc.pf.src)
+	resFC, resMod, inner := idx.unwrapRefAndAlias(fc, vt)
+	if resFC == nil || inner == nil || inner.Type(resFC.pf.lang) != nodeGenericType {
+		return unknown
 	}
-	ref, sym := idx.resultOwnType(resFC, vt.nodeMod, vt.typeNode, vt.nodeSelf, nil)
-	if !ref.IsZero() && ref.Resolution != conformance.ResolutionUndetermined {
-		return valType{ref: ref, sym: sym, nodeFile: vt.nodeFile, nodeMod: vt.nodeMod, nodeSelf: vt.nodeSelf}
+	baseName, isStd := idx.isProvenStdGeneric(resFC, resMod, inner.ChildByFieldName(nodeType, resFC.pf.lang))
+	if !isStd {
+		return unknown
 	}
-	return vt
+	argIdx := tupleStructPayloadArgIndex(baseName, ctor)
+	if argIdx < 0 {
+		return unknown
+	}
+	arg := typeArgAt(inner, resFC.pf.lang, argIdx)
+	if arg == nil {
+		return unknown
+	}
+	ref, sym := idx.resolveTypeNode(resFC, resMod, arg, vt.nodeSelf, nil)
+	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf}
+}
+
+func tupleStructPayloadArgIndex(baseName, ctor string) int {
+	switch {
+	case (baseName == typeOptionName && ctor == ctorSome) || (baseName == typeResultName && ctor == ctorOk):
+		return 0
+	case baseName == typeResultName && ctor == ctorErr:
+		return 1
+	default:
+		return -1
+	}
 }
 
 func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
@@ -1227,35 +1278,15 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		if valVT.ref.IsZero() {
 			valVT = valType{ref: undeterminedRef("let binding type could not be determined")}
 		}
-		idx.bindPatternType(fc, n.ChildByFieldName(nodePattern, lang), valVT, scope)
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		idx.bindPatternType(bctx, n.ChildByFieldName(nodePattern, lang), valVT, scope)
 		return valType{}
 	case nodeClosureExpr:
 		child := newVarScope(scope)
 		idx.bindClosureParams(fc, modPath, n.ChildByFieldName("parameters", lang), child, selfSym, bounds)
 		return idx.walkBodyResolve(fc, modPath, n.ChildByFieldName(nodeBody, lang), child, selfSym, bounds, resolved)
 	case "if_expression", "while_expression":
-		child := newVarScope(scope)
-		var condVT valType
-		cond := n.ChildByFieldName("condition", lang)
-		if cond != nil {
-			condVT = idx.walkBodyResolve(fc, modPath, cond, scope, selfSym, bounds, resolved)
-		}
-		val := n.ChildByFieldName("value", lang)
-		if val != nil {
-			condVT = idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
-		}
-		pat := n.ChildByFieldName(nodePattern, lang)
-		if pat != nil {
-			idx.bindPatternType(fc, pat, condVT, child)
-		}
-		for i := 0; i < n.NamedChildCount(); i++ {
-			c := n.NamedChild(i)
-			if c == cond || c == val || c == pat {
-				continue
-			}
-			idx.walkBodyResolve(fc, modPath, c, child, selfSym, bounds, resolved)
-		}
-		return valType{}
+		return idx.resolveConditionalExpr(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case "for_expression":
 		child := newVarScope(scope)
 		var iterVT valType
@@ -1264,7 +1295,8 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		}
 		elemVT := idx.loopElementValType(fc, iterVT, selfSym, bounds)
 		if pat := n.ChildByFieldName(nodePattern, lang); pat != nil {
-			idx.bindPatternType(fc, pat, elemVT, child)
+			bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+			idx.bindPatternType(bctx, pat, elemVT, child)
 		}
 		if body := n.ChildByFieldName(nodeBody, lang); body != nil {
 			idx.walkBodyResolve(fc, modPath, body, child, selfSym, bounds, resolved)
@@ -1285,14 +1317,13 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 	case "let_condition":
 		val := n.ChildByFieldName("value", lang)
 		valVT := idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
-		idx.bindPatternType(fc, n.ChildByFieldName(nodePattern, lang), valVT, scope)
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		idx.bindPatternType(bctx, n.ChildByFieldName(nodePattern, lang), valVT, scope)
 		return valVT
-	case "match_arm":
-		child := newVarScope(scope)
-		for i := 0; i < n.NamedChildCount(); i++ {
-			idx.walkBodyResolve(fc, modPath, n.NamedChild(i), child, selfSym, bounds, resolved)
-		}
-		return valType{}
+	case "match_expression":
+		return idx.resolveMatchExpr(fc, modPath, n, scope, selfSym, bounds, resolved)
+	case nodeMatchArm:
+		return idx.resolveMatchArm(fc, modPath, n, valType{ref: undeterminedRef("match pattern binding type unknown")}, scope, selfSym, bounds, resolved)
 	case "try_expression":
 		if n.NamedChildCount() > 0 {
 			inner := idx.walkBodyResolve(fc, modPath, n.NamedChild(0), scope, selfSym, bounds, resolved)
@@ -1343,6 +1374,104 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
 	}
 	return valType{ref: undeterminedRef("expression type not statically tracked")}
+}
+
+func (idx *resIndex) resolveConditionalExpr(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
+	lang := fc.pf.lang
+	child := newVarScope(scope)
+	var condVT valType
+	cond := n.ChildByFieldName("condition", lang)
+	if cond != nil {
+		// Walk in child so `let_condition` reads outer bindings via parent while installing pattern bindings only in child.
+		condVT = idx.walkBodyResolve(fc, modPath, cond, child, selfSym, bounds, resolved)
+	}
+	val := n.ChildByFieldName("value", lang)
+	if val != nil {
+		condVT = idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
+	}
+	pat := n.ChildByFieldName(nodePattern, lang)
+	if pat != nil {
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		idx.bindPatternType(bctx, pat, condVT, child)
+	}
+	alt := n.ChildByFieldName("alternative", lang)
+	for i := 0; i < n.NamedChildCount(); i++ {
+		c := n.NamedChild(i)
+		if c == cond || c == val || c == pat {
+			continue
+		}
+		branchScope := child
+		if c == alt || c.Type(lang) == "else_clause" {
+			branchScope = scope
+		}
+		idx.walkBodyResolve(fc, modPath, c, branchScope, selfSym, bounds, resolved)
+	}
+	return valType{}
+}
+
+func (idx *resIndex) resolveMatchExpr(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
+	lang := fc.pf.lang
+	scrutineeVT := valType{ref: undeterminedRef("match scrutinee type unknown")}
+	if val := n.ChildByFieldName("value", lang); val != nil {
+		if vt := idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved); !vt.ref.IsZero() {
+			scrutineeVT = vt
+		}
+	}
+	body := n.ChildByFieldName(nodeBody, lang)
+	if body == nil {
+		return valType{}
+	}
+	for _, it := range collectAnnotatedNodes(body, lang, fc.pf.src) {
+		if it.cfgTest || it.node == nil {
+			continue
+		}
+		if it.node.Type(lang) == nodeMatchArm {
+			idx.resolveMatchArm(fc, modPath, it.node, scrutineeVT, scope, selfSym, bounds, resolved)
+			continue
+		}
+		idx.walkBodyResolve(fc, modPath, it.node, scope, selfSym, bounds, resolved)
+	}
+	return valType{}
+}
+
+func (idx *resIndex) resolveMatchArm(fc *fileResolveCtx, modPath string, armNode *gotreesitter.Node, scrutineeVT valType, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
+	lang := fc.pf.lang
+	child := newVarScope(scope)
+	if scrutineeVT.ref.IsZero() {
+		scrutineeVT = valType{ref: undeterminedRef("match pattern binding type unknown")}
+	}
+	pat := armNode.ChildByFieldName(nodePattern, lang)
+	if pat != nil {
+		bctx := patternBindCtx{fc: fc, modPath: modPath, selfSym: selfSym, bounds: bounds}
+		idx.bindMatchPattern(bctx, pat, scrutineeVT, child, resolved)
+	}
+	for i := 0; i < armNode.NamedChildCount(); i++ {
+		c := armNode.NamedChild(i)
+		if c == pat {
+			continue
+		}
+		idx.walkBodyResolve(fc, modPath, c, child, selfSym, bounds, resolved)
+	}
+	return valType{}
+}
+
+func (idx *resIndex) bindMatchPattern(bctx patternBindCtx, pat *gotreesitter.Node, scrutineeVT valType, child *varScope, resolved map[callSpan]callResultPair) {
+	lang := bctx.fc.pf.lang
+	if pat.Type(lang) != "match_pattern" {
+		idx.bindPatternType(bctx, pat, scrutineeVT, child)
+		return
+	}
+	guard := pat.ChildByFieldName("condition", lang)
+	for i := 0; i < pat.NamedChildCount(); i++ {
+		c := pat.NamedChild(i)
+		if c == guard {
+			continue
+		}
+		idx.bindPatternType(bctx, c, scrutineeVT, child)
+	}
+	if guard != nil {
+		idx.walkBodyResolve(bctx.fc, bctx.modPath, guard, child, bctx.selfSym, bctx.bounds, resolved)
+	}
 }
 
 func (idx *resIndex) valueExprValType(fc *fileResolveCtx, modPath string, ref conformance.Reference, sym *resolvedSymbol) valType {
@@ -1542,6 +1671,11 @@ func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNod
 		return retVT
 	case nodeIdentifier:
 		fnName := fnExpr.Text(fc.pf.src)
+		if _, shadowed := scope.get(fnName); shadowed {
+			reason := fmt.Sprintf("%s is a local callable value; its target is not statically declared", fnName)
+			resolved[span] = callResultPair{target: undeterminedRef(reason)}
+			return valType{ref: undeterminedRef(fmt.Sprintf("return type of local callable %s is unknown", fnName))}
+		}
 		ref, sym := idx.lookupSegs(fc, modPath, []string{fnName}, selfSym, bounds)
 		resolved[span] = callResultPair{target: ref}
 		return idx.callReturnValType(ref, sym, fnName)
@@ -1744,7 +1878,7 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 
 func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resolvedSymbol, fnName string) valType {
 	if fnRef.Resolution != conformance.ResolutionDeclared {
-		if fnName == "Ok" || fnName == "Some" {
+		if fnName == ctorOk || fnName == ctorSome {
 			return valType{ref: fnRef}
 		}
 		return valType{ref: undeterminedRef("external call result")}

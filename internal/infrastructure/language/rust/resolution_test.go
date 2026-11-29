@@ -854,3 +854,204 @@ pub fn drive() {
 		t.Errorf("GLOBAL_REPO.save Target = %+v, want Declared(src/lib.rs, Repo, save)", save.Target)
 	}
 }
+
+func TestConditionalPatternBindingsStayScopedToBranch(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Widget;
+impl Widget {
+    pub fn save(&self) {}
+}
+
+pub fn run(repo: &dyn Repository, opt: Option<Widget>) {
+    if let Some(repo) = opt {
+        repo.save();
+    } else {
+        repo.save();
+    }
+    while let Some(repo) = opt {
+        repo.save();
+    }
+    repo.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	var saves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "run" && c.Callee == "save" {
+			saves = append(saves, c)
+		}
+	}
+	wantOwners := []string{"Widget", "Repository", "Widget", "Repository"}
+	if len(saves) != len(wantOwners) {
+		t.Fatalf("save count = %d, want %d; calls=%+v", len(saves), len(wantOwners), saves)
+	}
+	for i, wantOwner := range wantOwners {
+		if !saves[i].Target.Declares("src/lib.rs", wantOwner) || saves[i].Target.Name != "save" {
+			t.Errorf("conditional save[%d] (line %d) Target = %+v, want %s::save", i, saves[i].Line, saves[i].Target, wantOwner)
+		}
+	}
+}
+
+func TestMatchArmPatternBindingsShadowOuterVariables(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait Repository {
+    fn save(&self);
+    fn ready(&self) -> bool;
+}
+
+pub struct Widget;
+impl Widget {
+    pub fn save(&self) {}
+    pub fn ready(&self) -> bool { true }
+}
+
+pub struct MyErr;
+impl MyErr {
+    pub fn save(&self) {}
+}
+
+pub enum UnknownOpt {
+    Some(Widget),
+    None,
+}
+
+pub fn run(
+    repo: &dyn Repository,
+    opt: Option<Widget>,
+    unknown_opt: UnknownOpt,
+    res: Result<&dyn Repository, MyErr>,
+) {
+    match opt {
+        Some(repo) if repo.ready() => repo.save(),
+        None => repo.save(),
+    }
+    match unknown_opt {
+        UnknownOpt::Some(repo) => repo.save(),
+        UnknownOpt::None => {}
+    }
+    match res {
+        Ok(_) => {}
+        Err(repo) => repo.save(),
+    }
+    repo.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	ready, ok := findCall(lib.Calls, "", "run", "ready")
+	if !ok {
+		t.Fatal("missing match guard ready() call")
+	}
+	if !ready.Target.Declares("src/lib.rs", "Widget") || ready.Target.Name != "ready" {
+		t.Errorf("match guard repo.ready() Target = %+v, want Widget::ready", ready.Target)
+	}
+
+	var saves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "run" && c.Callee == "save" {
+			saves = append(saves, c)
+		}
+	}
+	if len(saves) != 5 {
+		t.Fatalf("match save count = %d, want 5; calls=%+v", len(saves), saves)
+	}
+	for _, tc := range []struct {
+		idx   int
+		owner string
+		undet bool
+	}{
+		{0, "Widget", false},
+		{1, "Repository", false},
+		{2, "", true},
+		{3, "MyErr", false},
+		{4, "Repository", false},
+	} {
+		got := saves[tc.idx]
+		if tc.undet {
+			if got.Target.Resolution != conformance.ResolutionUndetermined {
+				t.Errorf("match save[%d] (line %d) Target = %+v, want ResolutionUndetermined", tc.idx, got.Line, got.Target)
+			}
+			continue
+		}
+		if !got.Target.Declares("src/lib.rs", tc.owner) || got.Target.Name != "save" {
+			t.Errorf("match save[%d] (line %d) Target = %+v, want %s::save", tc.idx, got.Line, got.Target, tc.owner)
+		}
+	}
+}
+
+func TestLocalCallableShadowsModuleFunction(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Widget;
+impl Widget {
+    pub fn save(&self) {}
+}
+
+pub fn make() -> Box<dyn Repository> {
+    unimplemented!()
+}
+
+pub fn shadowed_param(make: fn() -> Widget) {
+    let value = make();
+    value.save();
+}
+
+pub fn shadowed_local() {
+    let make = || Widget;
+    let value = make();
+    value.save();
+}
+
+pub fn unshadowed() {
+    let value = make();
+    value.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	for _, fnName := range []string{"shadowed_param", "shadowed_local"} {
+		mk, ok := findCall(lib.Calls, "", fnName, "make")
+		if !ok {
+			t.Fatalf("%s missing make() call", fnName)
+		}
+		if mk.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s make() Target = %+v, want ResolutionUndetermined", fnName, mk.Target)
+		}
+		sv, ok := findCall(lib.Calls, "", fnName, "save")
+		if !ok {
+			t.Fatalf("%s missing save() call", fnName)
+		}
+		if sv.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s value.save() Target = %+v, want ResolutionUndetermined", fnName, sv.Target)
+		}
+	}
+
+	mk, ok := findCall(lib.Calls, "", "unshadowed", "make")
+	if !ok {
+		t.Fatal("unshadowed missing make() call")
+	}
+	if !mk.Target.Declares("src/lib.rs", "make") || mk.Target.Owner != "" {
+		t.Errorf("unshadowed make() Target = %+v, want src/lib.rs:make", mk.Target)
+	}
+	sv, ok := findCall(lib.Calls, "", "unshadowed", "save")
+	if !ok {
+		t.Fatal("unshadowed missing save() call")
+	}
+	if !sv.Target.Declares("src/lib.rs", "Repository") || sv.Target.Name != "save" {
+		t.Errorf("unshadowed value.save() Target = %+v, want Repository::save", sv.Target)
+	}
+}
