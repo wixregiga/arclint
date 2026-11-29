@@ -219,9 +219,10 @@ type methodTarget struct {
 }
 
 type fieldTarget struct {
-	name     string
-	typeNode *gotreesitter.Node
-	modPath  string
+	name          string
+	typeNode      *gotreesitter.Node
+	modPath       string
+	cratePrefixed bool
 }
 
 type fileResolveCtx struct {
@@ -361,7 +362,7 @@ func (idx *resIndex) indexFileItems(fc *fileResolveCtx) {
 			for _, fIdx := range it.fieldIdxs {
 				d := fc.df.decls[fIdx]
 				m := fc.df.declMetas[fIdx]
-				fields[d.Name] = fieldTarget{name: d.Name, typeNode: m.typeNode, modPath: m.modPath}
+				fields[d.Name] = fieldTarget{name: d.Name, typeNode: m.typeNode, modPath: m.modPath, cratePrefixed: m.cratePrefixed}
 			}
 			idx.structFields[sym.key()] = fields
 		}

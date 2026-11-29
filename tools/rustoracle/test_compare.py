@@ -296,11 +296,24 @@ class EndpointPrecisionTests(unittest.TestCase):
             "}\n"
             "alias!(Actual, Wrong);\n"
             "alias!(select, Selected);\n"
+            "macro_rules! atomic_shape {\n"
+            "    ($cfg:meta, $align:expr, $int_ty:ident $alias_ty:ident) => {\n"
+            "        pub type $alias_ty = Original<$int_ty>;\n"
+            "    };\n"
+            "}\n"
+            "atomic_shape!(target_has_atomic = \"64\", 8, u64 AtomicU64Alias);\n"
         )
         probe_reader = lambda p: probe_text if p.resolve() == probe_path else self.reader(p)
         loc_orig = [{"uri": probe_path.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
         loc_wrong = [{"uri": probe_path.as_uri(), "range": {"start": {"line": 1, "character": 11}}}]
-        for name, loc in (("Actual", loc_orig), ("Selected", loc_orig), ("Wrong", loc_orig), ("Selected", loc_wrong)):
+        for name, loc, want_status in (
+            ("Actual", loc_orig, "lsp_unsupported"),
+            ("Selected", loc_orig, "lsp_unsupported"),
+            ("AtomicU64Alias", loc_orig, "lsp_unsupported"),
+            ("Wrong", loc_orig, "disagreed"),
+            ("u64", loc_orig, "disagreed"),
+            ("Selected", loc_wrong, "disagreed"),
+        ):
             q_probe = {
                 "File": "src/role/role.rs", "Line": 14, "Character": 8,
                 "Method": "textDocument/typeDefinition", "Kind": "receiver",
@@ -308,6 +321,7 @@ class EndpointPrecisionTests(unittest.TestCase):
             }
             res_probe = compare.compare_query(q_probe, loc, self.root, probe_reader)
             self.assertFalse(res_probe["agreed"], msg=f"probe {name} at {loc} unexpectedly agreed: {res_probe}")
+            self.assertEqual(res_probe["status"], want_status, msg=f"probe {name} at {loc}: {res_probe}")
         q_wrong_plain = {
             "File": "src/role/role.rs", "Line": 14, "Character": 8,
             "Method": "textDocument/typeDefinition", "Kind": "receiver",

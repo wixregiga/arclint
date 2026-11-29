@@ -57,6 +57,7 @@ type declNodeMeta struct {
 	modPath       string
 	node          *gotreesitter.Node
 	typeNode      *gotreesitter.Node
+	cratePrefixed bool
 	typeParams    *gotreesitter.Node
 	whereNode     *gotreesitter.Node
 	boundsNode    *gotreesitter.Node
@@ -438,6 +439,7 @@ func (w *declWalker) extractFieldList(body *gotreesitter.Node, owner, namePrefix
 				modPath:       modPath,
 				node:          f.typeNode,
 				typeNode:      f.typeNode,
+				cratePrefixed: f.cratePrefixed,
 				implOwnerIdx:  -1,
 				traitOwnerIdx: -1,
 			})

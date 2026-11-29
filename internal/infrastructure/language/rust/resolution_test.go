@@ -1376,8 +1376,8 @@ pub fn call_default_method(d: &DefaultWidget) {
 	assertUndetermined("src/use_none.rs", "call_unimported", "make")
 	assertUndetermined("src/use_none.rs", "call_unimported", "save")
 	mk, ok := findCall(facts["src/use_none.rs"].Calls, "", "call_ufcs", "make")
-	if !ok || !mk.Target.Declares("src/a.rs", "Maker") || mk.Target.Name != "make" {
-		t.Errorf("call_ufcs make() Target = %+v, want src/a.rs:Maker::make", mk.Target)
+	if !ok || !mk.Target.Declares("src/widget.rs", "Widget") || mk.Target.Name != "make" {
+		t.Errorf("call_ufcs make() Target = %+v, want src/widget.rs:Widget::make", mk.Target)
 	}
 	assertSaveTarget("src/use_none.rs", "call_ufcs", "Repo")
 	assertUndetermined("src/use_none.rs", "call_default_unimported", "default_repo")
@@ -2584,6 +2584,182 @@ pub fn borrowed_field(b: BorrowedSvc<'_, Widget>) {
 		}
 		if !c.Target.Declares("src/lib.rs", tc.target) || c.Target.Name != "save" {
 			t.Errorf("%s save() = %+v, want Declared(%s::save)", tc.caller, c.Target, tc.target)
+		}
+	}
+}
+
+func TestTupleFieldsCratePrefixAndConditionalModAndUFCS(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "soundness_round2"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod a;
+pub mod b;
+pub mod c;
+#[path = "actual.rs"]
+pub mod first;
+#[path = "actual.rs"]
+pub mod second;
+#[cfg_attr(feature = "alt", path = "alt.rs")]
+pub mod backend;
+
+pub trait T {
+    fn go(&self);
+    fn def(&self) {}
+}
+
+pub struct A;
+
+impl A {
+    pub fn make() -> Self {
+        A
+    }
+}
+
+impl T for A {
+    fn go(&self) {}
+}
+
+pub struct DefaultA;
+
+impl T for DefaultA {
+    fn go(&self) {}
+}
+
+pub fn call_second() {
+    crate::second::go();
+}
+
+pub fn call_backend() {
+    crate::backend::go();
+}
+
+pub fn call_some_unwrap() {
+    let o = Some(A::make());
+    o.unwrap();
+}
+
+pub fn call_ok_unwrap() {
+    let r: Result<A, ()> = Ok(A::make());
+    r.unwrap();
+}
+
+pub fn call_ok_inferred() {
+    let r = Ok::<A, ()>(A::make());
+    r.unwrap();
+}
+
+pub fn call_qualified_some_unwrap() {
+    Option::Some(A::make()).unwrap();
+}
+
+pub fn call_ufcs(a: &A) {
+    <A as T>::go(a);
+}
+
+pub fn call_trait_ufcs(a: &A) {
+    T::go(a);
+}
+
+pub fn call_default_ufcs(d: &DefaultA) {
+    <DefaultA as T>::def(d);
+}
+
+pub fn call_generic_ufcs<R: T>(r: &R) {
+    <R as T>::go(r);
+}
+
+pub fn call_generic_trait_ufcs<R: T>(r: &R) {
+    T::go(r);
+}
+`,
+		"src/a.rs": `pub struct W1(crate::b::Y);
+pub struct W3(crate::b::Y<crate::c::Z>);
+pub enum E {
+    V(crate::b::Y),
+}
+`,
+		"src/b.rs":       "pub struct Y<P = ()>(pub P);\n",
+		"src/c.rs":       "pub struct Z;\n",
+		"src/actual.rs":  "pub fn go() {}\n",
+		"src/backend.rs": "pub fn go() {}\n",
+		"src/alt.rs":     "pub fn go() {}\n",
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactFieldTypes, rule.FactCalls, rule.FactResolvedCalls)
+
+	// 1. Tuple struct/enum fields prefixed with `crate::` resolve Type and Holds (without false Exported).
+	aFacts := facts["src/a.rs"]
+	if f, ok := findField(aFacts.Declarations, "W1", "0"); !ok ||
+		f.Exported ||
+		!f.Type.Declares("src/b.rs", "Y") ||
+		len(f.Holds) != 1 || !f.Holds[0].Declares("src/b.rs", "Y") {
+		t.Errorf("W1.0 = %+v, want unexported Type/Holds src/b.rs::Y", f)
+	}
+	if f, ok := findField(aFacts.Declarations, "W3", "0"); !ok ||
+		f.Exported ||
+		!f.Type.Declares("src/b.rs", "Y") ||
+		len(f.Holds) != 2 || !f.Holds[0].Declares("src/b.rs", "Y") || !f.Holds[1].Declares("src/c.rs", "Z") {
+		t.Errorf("W3.0 = %+v, want Holds [src/b.rs::Y, src/c.rs::Z]", f)
+	}
+	if f, ok := findField(aFacts.Declarations, "E", "V.0"); !ok ||
+		!f.Exported ||
+		!f.Type.Declares("src/b.rs", "Y") ||
+		len(f.Holds) != 1 || !f.Holds[0].Declares("src/b.rs", "Y") {
+		t.Errorf("E.V.0 = %+v, want exported Type/Holds src/b.rs::Y", f)
+	}
+
+	lib := facts["src/lib.rs"]
+	// 2. Second module alias targeting actual.rs resolves calls to src/actual.rs::go.
+	if c, ok := findCall(lib.Calls, "", "call_second", "go"); !ok ||
+		!c.Target.Declares("src/actual.rs", "go") {
+		t.Errorf("call_second crate::second::go() = %+v, want Declared(src/actual.rs::go)", c.Target)
+	}
+	// 3. Conditional cfg_attr module with multiple target files stays ResolutionUndetermined.
+	if c, ok := findCall(lib.Calls, "", "call_backend", "go"); !ok ||
+		c.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("call_backend crate::backend::go() = %+v, want ResolutionUndetermined", c.Target)
+	}
+	// 4. Some/Ok variant constructors return Option/Result receivers for downstream .unwrap().
+	for _, tc := range []struct {
+		caller string
+		owner  string
+	}{
+		{"call_some_unwrap", "Option"},
+		{"call_ok_unwrap", "Result"},
+		{"call_ok_inferred", "Result"},
+		{"call_qualified_some_unwrap", "Option"},
+	} {
+		c, ok := findCall(lib.Calls, "", tc.caller, "unwrap")
+		if !ok {
+			t.Fatalf("%s unwrap() call not found", tc.caller)
+		}
+		if c.Receiver.Resolution != conformance.ResolutionExternal || c.Receiver.Name != tc.owner {
+			t.Errorf("%s unwrap() Receiver = %+v, want External(%s)", tc.caller, c.Receiver, tc.owner)
+		}
+		if c.Target.Resolution != conformance.ResolutionExternal || c.Target.Owner != tc.owner || c.Target.Name != "unwrap" {
+			t.Errorf("%s unwrap() Target = %+v, want External(%s::unwrap)", tc.caller, c.Target, tc.owner)
+		}
+	}
+	// 5. Concrete UFCS <A as T>::go and T::go(&a) resolve to A::go; default method resolves to T::def; generic resolves to T::go.
+	for _, tc := range []struct {
+		caller string
+		callee string
+		owner  string
+	}{
+		{"call_ufcs", "go", "A"},
+		{"call_trait_ufcs", "go", "A"},
+		{"call_default_ufcs", "def", "T"},
+		{"call_generic_ufcs", "go", "T"},
+		{"call_generic_trait_ufcs", "go", "T"},
+	} {
+		c, ok := findCall(lib.Calls, "", tc.caller, tc.callee)
+		if !ok {
+			t.Fatalf("%s %s() call not found", tc.caller, tc.callee)
+		}
+		if !c.Target.Declares("src/lib.rs", tc.owner) || c.Target.Name != tc.callee {
+			t.Errorf("%s %s() Target = %+v, want Declared(src/lib.rs::%s::%s)", tc.caller, tc.callee, c.Target, tc.owner, tc.callee)
 		}
 	}
 }

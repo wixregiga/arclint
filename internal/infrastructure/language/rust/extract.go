@@ -403,10 +403,11 @@ type annotatedItem struct {
 }
 
 type orderedField struct {
-	attrs    []*gotreesitter.Node
-	visNode  *gotreesitter.Node
-	typeNode *gotreesitter.Node
-	cfgTest  bool
+	attrs         []*gotreesitter.Node
+	visNode       *gotreesitter.Node
+	typeNode      *gotreesitter.Node
+	cfgTest       bool
+	cratePrefixed bool
 }
 
 func collectOrderedFields(body *gotreesitter.Node, lang *gotreesitter.Language, src []byte) []orderedField {
@@ -438,11 +439,19 @@ func collectOrderedFields(body *gotreesitter.Node, lang *gotreesitter.Language, 
 			continue
 		}
 		if body.FieldNameForChild(i, lang) == nodeType {
+			cratePrefixed := pendingVis != nil &&
+				strings.TrimSpace(pendingVis.Text(src)) == kwCrate &&
+				strings.HasPrefix(strings.TrimSpace(c.Text(src)), "::")
+			visNode := pendingVis
+			if cratePrefixed {
+				visNode = nil
+			}
 			fields = append(fields, orderedField{
-				attrs:    pendingAttrs,
-				visNode:  pendingVis,
-				typeNode: c,
-				cfgTest:  pendingCfgTest,
+				attrs:         pendingAttrs,
+				visNode:       visNode,
+				typeNode:      c,
+				cfgTest:       pendingCfgTest,
+				cratePrefixed: cratePrefixed,
 			})
 			pendingAttrs = nil
 			pendingVis = nil
@@ -628,7 +637,11 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 				e.visitNode(f.visNode, scope, inlineMod, annotatedItem{}, inBlock)
 			}
 			if f.typeNode != nil {
-				e.visitNode(f.typeNode, scope, inlineMod, annotatedItem{}, inBlock)
+				if f.cratePrefixed {
+					e.extractCratePrefixedType(f.typeNode, scope, inlineMod)
+				} else {
+					e.visitNode(f.typeNode, scope, inlineMod, annotatedItem{}, inBlock)
+				}
 			}
 		}
 		return
@@ -886,6 +899,17 @@ func (e *extractor) extractScopedPath(n *gotreesitter.Node, scope *lexicalScope,
 	}
 	if len(segs) >= 2 || (leading && len(segs) >= 1) {
 		e.recordQualifiedCandidate(segs, leading, int(n.StartPoint().Row)+1, scope, inlineMod)
+	}
+}
+
+func (e *extractor) extractCratePrefixedType(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
+	segs, _, extras := e.flattenScopedNode(n)
+	for _, extra := range extras {
+		e.visitNode(extra, scope, inlineMod, annotatedItem{}, false)
+	}
+	if len(segs) >= 1 {
+		full := append([]string{kwCrate}, segs...)
+		e.recordQualifiedCandidate(full, false, int(n.StartPoint().Row)+1, scope, inlineMod)
 	}
 }
 

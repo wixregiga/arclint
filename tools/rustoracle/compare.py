@@ -539,12 +539,12 @@ def _is_std_target(expected_pkg: str, target_path: Path) -> bool:
     return any(marker in posix for marker in RUST_STD_PATH_MARKERS)
 
 
-def _balanced_delim_slice(text: str, open_idx: int) -> str:
+def _balanced_delim_end(text: str, open_idx: int) -> int:
     pairs = {"{": "}", "(": ")", "[": "]"}
     open_ch = text[open_idx]
     close_ch = pairs.get(open_ch)
     if not close_ch:
-        return ""
+        return -1
     depth = 0
     for idx in range(open_idx, len(text)):
         ch = text[idx]
@@ -553,33 +553,148 @@ def _balanced_delim_slice(text: str, open_idx: int) -> str:
         elif ch == close_ch:
             depth -= 1
             if depth == 0:
-                return text[open_idx + 1 : idx]
-    return ""
+                return idx
+    return -1
+
+
+def _balanced_delim_slice(text: str, open_idx: int) -> str:
+    end_idx = _balanced_delim_end(text, open_idx)
+    if end_idx < 0:
+        return ""
+    return text[open_idx + 1 : end_idx]
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    if not text.strip():
+        return []
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:idx].strip())
+            start = idx + 1
+    parts.append(text[start:].strip())
+    if len(parts) > 1 and parts[-1] == "":
+        parts.pop()
+    return parts
+
+
+def _parse_macro_arms(def_body: str) -> list[tuple[str, str]]:
+    arms: list[tuple[str, str]] = []
+    pos = 0
+    n = len(def_body)
+    while pos < n:
+        while pos < n and def_body[pos] in " \t\r\n;":
+            pos += 1
+        if pos >= n or def_body[pos] not in "([{":
+            break
+        pat_end = _balanced_delim_end(def_body, pos)
+        if pat_end < 0:
+            break
+        pat_inner = def_body[pos + 1 : pat_end]
+        pos = pat_end + 1
+        while pos < n and def_body[pos] in " \t\r\n":
+            pos += 1
+        if def_body[pos : pos + 2] != "=>":
+            break
+        pos += 2
+        while pos < n and def_body[pos] in " \t\r\n":
+            pos += 1
+        if pos >= n or def_body[pos] not in "([{":
+            break
+        tpl_end = _balanced_delim_end(def_body, pos)
+        if tpl_end < 0:
+            break
+        tpl_inner = def_body[pos + 1 : tpl_end]
+        arms.append((pat_inner, tpl_inner))
+        pos = tpl_end + 1
+    return arms
+
+
+def _match_macro_slot(pat_slot: str, arg_slot: str, bindings: dict[str, str]) -> bool:
+    if "$(" in pat_slot:
+        return False
+    tokens = [
+        (m.group(1), m.group(2)) if m.group(1) else ("", m.group(3))
+        for m in re.finditer(r"\$([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_]+)|(\S+)", pat_slot)
+    ]
+    if not tokens:
+        return not arg_slot.strip()
+    if len(tokens) == 1:
+        var_name, tok = tokens[0]
+        val = arg_slot.strip()
+        if not val:
+            return False
+        if not var_name:
+            return val == tok
+        if tok == "ident" and not IDENT_RE.fullmatch(val):
+            return False
+        bindings[var_name] = val
+        return True
+    arg_toks = re.findall(r"\S+", arg_slot)
+    if len(arg_toks) != len(tokens):
+        return False
+    for (var_name, tok), arg_tok in zip(tokens, arg_toks):
+        if not var_name:
+            if arg_tok != tok:
+                return False
+            continue
+        if tok == "ident" and not IDENT_RE.fullmatch(arg_tok):
+            return False
+        bindings[var_name] = arg_tok
+    return True
+
+
+def _match_macro_arm(pat_inner: str, inv_body: str) -> dict[str, str] | None:
+    pat_slots = _split_top_level_commas(pat_inner)
+    arg_slots = _split_top_level_commas(inv_body)
+    if len(pat_slots) != len(arg_slots):
+        return None
+    bindings: dict[str, str] = {}
+    for pat_slot, arg_slot in zip(pat_slots, arg_slots):
+        if not _match_macro_slot(pat_slot, arg_slot, bindings):
+            return None
+    return bindings
 
 
 def _matches_std_macro_alias(lines: list[str], expected_name: str, struct_name: str) -> bool:
-    stripped_lines = [_strip_line_comments_and_strings(line) for line in lines]
+    stripped = "\n".join(_strip_line_comments_and_strings(line) for line in lines)
     tpl_re = re.compile(
-        rf"\btype\s+\$[A-Za-z_][A-Za-z0-9_]*\b[^;\n]*=\s*{re.escape(struct_name)}\b"
+        rf"\btype\s+\$([A-Za-z_][A-Za-z0-9_]*)\b[^;\n]*=\s*{re.escape(struct_name)}\b"
     )
-    macro_names: list[str] = []
-    for row, line in enumerate(stripped_lines):
-        if not tpl_re.search(line):
+    def_re = re.compile(r"\bmacro_rules!\s+([A-Za-z_][A-Za-z0-9_]*)\s*([\{\(\[])")
+    def_spans: list[tuple[int, int]] = []
+    macro_arms: dict[str, list[tuple[str, str]]] = {}
+    for m in def_re.finditer(stripped):
+        end_idx = _balanced_delim_end(stripped, m.start(2))
+        if end_idx < 0:
             continue
-        for hdr in _iter_enclosing_headers(lines, row, len(lines[row])):
-            m = MACRO_RULES_HDR_RE.search(hdr)
-            if m and m.group(1) not in macro_names:
-                macro_names.append(m.group(1))
-    if not macro_names:
+        def_spans.append((m.start(), end_idx + 1))
+        arms = _parse_macro_arms(stripped[m.start(2) + 1 : end_idx])
+        if any(tpl_re.search(tpl) for _, tpl in arms):
+            macro_arms.setdefault(m.group(1), []).extend(arms)
+    if not macro_arms:
         return False
-    stripped = "\n".join(stripped_lines)
-    name_re = re.compile(rf"\b{re.escape(expected_name)}\b")
-    for macro_name in macro_names:
+
+    for macro_name, arms in macro_arms.items():
         inv_re = re.compile(rf"\b{re.escape(macro_name)}!\s*([\{{\(\[])")
         for m in inv_re.finditer(stripped):
+            if any(start <= m.start() < end for start, end in def_spans):
+                continue
             body = _balanced_delim_slice(stripped, m.start(1))
-            if name_re.search(body):
-                return True
+            for pat_inner, tpl_inner in arms:
+                bindings = _match_macro_arm(pat_inner, body)
+                if bindings is None:
+                    continue
+                for tpl_m in tpl_re.finditer(tpl_inner):
+                    if bindings.get(tpl_m.group(1)) == expected_name:
+                        return True
+                break
     return False
 
 

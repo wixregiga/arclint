@@ -477,20 +477,35 @@ func (idx *resIndex) resolveImportPath(fc *fileResolveCtx, c *crateInfo, origin 
 	return idx.resolveInTarget(origin, segs, ns, depth+1)
 }
 
+func ambiguousModAncestor(t *targetTree, segs []string, prefixLen int) string {
+	for k := 0; k <= prefixLen && k <= len(segs); k++ {
+		modName := strings.Join(segs[:k], "::")
+		if len(t.modules[modName]) > 1 {
+			return modName
+		}
+	}
+	return ""
+}
+
 func (idx *resIndex) resolveInTarget(t *targetTree, segs []string, ns lookupNamespace, depth int) (conformance.Reference, *resolvedSymbol) {
 	if t == nil || depth > 16 || len(segs) == 0 {
 		return undeterminedRef("path could not be followed in crate"), nil
 	}
 	for prefixLen := len(segs); prefixLen >= 0; prefixLen-- {
 		modName := strings.Join(segs[:prefixLen], "::")
-		file, hasMod := t.modules[modName]
+		files := t.modules[modName]
+		hasMod := len(files) > 0
 		if !hasMod && prefixLen == 0 && t.rootFile != "" {
-			file = t.rootFile
+			files = []string{t.rootFile}
 			hasMod = true
 		}
 		if !hasMod || prefixLen >= len(segs) {
 			continue
 		}
+		if amb := ambiguousModAncestor(t, segs, prefixLen); amb != "" {
+			return undeterminedRef(fmt.Sprintf("module %s resolves to multiple conditional files", amb)), nil
+		}
+		file := files[0]
 		if sym, ok := idx.lookupInlineSymbol(file, segs[prefixLen:], ns); ok {
 			return declaredRef(sym.file, "", sym.name), &sym
 		}

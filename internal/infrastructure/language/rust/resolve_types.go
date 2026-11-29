@@ -34,8 +34,8 @@ func (idx *resIndex) resolveFileFieldTypes(fc *fileResolveCtx) {
 				d.Holds = []conformance.Reference{d.Type}
 				continue
 			}
-			d.Type, _ = idx.fieldOwnType(fc, m.modPath, m.typeNode, selfSym, bounds)
-			d.Holds = idx.collectHolds(fc, m.modPath, m.typeNode, selfSym, bounds)
+			d.Type, _ = idx.fieldOwnTypeMaybeCrate(fc, m.modPath, m.typeNode, m.cratePrefixed, selfSym, bounds)
+			d.Holds = idx.collectHoldsMaybeCrate(fc, m.modPath, m.typeNode, m.cratePrefixed, selfSym, bounds, nil)
 		case declKindFunc, declKindMethod:
 			if m.returnNode == nil || normalizeTypeText(m.returnNode.Text(fc.pf.src)) == unitTypeText {
 				d.Type = undeterminedRef("the function declares no result")
@@ -48,8 +48,120 @@ func (idx *resIndex) resolveFileFieldTypes(fc *fileResolveCtx) {
 	}
 }
 
-func (idx *resIndex) fieldOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
+func (idx *resIndex) fieldOwnTypeMaybeCrate(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, cratePrefixed bool, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
+	if cratePrefixed {
+		return idx.resolveCratePrefixedType(fc, modPath, tn, selfSym, bounds, nil, false, map[typeKey]bool{}, nil)
+	}
 	return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, nil, false, map[typeKey]bool{}, nil)
+}
+
+func (idx *resIndex) resolveCratePrefixedType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, useScope *varScope, unwrapResult bool, seen map[typeKey]bool, siteOut *holdsSite) (conformance.Reference, *resolvedSymbol) {
+	if tn == nil || fc == nil || fc.pf.lang == nil {
+		return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, useScope, unwrapResult, seen, siteOut)
+	}
+	lang := fc.pf.lang
+	switch tn.Type(lang) {
+	case nodeGenericType:
+		base := tn.ChildByFieldName(nodeType, lang)
+		if siteOut != nil {
+			off := tn.StartByte()
+			if base != nil {
+				off = typeLeafOffset(base, lang)
+			}
+			*siteOut = holdsSite{file: fc.file, src: fc.pf.src, offset: off}
+		}
+		ex := &extractor{lang: lang, src: fc.pf.src}
+		segs, _, _ := ex.flattenScopedNode(base)
+		if len(segs) == 0 {
+			return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, useScope, unwrapResult, seen, siteOut)
+		}
+		return idx.lookupSegsAtDepth(fc, modPath, append([]string{kwCrate}, segs...), selfSym, bounds, useScope, nsType, 0)
+	case nodeScopedTypeIdentifier, nodeScopedIdentifier:
+		if siteOut != nil {
+			*siteOut = holdsSite{file: fc.file, src: fc.pf.src, offset: typeLeafOffset(tn, lang)}
+		}
+		ex := &extractor{lang: lang, src: fc.pf.src}
+		segs, _, _ := ex.flattenScopedNode(tn)
+		if len(segs) == 0 {
+			return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, useScope, unwrapResult, seen, siteOut)
+		}
+		ref, sym := idx.lookupSegsAtDepth(fc, modPath, append([]string{kwCrate}, segs...), selfSym, bounds, useScope, nsType, 0)
+		if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
+			rhsRef, rhsSym := idx.resolveOwnType(targetFC, aliasMod, aliasNode, nil, nil, nil, unwrapResult, seen, siteOut)
+			if rhsRef.Resolution == conformance.ResolutionDeclared {
+				return rhsRef, rhsSym
+			}
+		}
+		return ref, sym
+	default:
+		return idx.resolveOwnType(fc, modPath, tn, selfSym, bounds, useScope, unwrapResult, seen, siteOut)
+	}
+}
+
+func (idx *resIndex) collectHoldsMaybeCrate(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, cratePrefixed bool, selfSym *resolvedSymbol, bounds map[string][]boundTarget, sites *[]holdsSite) []conformance.Reference {
+	var out []conformance.Reference
+	seen := map[typeKey]bool{}
+	if cratePrefixed {
+		idx.walkCratePrefixedHolds(fc, modPath, tn, selfSym, bounds, seen, &out, sites)
+		return out
+	}
+	idx.walkHolds(fc, modPath, tn, selfSym, bounds, seen, &out, sites)
+	return out
+}
+
+func (idx *resIndex) walkCratePrefixedHolds(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, seen map[typeKey]bool, out *[]conformance.Reference, sites *[]holdsSite) {
+	if tn == nil || fc == nil || fc.pf.lang == nil {
+		idx.walkHolds(fc, modPath, tn, selfSym, bounds, seen, out, sites)
+		return
+	}
+	lang := fc.pf.lang
+	switch tn.Type(lang) {
+	case nodeGenericType:
+		base := tn.ChildByFieldName(nodeType, lang)
+		ex := &extractor{lang: lang, src: fc.pf.src}
+		segs, _, _ := ex.flattenScopedNode(base)
+		if len(segs) > 0 {
+			baseRef, _ := idx.lookupSegsAtDepth(fc, modPath, append([]string{kwCrate}, segs...), selfSym, bounds, nil, nsType, 0)
+			if out != nil {
+				*out = append(*out, baseRef)
+			}
+			if sites != nil {
+				off := tn.StartByte()
+				if base != nil {
+					off = typeLeafOffset(base, lang)
+				}
+				*sites = append(*sites, holdsSite{file: fc.file, src: fc.pf.src, offset: off})
+			}
+		}
+		if args := tn.ChildByFieldName(nodeTypeArgs, lang); args != nil {
+			for i := 0; i < args.NamedChildCount(); i++ {
+				arg := args.NamedChild(i)
+				if arg.Type(lang) == nodeLifetime || arg.Type(lang) == nodeTypeBinding {
+					continue
+				}
+				idx.walkHolds(fc, modPath, arg, selfSym, bounds, seen, out, sites)
+			}
+		}
+	case nodeScopedTypeIdentifier, nodeScopedIdentifier:
+		ex := &extractor{lang: lang, src: fc.pf.src}
+		segs, _, _ := ex.flattenScopedNode(tn)
+		if len(segs) == 0 {
+			idx.walkHolds(fc, modPath, tn, selfSym, bounds, seen, out, sites)
+			return
+		}
+		ref, sym := idx.lookupSegsAtDepth(fc, modPath, append([]string{kwCrate}, segs...), selfSym, bounds, nil, nsType, 0)
+		if out != nil {
+			*out = append(*out, ref)
+		}
+		if sites != nil {
+			*sites = append(*sites, holdsSite{file: fc.file, src: fc.pf.src, offset: typeLeafOffset(tn, lang)})
+		}
+		if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
+			idx.walkHolds(targetFC, aliasMod, aliasNode, nil, nil, seen, out, sites)
+		}
+	default:
+		idx.walkHolds(fc, modPath, tn, selfSym, bounds, seen, out, sites)
+	}
 }
 
 func (idx *resIndex) resultOwnType(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol) {
@@ -184,12 +296,6 @@ func (idx *resIndex) typeAliasTarget(sym *resolvedSymbol, seen map[typeKey]bool)
 		return nil, nil, ""
 	}
 	return it.targetNode, targetFC, sym.modPath
-}
-
-func (idx *resIndex) collectHolds(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) []conformance.Reference {
-	var out []conformance.Reference
-	idx.walkHolds(fc, modPath, tn, selfSym, bounds, map[typeKey]bool{}, &out, nil)
-	return out
 }
 
 func (idx *resIndex) walkHolds(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, seen map[typeKey]bool, out *[]conformance.Reference, sites *[]holdsSite) {
@@ -528,7 +634,7 @@ func (idx *resIndex) resolveDeclaredFieldAccess(fc *fileResolveCtx, recv valType
 		return valType{ref: undeterminedRef(fmt.Sprintf("field %s on %s could not be resolved", fieldName, recv.ref.Name))}
 	}
 	if recv.sym.itemIdx < 0 || recv.sym.itemIdx >= len(targetFC.df.items) {
-		ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, nil)
+		ref, sym := idx.fieldOwnTypeMaybeCrate(targetFC, ft.modPath, ft.typeNode, ft.cratePrefixed, recv.sym, nil)
 		return valType{
 			ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
 			nodeSelf: recv.sym,
@@ -537,7 +643,7 @@ func (idx *resIndex) resolveDeclaredFieldAccess(fc *fileResolveCtx, recv valType
 	it := targetFC.df.items[recv.sym.itemIdx]
 	paramNames, hasOther := declaredTypeParamNames(it.typeParams, targetFC.pf.lang, targetFC.pf.src)
 	if len(paramNames) == 0 {
-		ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, nil)
+		ref, sym := idx.fieldOwnTypeMaybeCrate(targetFC, ft.modPath, ft.typeNode, ft.cratePrefixed, recv.sym, nil)
 		return valType{
 			ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
 			nodeSelf: recv.sym,
@@ -564,7 +670,7 @@ func (idx *resIndex) resolveGenericFieldAccess(
 			return vt
 		}
 	}
-	ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, fieldBounds)
+	ref, sym := idx.fieldOwnTypeMaybeCrate(targetFC, ft.modPath, ft.typeNode, ft.cratePrefixed, recv.sym, fieldBounds)
 	return valType{
 		ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
 		nodeSelf: recv.sym, nodeBounds: fieldBounds,

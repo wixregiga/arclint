@@ -164,7 +164,7 @@ func TestExportRustOracle(t *testing.T) {
 				}
 				continue
 			}
-			sites := collectHoldsSites(idx, fc, dm.modPath, dm.typeNode, selfSym, bounds)
+			sites := collectHoldsSites(idx, fc, dm.modPath, dm.typeNode, dm.cratePrefixed, selfSym, bounds)
 			if len(sites) != len(d.Holds) {
 				t.Fatalf("%s %s.%s holds site count %d != ref count %d", file.Path, d.Owner, d.Name, len(sites), len(d.Holds))
 			}
@@ -227,7 +227,11 @@ func declTypeQuerySite(idx *resIndex, fc *fileResolveCtx, src []byte, d conforma
 	switch d.Kind {
 	case declKindField:
 		if dm.typeNode != nil {
-			idx.resolveOwnType(fc, dm.modPath, dm.typeNode, selfSym, bounds, nil, false, map[typeKey]bool{}, &site)
+			if dm.cratePrefixed {
+				idx.resolveCratePrefixedType(fc, dm.modPath, dm.typeNode, selfSym, bounds, nil, false, map[typeKey]bool{}, &site)
+			} else {
+				idx.resolveOwnType(fc, dm.modPath, dm.typeNode, selfSym, bounds, nil, false, map[typeKey]bool{}, &site)
+			}
 			if site.src == nil {
 				site = holdsSite{file: fc.file, src: src, offset: typeLeafOffset(dm.typeNode, fc.pf.lang)}
 			}
@@ -422,9 +426,9 @@ func declBoundsForOracle(idx *resIndex, fc *fileResolveCtx, d conformance.Declar
 	}
 }
 
-func collectHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) []holdsSite {
+func collectHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, cratePrefixed bool, selfSym *resolvedSymbol, bounds map[string][]boundTarget) []holdsSite {
 	var out []holdsSite
-	idx.walkHolds(fc, modPath, tn, selfSym, bounds, map[typeKey]bool{}, nil, &out)
+	idx.collectHoldsMaybeCrate(fc, modPath, tn, cratePrefixed, selfSym, bounds, &out)
 	return out
 }
 

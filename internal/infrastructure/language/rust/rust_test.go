@@ -1092,3 +1092,76 @@ pub mod missing_mod;
 		t.Errorf("Rust 2015 ::dep::call() missed internal dep.rs edge: %+v", ed2015Facts["src/caller.rs"].Imports)
 	}
 }
+
+func TestTupleFieldsCratePrefixAndMultiPathModules(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "edgeprobe"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod a;
+pub mod b;
+pub mod c;
+#[path = "actual.rs"]
+pub mod first;
+#[path = "actual.rs"]
+pub mod second;
+#[cfg_attr(feature = "alt", path = "alt.rs")]
+pub mod backend;
+
+pub fn call_second() {
+    crate::second::go();
+}
+
+pub fn call_backend() {
+    crate::backend::go();
+}
+`,
+		"src/a.rs": `pub struct W1(crate::b::Y);
+pub struct W2(pub crate::b::Y);
+pub struct W3(crate::b::Y<crate::c::Z>);
+pub enum E {
+    V(crate::b::Y),
+}
+`,
+		"src/b.rs":       "pub struct Y<T = ()>(pub T);\n",
+		"src/c.rs":       "pub struct Z;\n",
+		"src/actual.rs":  "pub fn go() {}\n",
+		"src/backend.rs": "pub fn go() {}\n",
+		"src/alt.rs":     "pub fn go() {}\n",
+	})
+	facts := produce(t, root, files)
+
+	hasTarget := func(file, targetFile string) bool {
+		for _, imp := range facts[file].Imports {
+			if imp.Class == conformance.ImportInternal && imp.TargetFile == targetFile {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasTarget("src/a.rs", "src/b.rs") || !hasTarget("src/a.rs", "src/c.rs") {
+		t.Errorf("tuple fields missed crate:: internal edges: %+v", facts["src/a.rs"].Imports)
+	}
+	if !hasTarget("src/lib.rs", "src/actual.rs") {
+		t.Errorf("lib.rs missed actual.rs edge via second module: %+v", facts["src/lib.rs"].Imports)
+	}
+	// Specifically verify crate::second::go() resolves to src/actual.rs (not unknown).
+	foundSecond := false
+	backendTargets := map[string]bool{}
+	for _, imp := range facts["src/lib.rs"].Imports {
+		if imp.Path == "crate::second::go" && imp.Class == conformance.ImportInternal && imp.TargetFile == "src/actual.rs" {
+			foundSecond = true
+		}
+		if imp.Path == "crate::backend::go" && imp.Class == conformance.ImportInternal {
+			backendTargets[imp.TargetFile] = true
+		}
+	}
+	if !foundSecond {
+		t.Errorf("crate::second::go() missed src/actual.rs internal edge: %+v", facts["src/lib.rs"].Imports)
+	}
+	if !backendTargets["src/alt.rs"] || !backendTargets["src/backend.rs"] {
+		t.Errorf("crate::backend::go() must emit both conditional edges, got %+v (%+v)", backendTargets, facts["src/lib.rs"].Imports)
+	}
+}
