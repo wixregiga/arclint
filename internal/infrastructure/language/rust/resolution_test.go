@@ -1152,3 +1152,260 @@ impl Alt {
 		}
 	}
 }
+
+func TestTraitImplMethodSelectionRespectsTraitScopeAndAmbiguity(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod a;
+pub mod b;
+pub mod prelude;
+pub mod repo;
+pub mod use_a;
+pub mod use_a_anon;
+pub mod use_b;
+pub mod use_blocks;
+pub mod use_both_anon;
+pub mod use_none;
+pub mod use_outer_inner;
+pub mod use_own_and_default;
+pub mod use_prelude;
+pub mod widget;
+`,
+		"src/repo.rs": `pub struct Repo;
+impl Repo {
+    pub fn save(&self) {}
+}
+
+pub struct Safe;
+impl Safe {
+    pub fn save(&self) {}
+}
+`,
+		"src/a.rs": `pub trait Maker {
+    fn make(&self) -> crate::repo::Repo;
+    fn default_repo(&self) -> crate::repo::Repo {
+        crate::repo::Repo
+    }
+}
+`,
+		"src/b.rs": `pub trait Maker {
+    fn make(&self) -> crate::repo::Safe;
+    fn default_repo(&self) -> crate::repo::Safe {
+        crate::repo::Safe
+    }
+}
+`,
+		"src/prelude.rs": `pub use crate::a::Maker as _;
+`,
+		"src/widget.rs": `pub struct Widget;
+
+impl crate::a::Maker for Widget {
+    fn make(&self) -> crate::repo::Repo {
+        crate::repo::Repo
+    }
+}
+
+impl crate::b::Maker for Widget {
+    fn make(&self) -> crate::repo::Safe {
+        crate::repo::Safe
+    }
+}
+
+pub struct OwnWidget;
+
+impl OwnWidget {
+    pub fn make(&self) -> crate::repo::Safe {
+        crate::repo::Safe
+    }
+}
+
+impl crate::a::Maker for OwnWidget {
+    fn make(&self) -> crate::repo::Repo {
+        crate::repo::Repo
+    }
+}
+
+pub struct DefaultWidget;
+
+impl crate::a::Maker for DefaultWidget {
+    fn make(&self) -> crate::repo::Repo {
+        crate::repo::Repo
+    }
+}
+`,
+		"src/use_a.rs": `use crate::a::Maker;
+use crate::widget::Widget;
+
+pub fn call_method(w: &Widget) {
+    w.make().save();
+}
+
+pub fn call_assoc(w: &Widget) {
+    Widget::make(w).save();
+}
+`,
+		"src/use_a_anon.rs": `use crate::a::Maker as _;
+use crate::widget::Widget;
+
+pub fn call_anon(w: &Widget) {
+    w.make().save();
+}
+`,
+		"src/use_prelude.rs": `use crate::prelude::*;
+use crate::widget::Widget;
+
+pub fn call_prelude(w: &Widget) {
+    w.make().save();
+}
+`,
+		"src/use_b.rs": `use crate::b::Maker;
+use crate::widget::Widget;
+
+pub fn call_b(w: &Widget) {
+    w.make().save();
+}
+`,
+		"src/use_both_anon.rs": `use crate::a::Maker as _;
+use crate::b::Maker as _;
+use crate::widget::Widget;
+
+pub fn call_both(w: &Widget) {
+    w.make().save();
+}
+`,
+		"src/use_outer_inner.rs": `use crate::a::Maker;
+use crate::widget::Widget;
+
+pub fn call_outer_inner(w: &Widget) {
+    {
+        use crate::b::Maker;
+        w.make();
+    }
+    w.make().save();
+}
+`,
+		"src/use_none.rs": `use crate::widget::{DefaultWidget, Widget};
+
+pub fn call_unimported(w: &Widget) {
+    w.make().save();
+}
+
+pub fn call_ufcs(w: &Widget) {
+    <Widget as crate::a::Maker>::make(w).save();
+}
+
+pub fn call_default_unimported(d: &DefaultWidget) {
+    d.default_repo();
+}
+`,
+		"src/use_blocks.rs": `use crate::widget::Widget;
+
+pub fn call_blocks(w: &Widget) {
+    {
+        use crate::a::Maker;
+        w.make().save();
+    }
+    {
+        use crate::b::Maker;
+        w.make().save();
+    }
+    w.make();
+}
+`,
+		"src/use_own_and_default.rs": `use crate::a::Maker;
+use crate::widget::{DefaultWidget, OwnWidget};
+
+pub fn call_inherent_wins(o: &OwnWidget) {
+    o.make().save();
+}
+
+pub fn call_default_method(d: &DefaultWidget) {
+    d.default_repo().save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+
+	assertSaveTarget := func(file, fnName, wantOwner string) {
+		t.Helper()
+		sv, ok := findCall(facts[file].Calls, "", fnName, "save")
+		if !ok {
+			t.Fatalf("%s:%s missing save() call", file, fnName)
+		}
+		if !sv.Target.Declares("src/repo.rs", wantOwner) || sv.Target.Name != "save" {
+			t.Errorf("%s:%s save() Target = %+v, want src/repo.rs:%s::save", file, fnName, sv.Target, wantOwner)
+		}
+	}
+	assertUndetermined := func(file, fnName, callee string) {
+		t.Helper()
+		c, ok := findCall(facts[file].Calls, "", fnName, callee)
+		if !ok {
+			t.Fatalf("%s:%s missing %s() call", file, fnName, callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
+			t.Errorf("%s:%s %s() Target = %+v, want ResolutionUndetermined with reason", file, fnName, callee, c.Target)
+		}
+	}
+
+	// 1-4: single trait in scope via named `use`, `as _`, wildcard re-export `as _`, or alternate trait.
+	assertSaveTarget("src/use_a.rs", "call_method", "Repo")
+	assertSaveTarget("src/use_a.rs", "call_assoc", "Repo")
+	assertSaveTarget("src/use_a_anon.rs", "call_anon", "Repo")
+	assertSaveTarget("src/use_prelude.rs", "call_prelude", "Repo")
+	assertSaveTarget("src/use_b.rs", "call_b", "Safe")
+
+	// 5: both traits in scope via `as _` -> ambiguous make() and save() remain undetermined.
+	assertUndetermined("src/use_both_anon.rs", "call_both", "make")
+	assertUndetermined("src/use_both_anon.rs", "call_both", "save")
+
+	// 6: outer `use a::Maker` + inner block `use b::Maker` conflicts inside inner block, resolves outside.
+	var outerInnerMakes []conformance.Call
+	for _, c := range facts["src/use_outer_inner.rs"].Calls {
+		if c.Enclosing == "call_outer_inner" && c.Callee == "make" {
+			outerInnerMakes = append(outerInnerMakes, c)
+		}
+	}
+	if len(outerInnerMakes) != 2 {
+		t.Fatalf("call_outer_inner make() count = %d, want 2; calls=%+v", len(outerInnerMakes), facts["src/use_outer_inner.rs"].Calls)
+	}
+	if outerInnerMakes[0].Target.Resolution != conformance.ResolutionUndetermined || outerInnerMakes[0].Target.Reason == "" {
+		t.Errorf("inner conflicting block make() Target = %+v, want ResolutionUndetermined", outerInnerMakes[0].Target)
+	}
+	assertSaveTarget("src/use_outer_inner.rs", "call_outer_inner", "Repo")
+
+	// 7: neither trait in scope -> unimported method undetermined; explicit UFCS resolves both trait call and return.
+	assertUndetermined("src/use_none.rs", "call_unimported", "make")
+	assertUndetermined("src/use_none.rs", "call_unimported", "save")
+	mk, ok := findCall(facts["src/use_none.rs"].Calls, "", "call_ufcs", "make")
+	if !ok || !mk.Target.Declares("src/a.rs", "Maker") || mk.Target.Name != "make" {
+		t.Errorf("call_ufcs make() Target = %+v, want src/a.rs:Maker::make", mk.Target)
+	}
+	assertSaveTarget("src/use_none.rs", "call_ufcs", "Repo")
+	assertUndetermined("src/use_none.rs", "call_default_unimported", "default_repo")
+
+	// 8: sibling block-local trait imports stay isolated per block.
+	var blockSaves []conformance.Call
+	for _, c := range facts["src/use_blocks.rs"].Calls {
+		if c.Enclosing == "call_blocks" && c.Callee == "save" {
+			blockSaves = append(blockSaves, c)
+		}
+	}
+	if len(blockSaves) != 2 {
+		t.Fatalf("call_blocks save() count = %d, want 2; calls=%+v", len(blockSaves), facts["src/use_blocks.rs"].Calls)
+	}
+	if !blockSaves[0].Target.Declares("src/repo.rs", "Repo") || !blockSaves[1].Target.Declares("src/repo.rs", "Safe") {
+		t.Errorf("call_blocks save() Targets = [%+v, %+v], want [Repo, Safe]", blockSaves[0].Target, blockSaves[1].Target)
+	}
+	var blockMakes []conformance.Call
+	for _, c := range facts["src/use_blocks.rs"].Calls {
+		if c.Enclosing == "call_blocks" && c.Callee == "make" {
+			blockMakes = append(blockMakes, c)
+		}
+	}
+	if len(blockMakes) != 3 || blockMakes[2].Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("call_blocks make() Targets = %+v, want 3rd make() undetermined outside blocks", blockMakes)
+	}
+
+	// 9: inherent methods win over in-scope trait impls, and default trait methods resolve return types when trait is in scope.
+	assertSaveTarget("src/use_own_and_default.rs", "call_inherent_wins", "Safe")
+	assertSaveTarget("src/use_own_and_default.rs", "call_default_method", "Repo")
+}

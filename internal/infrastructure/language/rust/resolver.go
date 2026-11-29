@@ -39,20 +39,22 @@ type reexportTarget struct {
 }
 
 type targetTree struct {
-	crate     *crateInfo
-	rootFile  string
-	modules   map[string]string
-	reexports map[string]map[string]reexportTarget
-	wildcards map[string][]reexportTarget
+	crate         *crateInfo
+	rootFile      string
+	modules       map[string]string
+	reexports     map[string]map[string]reexportTarget
+	anonReexports map[string][]reexportTarget
+	wildcards     map[string][]reexportTarget
 }
 
 func newTargetTree(c *crateInfo, rootFile string) *targetTree {
 	return &targetTree{
-		crate:     c,
-		rootFile:  rootFile,
-		modules:   map[string]string{},
-		reexports: map[string]map[string]reexportTarget{},
-		wildcards: map[string][]reexportTarget{},
+		crate:         c,
+		rootFile:      rootFile,
+		modules:       map[string]string{},
+		reexports:     map[string]map[string]reexportTarget{},
+		anonReexports: map[string][]reexportTarget{},
+		wildcards:     map[string][]reexportTarget{},
 	}
 }
 
@@ -695,6 +697,13 @@ func (r *resolver) collectReexports(c *crateInfo) {
 					target:   target,
 					segments: resolvedSegs,
 					wildcard: true,
+				})
+				continue
+			}
+			if u.alias == "_" {
+				origin.anonReexports[useMod] = append(origin.anonReexports[useMod], reexportTarget{
+					target:   target,
+					segments: resolvedSegs,
 				})
 				continue
 			}

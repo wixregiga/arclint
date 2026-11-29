@@ -126,7 +126,17 @@ type methodTarget struct {
 	name     string
 	declIdx  int
 	fnNode   *gotreesitter.Node
+	traitRef conformance.Reference
+	traitKey *typeKey
 }
+
+type traitScopeState uint8
+
+const (
+	traitScopeAbsent traitScopeState = iota
+	traitScopeMatch
+	traitScopeUnknown
+)
 
 type fieldTarget struct {
 	name     string
@@ -141,6 +151,7 @@ type fileResolveCtx struct {
 	itemsByScope     map[string]map[string]resolvedSymbol
 	implOwners       []*resolvedSymbol
 	usesByScope      map[string]map[string]rawImport
+	anonUsesByScope  map[string][]rawImport
 	wildcardsByScope map[string][]rawImport
 }
 
@@ -165,7 +176,7 @@ type resIndex struct {
 	structFields     map[typeKey]map[string]fieldTarget
 	inherentMethods  map[typeKey]map[string]methodTarget
 	traitMethods     map[typeKey]map[string]methodTarget
-	traitImpls       map[typeKey]map[string]methodTarget
+	traitImpls       map[typeKey]map[string][]methodTarget
 	traitSupers      map[typeKey][]typeKey
 	traitMethodNames map[string]bool
 }
@@ -198,7 +209,7 @@ func buildResIndex(res *resolver, parsed map[string]parsedFile, decls map[string
 		structFields:     map[typeKey]map[string]fieldTarget{},
 		inherentMethods:  map[typeKey]map[string]methodTarget{},
 		traitMethods:     map[typeKey]map[string]methodTarget{},
-		traitImpls:       map[typeKey]map[string]methodTarget{},
+		traitImpls:       map[typeKey]map[string][]methodTarget{},
 		traitSupers:      map[typeKey][]typeKey{},
 		traitMethodNames: map[string]bool{},
 	}
@@ -210,15 +221,18 @@ func buildResIndex(res *resolver, parsed map[string]parsedFile, decls map[string
 			df:               df,
 			itemsByScope:     map[string]map[string]resolvedSymbol{},
 			usesByScope:      map[string]map[string]rawImport{},
+			anonUsesByScope:  map[string][]rawImport{},
 			wildcardsByScope: map[string][]rawImport{},
 		}
 		idx.files[rel] = fc
 		idx.indexFileItems(fc)
 		idx.indexFileUses(fc)
 	}
-	// Second pass: attach struct fields, trait bounds, and impl methods once all types exist.
+	// Second pass: index traits before impls so default trait methods are visible to trait impl blocks.
 	for _, fc := range idx.files {
 		idx.indexTraitBoundsAndMethods(fc)
+	}
+	for _, fc := range idx.files {
 		idx.indexImpls(fc)
 	}
 	return idx
@@ -271,6 +285,10 @@ func (idx *resIndex) indexFileUses(fc *fileResolveCtx) {
 		scopeKey := strings.Join(u.inlineModPrefix, "::")
 		if u.wildcard {
 			fc.wildcardsByScope[scopeKey] = append(fc.wildcardsByScope[scopeKey], u)
+			continue
+		}
+		if u.alias == "_" {
+			fc.anonUsesByScope[scopeKey] = append(fc.anonUsesByScope[scopeKey], u)
 			continue
 		}
 		bind := useBindName(u)
@@ -346,20 +364,59 @@ func (idx *resIndex) indexImpls(fc *fileResolveCtx) {
 		}
 		fc.implOwners[implIdx] = selfSym
 		okKey := selfSym.key()
-		dest := idx.inherentMethods
-		if imp.traitNode != nil {
-			dest = idx.traitImpls
+		if imp.traitNode == nil {
+			idx.indexInherentImpl(fc, okKey, selfSym, imp)
+			continue
 		}
-		if dest[okKey] == nil {
-			dest[okKey] = map[string]methodTarget{}
+		idx.indexTraitImpl(fc, okKey, selfSym, imp, bounds)
+	}
+}
+
+func (idx *resIndex) indexInherentImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta) {
+	if idx.inherentMethods[okKey] == nil {
+		idx.inherentMethods[okKey] = map[string]methodTarget{}
+	}
+	for _, mIdx := range imp.methodIdxs {
+		d := fc.df.decls[mIdx]
+		m := fc.df.declMetas[mIdx]
+		idx.inherentMethods[okKey][d.Name] = methodTarget{
+			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
 		}
-		for _, mIdx := range imp.methodIdxs {
-			d := fc.df.decls[mIdx]
-			m := fc.df.declMetas[mIdx]
-			dest[okKey][d.Name] = methodTarget{
-				file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
-			}
+	}
+}
+
+func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta, bounds map[string][]boundTarget) {
+	traitRef, traitSym := idx.resolveNamedTypeNode(fc, imp.modPath, imp.traitNode, selfSym, bounds)
+	var traitKey *typeKey
+	if traitRef.Resolution == conformance.ResolutionDeclared && traitSym != nil {
+		tk := traitSym.key()
+		traitKey = &tk
+	}
+	if idx.traitImpls[okKey] == nil {
+		idx.traitImpls[okKey] = map[string][]methodTarget{}
+	}
+	overridden := make(map[string]bool, len(imp.methodIdxs))
+	for _, mIdx := range imp.methodIdxs {
+		d := fc.df.decls[mIdx]
+		m := fc.df.declMetas[mIdx]
+		overridden[d.Name] = true
+		idx.traitImpls[okKey][d.Name] = append(idx.traitImpls[okKey][d.Name], methodTarget{
+			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
+			traitRef: traitRef, traitKey: traitKey,
+		})
+	}
+	if traitKey == nil {
+		return
+	}
+	for mName, tmt := range idx.traitMethods[*traitKey] {
+		if overridden[mName] {
+			continue
 		}
+		def := tmt
+		def.ownerSym = *selfSym
+		def.traitRef = traitRef
+		def.traitKey = traitKey
+		idx.traitImpls[okKey][mName] = append(idx.traitImpls[okKey][mName], def)
 	}
 }
 
@@ -1048,6 +1105,7 @@ type varScope struct {
 	parent    *varScope
 	vars      map[string]valType
 	uses      map[string]rawImport
+	anonUses  []rawImport
 	wildcards []rawImport
 }
 
@@ -1451,6 +1509,10 @@ func (idx *resIndex) seedBlockUses(fc *fileResolveCtx, items []annotatedItem, ch
 				child.wildcards = append(child.wildcards, u)
 				continue
 			}
+			if u.alias == "_" {
+				child.anonUses = append(child.anonUses, u)
+				continue
+			}
 			bind := useBindName(u)
 			if bind == "" {
 				continue
@@ -1754,7 +1816,7 @@ func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNod
 			resolved[span] = callResultPair{target: undeterminedRef("missing method name")}
 			return valType{}
 		}
-		pair, retVT := idx.resolveFieldMethod(fc, recvVT, fieldNode.Text(fc.pf.src))
+		pair, retVT := idx.resolveFieldMethod(fc, modPath, scope, recvVT, fieldNode.Text(fc.pf.src))
 		resolved[span] = pair
 		return retVT
 	case nodeIdentifier:
@@ -1778,19 +1840,19 @@ func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNod
 	}
 }
 
-func (idx *resIndex) resolveFieldMethod(fc *fileResolveCtx, recvVT valType, methodName string) (callResultPair, valType) {
+func (idx *resIndex) resolveFieldMethod(fc *fileResolveCtx, modPath string, scope *varScope, recvVT valType, methodName string) (callResultPair, valType) {
 	if recvVT.ref.Resolution == conformance.ResolutionUndetermined {
-		return idx.resolveMethodCall(recvVT, methodName)
+		return idx.resolveMethodCall(fc, modPath, scope, recvVT, methodName)
 	}
 	if stdWrapper := idx.provenStdGenericName(fc, recvVT); stdWrapper != "" {
-		if pair, retVT, handled := idx.resolveStdContainerMethod(fc, recvVT, stdWrapper, methodName); handled {
+		if pair, retVT, handled := idx.resolveStdContainerMethod(fc, modPath, scope, recvVT, stdWrapper, methodName); handled {
 			return pair, retVT
 		}
 	}
-	return idx.resolveMethodCall(recvVT, methodName)
+	return idx.resolveMethodCall(fc, modPath, scope, recvVT, methodName)
 }
 
-func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, recvVT valType, stdWrapper, methodName string) (callResultPair, valType, bool) {
+func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, modPath string, scope *varScope, recvVT valType, stdWrapper, methodName string) (callResultPair, valType, bool) {
 	stdRecv := valType{ref: externalRef(stdPkgName, "", stdWrapper)}
 	switch stdWrapper {
 	case typeOptionName, typeResultName:
@@ -1798,7 +1860,7 @@ func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, recvVT valTyp
 			pair := callResultPair{target: externalRef(stdPkgName, stdWrapper, methodName), receiver: stdRecv.ref}
 			return pair, unwrapResultOrOption(idx, fc, recvVT), true
 		}
-		pair, retVT := idx.resolveMethodCall(stdRecv, methodName)
+		pair, retVT := idx.resolveMethodCall(fc, modPath, scope, stdRecv, methodName)
 		return pair, retVT, true
 	case wrapRwLock, wrapMutex, wrapRefCell, wrapCell, "OnceCell", "OnceLock":
 		if stdWrapper == wrapRefCell && (methodName == "borrow" || methodName == "borrow_mut") && !idx.traitMethodNames[methodName] {
@@ -1807,24 +1869,32 @@ func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, recvVT valTyp
 				return pair, elem, true
 			}
 		}
-		pair, retVT := idx.resolveMethodCall(stdRecv, methodName)
+		pair, retVT := idx.resolveMethodCall(fc, modPath, scope, stdRecv, methodName)
 		return pair, retVT, true
 	default:
 		return callResultPair{}, valType{}, false
 	}
 }
 
-func (idx *resIndex) resolveMethodCall(recv valType, methodName string) (callResultPair, valType) {
+func (idx *resIndex) resolveMethodCall(fc *fileResolveCtx, modPath string, scope *varScope, recv valType, methodName string) (callResultPair, valType) {
 	switch recv.ref.Resolution {
 	case conformance.ResolutionDeclared:
 		if recv.sym != nil {
 			tk := recv.sym.key()
-			if mt, ok := idx.lookupMethodOnType(tk, methodName, map[typeKey]bool{}); ok {
+			mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, methodName)
+			if ok {
 				target := declaredRef(mt.file, mt.owner, mt.name)
 				ownerSym := mt.ownerSym
 				retVT := idx.methodReturnValType(mt, &ownerSym)
 				return callResultPair{target: target, receiver: recv.ref}, retVT
 			}
+			if reason == "" {
+				reason = fmt.Sprintf("%s is not declared on %s in observed source", methodName, recv.ref.Name)
+			}
+			return callResultPair{
+				target:   undeterminedRef(reason),
+				receiver: recv.ref,
+			}, valType{ref: undeterminedRef(reason)}
 		}
 		return callResultPair{
 			target:   undeterminedRef(fmt.Sprintf("%s is not declared on %s in observed source", methodName, recv.ref.Name)),
@@ -1854,26 +1924,260 @@ func (idx *resIndex) resolveMethodCall(recv valType, methodName string) (callRes
 	}
 }
 
-func (idx *resIndex) lookupMethodOnType(tk typeKey, methodName string, seen map[typeKey]bool) (methodTarget, bool) {
-	if seen[tk] {
-		return methodTarget{}, false
-	}
-	seen[tk] = true
+func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, methodName string) (methodTarget, string, bool) {
 	if mt, ok := idx.inherentMethods[tk][methodName]; ok {
-		return mt, true
+		return mt, "", true
 	}
-	if mt, ok := idx.traitImpls[tk][methodName]; ok {
-		return mt, true
+	if impls := idx.traitImpls[tk][methodName]; len(impls) > 0 {
+		return idx.selectTraitImplMethod(fc, modPath, useScope, tk, methodName, impls)
 	}
-	if mt, ok := idx.traitMethods[tk][methodName]; ok {
-		return mt, true
-	}
-	for _, super := range idx.traitSupers[tk] {
-		if mt, ok := idx.lookupMethodOnType(super, methodName, seen); ok {
-			return mt, true
+	return idx.lookupTraitMethod(tk, methodName)
+}
+
+func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, methodName string, impls []methodTarget) (methodTarget, string, bool) {
+	var inScope []methodTarget
+	hasUnknown := false
+	for _, mt := range impls {
+		switch idx.traitInScopeStatus(fc, modPath, useScope, mt) {
+		case traitScopeMatch:
+			inScope = append(inScope, mt)
+		case traitScopeUnknown:
+			hasUnknown = true
+		case traitScopeAbsent:
+			// Not in scope at this call site.
 		}
 	}
+	if len(inScope) > 1 {
+		return methodTarget{}, fmt.Sprintf("trait method %s on %s is ambiguous across multiple traits in scope", methodName, tk.name), false
+	}
+	if hasUnknown {
+		return methodTarget{}, fmt.Sprintf("trait method %s on %s has an unresolved trait impl", methodName, tk.name), false
+	}
+	if len(inScope) == 1 {
+		return inScope[0], "", true
+	}
+	return methodTarget{}, fmt.Sprintf("trait method %s on %s has no implementing trait in scope", methodName, tk.name), false
+}
+
+func (idx *resIndex) traitInScopeStatus(fc *fileResolveCtx, modPath string, useScope *varScope, mt methodTarget) traitScopeState {
+	if mt.traitKey != nil {
+		if fc != nil && mt.traitKey.file == fc.file && mt.traitKey.modPath == modPath {
+			return traitScopeMatch
+		}
+		if idx.scopeImportsTrait(fc, modPath, useScope, mt) {
+			return traitScopeMatch
+		}
+		return traitScopeAbsent
+	}
+	if mt.traitRef.Resolution == conformance.ResolutionExternal {
+		if isStdPackage(mt.traitRef.Package) && rustPreludeTypes[mt.traitRef.Name] {
+			return traitScopeMatch
+		}
+		if idx.scopeImportsTrait(fc, modPath, useScope, mt) {
+			return traitScopeMatch
+		}
+		return traitScopeAbsent
+	}
+	return traitScopeUnknown
+}
+
+func (idx *resIndex) scopeImportsTrait(fc *fileResolveCtx, modPath string, useScope *varScope, mt methodTarget) bool {
+	if fc == nil {
+		return false
+	}
+	c := idx.res.fileCrate[fc.file]
+	if c == nil {
+		c = idx.res.defaultCrate
+	}
+	fileMod := ""
+	if c != nil {
+		fileMod = c.fileModule[fc.file]
+	}
+	effectiveMod := joinModPath(fileMod, modPath)
+
+	for cur := useScope; cur != nil; cur = cur.parent {
+		if idx.checkUseMapsForTrait(fc, modPath, c, effectiveMod, cur.uses, cur.anonUses, cur.wildcards, mt) {
+			return true
+		}
+	}
+	return idx.checkUseMapsForTrait(fc, modPath, c, effectiveMod, fc.usesByScope[modPath], fc.anonUsesByScope[modPath], fc.wildcardsByScope[modPath], mt)
+}
+
+func (idx *resIndex) checkUseMapsForTrait(
+	fc *fileResolveCtx,
+	inlineMod string,
+	c *crateInfo,
+	effectiveMod string,
+	uses map[string]rawImport,
+	anonUses []rawImport,
+	wildcards []rawImport,
+	mt methodTarget,
+) bool {
+	for _, u := range uses {
+		if idx.traitSegmentsMatch(fc, inlineMod, c, effectiveMod, u.segments, mt) {
+			return true
+		}
+	}
+	for _, u := range anonUses {
+		if idx.traitSegmentsMatch(fc, inlineMod, c, effectiveMod, u.segments, mt) {
+			return true
+		}
+	}
+	for _, wc := range wildcards {
+		if idx.wildcardImportsTrait(fc, inlineMod, c, effectiveMod, wc, mt) {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *resIndex) traitSegmentsMatch(fc *fileResolveCtx, inlineMod string, c *crateInfo, effectiveMod string, segs []string, mt methodTarget) bool {
+	if len(segs) == 0 {
+		return false
+	}
+	if mt.traitKey != nil {
+		if _, sym, ok := idx.lookupLocalOrChildMod(fc, inlineMod, segs); ok {
+			return sym != nil && sym.key() == *mt.traitKey
+		}
+		_, sym := idx.resolveImportPath(fc, c, effectiveMod, segs, 0)
+		return sym != nil && sym.key() == *mt.traitKey
+	}
+	if mt.traitRef.Resolution != conformance.ResolutionExternal {
+		return false
+	}
+	ref, sym := idx.resolveImportPath(fc, c, effectiveMod, segs, 0)
+	return sym == nil && ref.Resolution == conformance.ResolutionExternal && sameExternalTrait(ref, mt.traitRef)
+}
+
+func sameExternalTrait(a, b conformance.Reference) bool {
+	if a.Name == "" || a.Name != b.Name {
+		return false
+	}
+	if a.Package == b.Package {
+		return true
+	}
+	if isStdPackage(a.Package) && isStdPackage(b.Package) {
+		_, aRest, aHas := strings.Cut(a.Package, "::")
+		_, bRest, bHas := strings.Cut(b.Package, "::")
+		return aHas == bHas && aRest == bRest
+	}
+	return false
+}
+
+func (idx *resIndex) wildcardImportsTrait(fc *fileResolveCtx, inlineMod string, c *crateInfo, effectiveMod string, wc rawImport, mt methodTarget) bool {
+	if traitName := mt.traitRef.Name; traitName != "" {
+		expanded := append(append([]string(nil), wc.segments...), traitName)
+		if idx.traitSegmentsMatch(fc, inlineMod, c, effectiveMod, expanded, mt) {
+			return true
+		}
+	}
+	if c == nil {
+		return false
+	}
+	origin := c.targetForFile(fc.file)
+	target, modSegs, ok := idx.res.resolveRelativeToTarget(origin, effectiveMod, wc)
+	if !ok || target == nil {
+		return false
+	}
+	return idx.targetModReexportsTrait(target, strings.Join(modSegs, "::"), mt, map[string]bool{}, 0)
+}
+
+func (idx *resIndex) targetModReexportsTrait(t *targetTree, modName string, mt methodTarget, seen map[string]bool, depth int) bool {
+	if t == nil || depth > 8 {
+		return false
+	}
+	seenKey := t.rootFile + "::" + modName
+	if seen[seenKey] {
+		return false
+	}
+	seen[seenKey] = true
+	for _, rt := range t.reexports[modName] {
+		if idx.reexportMatchesTrait(rt, mt) {
+			return true
+		}
+	}
+	for _, rt := range t.anonReexports[modName] {
+		if idx.reexportMatchesTrait(rt, mt) {
+			return true
+		}
+	}
+	for _, wc := range t.wildcards[modName] {
+		if idx.targetModReexportsTrait(wc.target, strings.Join(wc.segments, "::"), mt, seen, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *resIndex) reexportMatchesTrait(rt reexportTarget, mt methodTarget) bool {
+	if len(rt.segments) == 0 {
+		return false
+	}
+	if mt.traitKey != nil {
+		if rt.target == nil {
+			return false
+		}
+		_, sym := idx.resolveInTarget(rt.target, rt.segments, 0)
+		return sym != nil && sym.key() == *mt.traitKey
+	}
+	if mt.traitRef.Resolution != conformance.ResolutionExternal || !isStdlibRoot(rt.segments[0]) {
+		return false
+	}
+	ext := externalRef(normalizeStdlibPath(rt.segments[0], rt.segments[1:]), "", rt.segments[len(rt.segments)-1])
+	return sameExternalTrait(ext, mt.traitRef)
+}
+
+func (idx *resIndex) lookupTraitMethod(tk typeKey, methodName string) (methodTarget, string, bool) {
+	if mt, ok := idx.traitMethods[tk][methodName]; ok {
+		return mt, "", true
+	}
+	matches := idx.collectSupertraitMethods(tk, methodName, map[typeKey]bool{tk: true})
+	if len(matches) == 1 {
+		return matches[0], "", true
+	}
+	if len(matches) > 1 {
+		return methodTarget{}, fmt.Sprintf("trait method %s on %s is ambiguous across supertraits", methodName, tk.name), false
+	}
+	return methodTarget{}, "", false
+}
+
+func (idx *resIndex) collectSupertraitMethods(tk typeKey, methodName string, seen map[typeKey]bool) []methodTarget {
+	var out []methodTarget
+	for _, super := range idx.traitSupers[tk] {
+		if seen[super] {
+			continue
+		}
+		seen[super] = true
+		if mt, ok := idx.traitMethods[super][methodName]; ok {
+			out = append(out, mt)
+			continue
+		}
+		out = append(out, idx.collectSupertraitMethods(super, methodName, seen)...)
+	}
+	return out
+}
+
+func (idx *resIndex) lookupTraitImplForTrait(tk typeKey, methodName string, traitRef conformance.Reference, traitSym *resolvedSymbol) (methodTarget, bool) {
+	var matches []methodTarget
+	for _, mt := range idx.traitImpls[tk][methodName] {
+		if traitMatchesTarget(mt, traitRef, traitSym) {
+			matches = append(matches, mt)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], true
+	}
 	return methodTarget{}, false
+}
+
+func traitMatchesTarget(mt methodTarget, traitRef conformance.Reference, traitSym *resolvedSymbol) bool {
+	if traitSym != nil && mt.traitKey != nil {
+		return *mt.traitKey == traitSym.key()
+	}
+	if traitSym == nil && traitRef.Resolution == conformance.ResolutionExternal && mt.traitRef.Resolution == conformance.ResolutionExternal {
+		return sameExternalTrait(mt.traitRef, traitRef)
+	}
+	return false
 }
 
 func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scoped *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, scope *varScope) (conformance.Reference, valType) {
@@ -1893,7 +2197,8 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 		if qt := findChildOfType(pathNode, nodeQualified, lang); qt != nil {
 			if alias := qt.ChildByFieldName("alias", lang); alias != nil {
 				traitRef, traitSym := idx.resolveNamedTypeNodeInScope(fc, modPath, alias, selfSym, bounds, scope)
-				return idx.resolveAssocCallOnRef(traitRef, traitSym, calleeName)
+				target, retVT := idx.resolveAssocCallOnRef(fc, modPath, scope, traitRef, traitSym, calleeName)
+				return target, idx.bracketedImplReturnType(fc, modPath, scope, qt, traitRef, traitSym, calleeName, selfSym, bounds, retVT)
 			}
 		}
 	}
@@ -1908,10 +2213,10 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 	// First check if pathNode names a declared or external type (`Type::assoc`, `HashSet::with_capacity`).
 	ownerRef, ownerSym := idx.lookupSegsInScope(fc, modPath, segs, selfSym, bounds, scope)
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
-		return idx.resolveAssocCallOnRef(ownerRef, ownerSym, calleeName)
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, ownerSym, calleeName)
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal && ownerRef.Name != "" && ownerRef.Name[0] >= 'A' && ownerRef.Name[0] <= 'Z' {
-		return idx.resolveAssocCallOnRef(ownerRef, nil, calleeName)
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, calleeName)
 	}
 	// Otherwise resolve full `path::fn` as a module-level function (`crate::m::helper`, `std::mem::drop`).
 	full := append(append([]string(nil), segs...), calleeName)
@@ -1920,19 +2225,40 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 		return fnRef, idx.callReturnValType(fnRef, fnSym, calleeName)
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal {
-		return idx.resolveAssocCallOnRef(ownerRef, nil, calleeName)
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, calleeName)
 	}
 	return fnRef, valType{ref: undeterminedRef(fnRef.Reason)}
 }
 
-func (idx *resIndex) resolveAssocCallOnRef(ownerRef conformance.Reference, ownerSym *resolvedSymbol, methodName string) (conformance.Reference, valType) {
+func (idx *resIndex) bracketedImplReturnType(fc *fileResolveCtx, modPath string, scope *varScope, qt *gotreesitter.Node, traitRef conformance.Reference, traitSym *resolvedSymbol, methodName string, selfSym *resolvedSymbol, bounds map[string][]boundTarget, traitRet valType) valType {
+	typeNode := qt.ChildByFieldName(nodeType, fc.pf.lang)
+	if typeNode == nil {
+		return traitRet
+	}
+	_, typeSym := idx.resolveTypeNodeInScope(fc, modPath, typeNode, selfSym, bounds, scope)
+	if typeSym == nil || typeSym.kind == declKindInterface {
+		return traitRet
+	}
+	if mt, ok := idx.lookupTraitImplForTrait(typeSym.key(), methodName, traitRef, traitSym); ok {
+		typeSymCopy := *typeSym
+		return idx.methodReturnValType(mt, &typeSymCopy)
+	}
+	return traitRet
+}
+
+func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, scope *varScope, ownerRef conformance.Reference, ownerSym *resolvedSymbol, methodName string) (conformance.Reference, valType) {
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
 		if ownerSym == nil {
 			return undeterminedRef(fmt.Sprintf("%s::%s has no resolved owner symbol", ownerRef.Name, methodName)), valType{}
 		}
 		tk := ownerSym.key()
-		if mt, ok := idx.lookupMethodOnType(tk, methodName, map[typeKey]bool{}); ok {
-			return declaredRef(mt.file, mt.owner, mt.name), idx.methodReturnValType(mt, ownerSym)
+		mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, methodName)
+		if ok {
+			ownerForRet := mt.ownerSym
+			return declaredRef(mt.file, mt.owner, mt.name), idx.methodReturnValType(mt, &ownerForRet)
+		}
+		if reason != "" {
+			return undeterminedRef(reason), valType{ref: undeterminedRef(reason)}
 		}
 		if ownerSym.kind == declKindEnum {
 			return declaredRef(ownerRef.File, "", ownerRef.Name), valType{ref: ownerRef, sym: ownerSym}
@@ -1957,6 +2283,9 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	}
 	bounds := idx.callableBounds(fc, dm)
 	owner := idx.callableSelfSymbol(fc, dm)
+	if dm.traitOwnerIdx >= 0 && fallbackSelf != nil && fallbackSelf.kind != declKindInterface {
+		owner = fallbackSelf
+	}
 	if owner == nil {
 		owner = fallbackSelf
 	}
