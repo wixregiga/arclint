@@ -19,10 +19,13 @@ const (
 )
 
 const (
-	kwCrate = "crate"
-	kwSelf  = "self"
-	kwSuper = "super"
-	kwTest  = "test"
+	kwCrate   = "crate"
+	kwSelf    = "self"
+	kwSuper   = "super"
+	kwTest    = "test"
+	kwCfg     = "cfg"
+	kwCfgAttr = "cfg_attr"
+	kwPath    = "path"
 
 	nodeInnerAttributeItem   = "inner_attribute_item"
 	nodeAttributeItem        = "attribute_item"
@@ -58,20 +61,33 @@ type rawImport struct {
 	alias             string
 	wildcard          bool
 	attrPath          string
+	hasAttrPath       bool
+	extraAttrPaths    []string
+	leadingColonColon bool
+	inlineModPrefix   []string
+	fromUseAlias      bool
+	span              callSpan
+	wcScopes          []wildcardScopeRef
+}
+
+type wildcardScopeRef struct {
+	segments          []string
 	leadingColonColon bool
 	inlineModPrefix   []string
 }
 
 type parsedFile struct {
-	mods       []rawImport
-	uses       []rawImport
-	externs    []rawImport
-	qualified  []rawImport
-	parseError string
-	testOnly   bool
-	src        []byte
-	lang       *gotreesitter.Language
-	root       *gotreesitter.Node
+	mods          []rawImport
+	cfgTestMods   []rawImport
+	uses          []rawImport
+	externs       []rawImport
+	qualified     []rawImport
+	declaredNames map[string]map[string]bool
+	parseError    string
+	testOnly      bool
+	src           []byte
+	lang          *gotreesitter.Language
+	root          *gotreesitter.Node
 }
 
 // parsers caches one tree-sitter Rust parser per worker goroutine.
@@ -140,7 +156,7 @@ func extractFile(ps *parsers, src []byte, keepAST bool) parsedFile {
 		}
 		return out
 	}
-	ex.walkContainer(root, newLexicalScope(nil), nil, false)
+	ex.walkContainer(root, newLexicalScope(nil, false), nil, false)
 	if keepAST {
 		ex.out.src, ex.out.lang, ex.out.root = src, lang, root
 	}
@@ -166,33 +182,143 @@ func syntaxErrorMessage(root *gotreesitter.Node) string {
 	return "syntax error"
 }
 
-// lexicalScope tracks type/module namespace bindings that can shadow the
-// leading segment of a qualified `root::...` path. Rust value bindings
-// (parameters, locals, fn, const, static, const generics) live in the value
-// namespace and do not shadow qualified module paths.
-type lexicalScope struct {
-	parent *lexicalScope
-	names  map[string]bool
+type lexicalBindKind uint8
+
+const (
+	lexBindNone lexicalBindKind = iota
+	lexBindShadow
+	lexBindUse
+	lexBindModDecl
+)
+
+type scopeUseBinding struct {
+	segments          []string
+	leadingColonColon bool
+	span              callSpan
+	fromExternCrate   bool
+	declScope         *lexicalScope
 }
 
-func newLexicalScope(parent *lexicalScope) *lexicalScope {
-	return &lexicalScope{parent: parent, names: map[string]bool{}}
+type wildcardUseBinding struct {
+	segments          []string
+	leadingColonColon bool
+	span              callSpan
+	declScope         *lexicalScope
+	inlineModPrefix   []string
+}
+
+// lexicalScope tracks type/module namespace bindings separately from `use`
+// aliases and external module declarations. Shadowing items (inline `mod`,
+// `struct`, `enum`, `trait`, `type`, `union`, type parameters) suppress
+// qualified paths matching their root, while `use`/`extern crate` bindings
+// expand their target prefix before classification.
+type lexicalScope struct {
+	parent      *lexicalScope
+	inBlock     bool
+	names       map[string]bool
+	modDecls    map[string]bool
+	uses        map[string]scopeUseBinding
+	stdlibGlobs []string
+	wcUses      []wildcardUseBinding
+}
+
+func newLexicalScope(parent *lexicalScope, inBlock bool) *lexicalScope {
+	return &lexicalScope{parent: parent, inBlock: inBlock, names: map[string]bool{}}
+}
+
+func stripRawIdent(name string) string {
+	return strings.TrimPrefix(name, "r#")
+}
+
+func isReservedPathRoot(name string) bool {
+	name = stripRawIdent(name)
+	return name == "" || name == "_" || name == kwCrate || name == kwSuper || name == kwSelf || name == kwSelfType
 }
 
 func (s *lexicalScope) add(name string) {
-	if name == "" || name == "_" || name == kwCrate || name == kwSuper || name == kwSelf || name == "Self" {
+	name = stripRawIdent(name)
+	if isReservedPathRoot(name) {
 		return
 	}
 	s.names[name] = true
 }
 
-func (s *lexicalScope) has(name string) bool {
-	for cur := s; cur != nil; cur = cur.parent {
-		if cur.names[name] {
-			return true
+func (s *lexicalScope) addModDecl(name string) {
+	name = stripRawIdent(name)
+	if isReservedPathRoot(name) {
+		return
+	}
+	if s.modDecls == nil {
+		s.modDecls = map[string]bool{}
+	}
+	s.modDecls[name] = true
+}
+
+func (s *lexicalScope) addUse(name string, b scopeUseBinding) {
+	name = stripRawIdent(name)
+	if isReservedPathRoot(name) {
+		return
+	}
+	if s.uses == nil {
+		s.uses = map[string]scopeUseBinding{}
+	}
+	s.uses[name] = b
+}
+
+func (s *lexicalScope) addStdlibGlob(root string) {
+	for _, g := range s.stdlibGlobs {
+		if g == root {
+			return
 		}
 	}
-	return false
+	s.stdlibGlobs = append(s.stdlibGlobs, root)
+}
+
+func (s *lexicalScope) addWildcardUse(b wildcardUseBinding) {
+	s.wcUses = append(s.wcUses, b)
+}
+
+func (s *lexicalScope) lookupStdlibGlob(seg string) string {
+	seg = stripRawIdent(seg)
+	for cur := s; cur != nil; cur = cur.parent {
+		if cur.names[seg] || cur.modDecls[seg] {
+			return ""
+		}
+		if _, ok := cur.uses[seg]; ok {
+			return ""
+		}
+		for i := len(cur.stdlibGlobs) - 1; i >= 0; i-- {
+			if isKnownStdlibTopModule(cur.stdlibGlobs[i], seg) {
+				return cur.stdlibGlobs[i]
+			}
+		}
+	}
+	return ""
+}
+
+func (s *lexicalScope) moduleScope() *lexicalScope {
+	for cur := s; cur != nil; cur = cur.parent {
+		if !cur.inBlock {
+			return cur
+		}
+	}
+	return nil
+}
+
+func (s *lexicalScope) lookup(name string, seen map[callSpan]bool) (scopeUseBinding, lexicalBindKind) {
+	name = stripRawIdent(name)
+	for cur := s; cur != nil; cur = cur.parent {
+		if cur.names[name] {
+			return scopeUseBinding{}, lexBindShadow
+		}
+		if cur.modDecls[name] {
+			return scopeUseBinding{}, lexBindModDecl
+		}
+		if u, ok := cur.uses[name]; ok && !seen[u.span] {
+			return u, lexBindUse
+		}
+	}
+	return scopeUseBinding{}, lexBindNone
 }
 
 type extractor struct {
@@ -210,9 +336,25 @@ func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalSc
 	// throughout their enclosing module or block regardless of order.
 	for _, it := range items {
 		if it.cfgTest {
+			if !inBlock && !scope.inBlock && it.node != nil && it.node.Type(e.lang) == nodeModItem && it.node.ChildByFieldName("body", e.lang) == nil {
+				if nm := it.node.ChildByFieldName("name", e.lang); nm != nil {
+					e.out.cfgTestMods = append(e.out.cfgTestMods, rawImport{
+						kind:            rawMod,
+						path:            stripRawIdent(nm.Text(e.src)),
+						line:            int(it.node.StartPoint().Row) + 1,
+						attrPath:        it.modPathAttr,
+						hasAttrPath:     it.modHasPathAttr,
+						extraAttrPaths:  append([]string(nil), it.extraAttrPaths...),
+						inlineModPrefix: append([]string(nil), inlineMod...),
+					})
+				}
+			}
 			continue
 		}
-		e.seedItemScope(it.node, scope)
+		if !inBlock && !scope.inBlock {
+			e.recordDeclaredName(it.node, inlineMod)
+		}
+		e.seedItemScope(it.node, scope, inlineMod)
 	}
 	for _, it := range items {
 		if it.cfgTest {
@@ -221,15 +363,43 @@ func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalSc
 		for _, attr := range it.attrs {
 			e.extractAttrNode(attr, scope, inlineMod)
 		}
-		e.visitNode(it.node, scope, inlineMod, it.modPathAttr, inBlock)
+		e.visitNode(it.node, scope, inlineMod, it, inBlock)
+	}
+}
+
+func (e *extractor) recordDeclaredName(n *gotreesitter.Node, inlineMod []string) {
+	if n == nil {
+		return
+	}
+	switch n.Type(e.lang) {
+	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem,
+		nodeTypeItem, nodeUnionItem, nodeFunctionItem, nodeConstItem, nodeStaticItem:
+		nm := n.ChildByFieldName("name", e.lang)
+		if nm == nil {
+			return
+		}
+		name := stripRawIdent(nm.Text(e.src))
+		if name == "" {
+			return
+		}
+		if e.out.declaredNames == nil {
+			e.out.declaredNames = map[string]map[string]bool{}
+		}
+		key := strings.Join(inlineMod, "::")
+		if e.out.declaredNames[key] == nil {
+			e.out.declaredNames[key] = map[string]bool{}
+		}
+		e.out.declaredNames[key][name] = true
 	}
 }
 
 type annotatedItem struct {
-	node        *gotreesitter.Node
-	attrs       []*gotreesitter.Node
-	cfgTest     bool
-	modPathAttr string
+	node           *gotreesitter.Node
+	attrs          []*gotreesitter.Node
+	cfgTest        bool
+	modPathAttr    string
+	modHasPathAttr bool
+	extraAttrPaths []string
 }
 
 type orderedField struct {
@@ -305,8 +475,13 @@ func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annota
 			if e.isCfgTestAttribute(attr) {
 				item.cfgTest = true
 			}
-			if p := e.modPathAttribute(attr); p != "" {
+			p, has, condPaths := e.modPathAttribute(attr)
+			if has {
+				item.modHasPathAttr = true
 				item.modPathAttr = p
+			}
+			if len(condPaths) > 0 {
+				item.extraAttrPaths = append(item.extraAttrPaths, condPaths...)
 			}
 		}
 		if kind == nodeFunctionItem && hasTestAttr(pending, e.lang, e.src) {
@@ -318,36 +493,87 @@ func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annota
 	return items
 }
 
-func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
+func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
 	switch n.Type(e.lang) {
-	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem,
-		nodeTypeItem, nodeUnionItem:
+	case nodeModItem:
+		nm := n.ChildByFieldName("name", e.lang)
+		if nm == nil {
+			return
+		}
+		if n.ChildByFieldName("body", e.lang) == nil {
+			scope.addModDecl(nm.Text(e.src))
+			return
+		}
+		scope.add(nm.Text(e.src))
+	case nodeStructItem, nodeEnumItem, nodeTraitItem, nodeTypeItem, nodeUnionItem:
 		if nm := n.ChildByFieldName("name", e.lang); nm != nil {
 			scope.add(nm.Text(e.src))
 		}
+	case nodeExternCrateDecl:
+		nm := n.ChildByFieldName("name", e.lang)
+		al := n.ChildByFieldName("alias", e.lang)
+		if nm != nil && al != nil {
+			target := stripRawIdent(nm.Text(e.src))
+			leading := true
+			if target == kwSelf {
+				target = kwCrate
+				leading = false
+			}
+			scope.addUse(al.Text(e.src), scopeUseBinding{
+				segments:          []string{target},
+				leadingColonColon: leading,
+				span:              nodeSpan(n),
+				fromExternCrate:   true,
+				declScope:         scope,
+			})
+		}
 	case nodeUseDecl:
-		for _, leaf := range e.extractUseDecl(n, nil, false) {
+		for _, leaf := range e.extractUseDecl(n, inlineMod, scope.inBlock) {
+			if leaf.alias == "_" {
+				continue
+			}
 			if leaf.wildcard {
-				continue
-			}
-			if leaf.alias != "" {
-				scope.add(leaf.alias)
-				continue
-			}
-			if len(leaf.segments) > 1 {
-				scope.add(leaf.segments[len(leaf.segments)-1])
-			} else if len(leaf.segments) == 1 && leaf.segments[0] != "" {
-				// `use other::foo;` always binds `foo` as a local item,
-				// whereas `use foo::bar;` binds `bar`, leaving `foo` unshadowed.
-				if leaf.leadingColonColon {
-					scope.add(leaf.segments[0])
+				if len(leaf.segments) == 1 && isStdlibRoot(stripRawIdent(leaf.segments[0])) {
+					scope.addStdlibGlob(stripRawIdent(leaf.segments[0]))
 				}
+				if len(leaf.segments) > 0 {
+					scope.addWildcardUse(wildcardUseBinding{
+						segments:          leaf.segments,
+						leadingColonColon: leaf.leadingColonColon,
+						span:              leaf.span,
+						declScope:         scope,
+						inlineModPrefix:   append([]string(nil), inlineMod...),
+					})
+				}
+				continue
+			}
+			bind := leafUseBindName(leaf)
+			if bind != "" {
+				scope.addUse(bind, scopeUseBinding{
+					segments:          leaf.segments,
+					leadingColonColon: leaf.leadingColonColon,
+					span:              leaf.span,
+					declScope:         scope,
+				})
 			}
 		}
 	}
 }
 
-func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, modPathAttr string, inBlock bool) {
+func leafUseBindName(leaf rawImport) string {
+	if leaf.alias != "" {
+		return stripRawIdent(leaf.alias)
+	}
+	if len(leaf.segments) > 1 {
+		return stripRawIdent(leaf.segments[len(leaf.segments)-1])
+	}
+	if len(leaf.segments) == 1 && leaf.leadingColonColon {
+		return stripRawIdent(leaf.segments[0])
+	}
+	return ""
+}
+
+func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, item annotatedItem, inBlock bool) {
 	if n == nil {
 		return
 	}
@@ -359,22 +585,31 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		e.extractAttrNode(n, scope, inlineMod)
 		return
 	case nodeUseDecl:
-		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod, inBlock)...)
+		uses := e.extractUseDecl(n, inlineMod, inBlock)
+		for i := range uses {
+			res := expandLexicalPath(uses[i].segments, uses[i].leadingColonColon, scope, uses[i].span, false)
+			if !res.shadowed && res.expanded && len(res.segments) > 0 {
+				uses[i].segments = res.segments
+				uses[i].leadingColonColon = res.leadingColonColon
+				uses[i].path = strings.Join(res.segments, "::")
+			}
+		}
+		e.out.uses = append(e.out.uses, uses...)
 		return
 	case nodeExternCrateDecl:
-		e.extractExternCrate(n)
+		e.extractExternCrate(n, inlineMod, inBlock)
 		return
 	case nodeModItem:
-		e.visitModItem(n, inlineMod, modPathAttr, inBlock)
+		e.visitModItem(n, inlineMod, item, inBlock)
 		return
 	case nodeBlock:
-		e.walkContainer(n, newLexicalScope(scope), inlineMod, true)
+		e.walkContainer(n, newLexicalScope(scope, true), inlineMod, true)
 		return
 	case nodeFunctionItem:
 		e.visitFunctionItem(n, scope, inlineMod, inBlock)
 		return
 	case nodeStructItem, nodeEnumItem, nodeTraitItem, nodeTypeItem, nodeUnionItem, nodeImplItem:
-		childScope := newLexicalScope(scope)
+		childScope := newLexicalScope(scope, true)
 		e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), childScope)
 		e.visitChildren(n, childScope, inlineMod, inBlock)
 		return
@@ -390,10 +625,10 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 				e.extractAttrNode(attr, scope, inlineMod)
 			}
 			if f.visNode != nil {
-				e.visitNode(f.visNode, scope, inlineMod, "", inBlock)
+				e.visitNode(f.visNode, scope, inlineMod, annotatedItem{}, inBlock)
 			}
 			if f.typeNode != nil {
-				e.visitNode(f.typeNode, scope, inlineMod, "", inBlock)
+				e.visitNode(f.typeNode, scope, inlineMod, annotatedItem{}, inBlock)
 			}
 		}
 		return
@@ -402,7 +637,7 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 		return
 	case "macro_invocation":
 		if mac := n.ChildByFieldName("macro", e.lang); mac != nil {
-			e.visitNode(mac, scope, inlineMod, "", inBlock)
+			e.visitNode(mac, scope, inlineMod, annotatedItem{}, inBlock)
 		}
 		if tt := n.ChildByFieldName("arguments", e.lang); tt != nil {
 			e.scanTokenTree(tt, scope, inlineMod)
@@ -421,16 +656,16 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 
 func (e *extractor) visitChildren(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
 	for i := 0; i < n.NamedChildCount(); i++ {
-		e.visitNode(n.NamedChild(i), scope, inlineMod, "", inBlock)
+		e.visitNode(n.NamedChild(i), scope, inlineMod, annotatedItem{}, inBlock)
 	}
 }
 
-func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPathAttr string, inBlock bool) {
+func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, item annotatedItem, inBlock bool) {
 	nm := n.ChildByFieldName("name", e.lang)
 	if nm == nil {
 		return
 	}
-	modName := nm.Text(e.src)
+	modName := stripRawIdent(nm.Text(e.src))
 	body := n.ChildByFieldName("body", e.lang)
 	if body == nil {
 		e.out.mods = append(e.out.mods, rawImport{
@@ -438,7 +673,9 @@ func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPa
 			path:            modName,
 			segments:        []string{modName},
 			line:            int(n.StartPoint().Row) + 1,
-			attrPath:        modPathAttr,
+			attrPath:        item.modPathAttr,
+			hasAttrPath:     item.modHasPathAttr,
+			extraAttrPaths:  append([]string(nil), item.extraAttrPaths...),
 			inlineModPrefix: append([]string(nil), inlineMod...),
 		})
 		return
@@ -447,12 +684,19 @@ func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPa
 		return
 	}
 	nextInline := append(append([]string(nil), inlineMod...), modName)
+	nextKey := strings.Join(nextInline, "::")
+	if e.out.declaredNames == nil {
+		e.out.declaredNames = map[string]map[string]bool{}
+	}
+	if e.out.declaredNames[nextKey] == nil {
+		e.out.declaredNames[nextKey] = map[string]bool{}
+	}
 	// Inline modules establish an isolated module scope in Rust.
-	e.walkContainer(body, newLexicalScope(nil), nextInline, inBlock)
+	e.walkContainer(body, newLexicalScope(nil, false), nextInline, inBlock)
 }
 
 func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
-	fnScope := newLexicalScope(scope)
+	fnScope := newLexicalScope(scope, true)
 	e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), fnScope)
 	for i := 0; i < n.NamedChildCount(); i++ {
 		c := n.NamedChild(i)
@@ -460,7 +704,7 @@ func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope,
 		case nodeIdentifier, nodeVisibilityModifier, "function_modifiers":
 			continue
 		default:
-			e.visitNode(c, fnScope, inlineMod, "", inBlock)
+			e.visitNode(c, fnScope, inlineMod, annotatedItem{}, inBlock)
 		}
 	}
 }
@@ -489,22 +733,24 @@ func (e *extractor) seedTypeParams(n *gotreesitter.Node, scope *lexicalScope) {
 	}
 }
 
-func (e *extractor) extractExternCrate(n *gotreesitter.Node) {
+func (e *extractor) extractExternCrate(n *gotreesitter.Node, inlineMod []string, blockLocal bool) {
 	nm := n.ChildByFieldName("name", e.lang)
 	if nm == nil {
 		return
 	}
-	name := nm.Text(e.src)
+	name := stripRawIdent(nm.Text(e.src))
 	alias := ""
 	if al := n.ChildByFieldName("alias", e.lang); al != nil {
-		alias = al.Text(e.src)
+		alias = stripRawIdent(al.Text(e.src))
 	}
 	e.out.externs = append(e.out.externs, rawImport{
-		kind:     rawExternCrate,
-		path:     name,
-		segments: []string{name},
-		alias:    alias,
-		line:     int(n.StartPoint().Row) + 1,
+		kind:            rawExternCrate,
+		path:            name,
+		segments:        []string{name},
+		alias:           alias,
+		line:            int(n.StartPoint().Row) + 1,
+		inlineModPrefix: append([]string(nil), inlineMod...),
+		blockLocal:      blockLocal,
 	})
 }
 
@@ -539,6 +785,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 	if line <= 0 {
 		line = fallbackLine
 	}
+	span := nodeSpan(n)
 	switch n.Type(e.lang) {
 	case nodeIdentifier, kwCrate, kwSuper, kwSelf:
 		seg := n.Text(e.src)
@@ -555,6 +802,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 			line:              line,
 			exported:          exported,
 			leadingColonColon: leading,
+			span:              span,
 		})
 	case nodeScopedIdentifier:
 		segs, subLeading, _ := e.flattenScopedNode(n)
@@ -566,6 +814,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 			line:              line,
 			exported:          exported,
 			leadingColonColon: leading || (len(prefix) == 0 && subLeading),
+			span:              span,
 		})
 	case "use_as_clause":
 		pathNode := n.ChildByFieldName("path", e.lang)
@@ -578,6 +827,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 		}
 		for i := range sub {
 			sub[i].alias = alias
+			sub[i].span = span
 		}
 		*out = append(*out, sub...)
 	case "use_wildcard":
@@ -595,6 +845,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 					exported:          exported,
 					wildcard:          true,
 					leadingColonColon: leading,
+					span:              span,
 				})
 			}
 			return
@@ -603,6 +854,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 		e.flattenUseTree(base, prefix, leading, exported, line, &sub)
 		for i := range sub {
 			sub[i].wildcard = true
+			sub[i].span = span
 		}
 		*out = append(*out, sub...)
 	case "scoped_use_list":
@@ -630,7 +882,7 @@ func (e *extractor) flattenUseTree(n *gotreesitter.Node, prefix []string, leadin
 func (e *extractor) extractScopedPath(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
 	segs, leading, extras := e.flattenScopedNode(n)
 	for _, extra := range extras {
-		e.visitNode(extra, scope, inlineMod, "", false)
+		e.visitNode(extra, scope, inlineMod, annotatedItem{}, false)
 	}
 	if len(segs) >= 2 || (leading && len(segs) >= 1) {
 		e.recordQualifiedCandidate(segs, leading, int(n.StartPoint().Row)+1, scope, inlineMod)
@@ -682,21 +934,177 @@ func (e *extractor) flattenScopedNode(n *gotreesitter.Node) (segs []string, lead
 	}
 }
 
+type expandedPath struct {
+	segments          []string
+	leadingColonColon bool
+	expanded          bool
+	fromUse           bool
+	shadowed          bool
+}
+
+func expandSelfPathStep(outSegs []string, scope *lexicalScope, seen map[callSpan]bool) ([]string, bool, bool, *lexicalScope, bool) {
+	if len(outSegs) < 2 {
+		return outSegs, false, false, nil, false
+	}
+	seg := stripRawIdent(outSegs[1])
+	modScope := scope.moduleScope()
+	if modScope == nil || modScope.names[seg] || modScope.modDecls[seg] {
+		return outSegs, false, false, nil, false
+	}
+	u, ok := modScope.uses[seg]
+	if !ok || seen[u.span] {
+		return outSegs, false, false, nil, false
+	}
+	seen[u.span] = true
+	next := append(append([]string(nil), u.segments...), outSegs[2:]...)
+	return next, u.leadingColonColon, u.fromExternCrate, u.declScope, true
+}
+
+func expandLexicalPath(segs []string, leading bool, scope *lexicalScope, skipSpan callSpan, expandModDecl bool) expandedPath {
+	res := expandedPath{
+		segments:          append([]string(nil), segs...),
+		leadingColonColon: leading,
+	}
+	seen := map[callSpan]bool{}
+	if skipSpan.end > skipSpan.start {
+		seen[skipSpan] = true
+	}
+	curScope := scope
+	for step := 0; step < 64 && len(res.segments) > 0 && !res.leadingColonColon && curScope != nil; step++ {
+		root := stripRawIdent(res.segments[0])
+		if root == kwCrate || root == kwSuper {
+			break
+		}
+		if root == kwSelf {
+			next, nextLeading, fromExtern, nextScope, ok := expandSelfPathStep(res.segments, curScope, seen)
+			if !ok {
+				break
+			}
+			res.segments = next
+			res.leadingColonColon = nextLeading
+			res.expanded = true
+			if !fromExtern {
+				res.fromUse = true
+			}
+			if nextScope != nil {
+				curScope = nextScope
+			}
+			continue
+		}
+		u, bk := curScope.lookup(root, seen)
+		switch bk {
+		case lexBindShadow:
+			return expandedPath{shadowed: true}
+		case lexBindModDecl:
+			if expandModDecl {
+				res.segments = append([]string{kwSelf}, res.segments...)
+				res.expanded = true
+				res.fromUse = true
+			}
+			return res
+		case lexBindUse:
+			seen[u.span] = true
+			next := append(append([]string(nil), u.segments...), res.segments[1:]...)
+			if len(next) == len(res.segments) && stripRawIdent(next[0]) == root && u.leadingColonColon == res.leadingColonColon {
+				return res
+			}
+			res.segments = next
+			res.leadingColonColon = u.leadingColonColon
+			res.expanded = true
+			if !u.fromExternCrate {
+				res.fromUse = true
+			}
+			if u.declScope != nil {
+				curScope = u.declScope
+			}
+		case lexBindNone:
+			if len(res.segments) >= 2 {
+				if globRoot := curScope.lookupStdlibGlob(root); globRoot != "" {
+					res.segments = append([]string{globRoot}, res.segments...)
+					res.expanded = true
+					res.fromUse = true
+					return res
+				}
+			}
+			return res
+		}
+	}
+	return res
+}
+
+func collectWildcardScopes(scope *lexicalScope, firstSeg string) (wc []wildcardScopeRef, stdlibRoot string) {
+	firstSeg = stripRawIdent(firstSeg)
+	for cur := scope; cur != nil; cur = cur.parent {
+		for i := len(cur.wcUses) - 1; i >= 0; i-- {
+			wb := cur.wcUses[i]
+			exp := expandLexicalPath(wb.segments, wb.leadingColonColon, wb.declScope, wb.span, false)
+			if exp.shadowed || len(exp.segments) == 0 {
+				continue
+			}
+			if len(exp.segments) == 1 && !exp.leadingColonColon && isStdlibRoot(stripRawIdent(exp.segments[0])) {
+				if stdlibRoot == "" && isKnownStdlibTopModule(stripRawIdent(exp.segments[0]), firstSeg) {
+					stdlibRoot = stripRawIdent(exp.segments[0])
+				}
+				continue
+			}
+			wc = append(wc, wildcardScopeRef{
+				segments:          exp.segments,
+				leadingColonColon: exp.leadingColonColon,
+				inlineModPrefix:   wb.inlineModPrefix,
+			})
+		}
+	}
+	return wc, stdlibRoot
+}
+
+var knownStdlibTopModules = map[string]bool{
+	"alloc": true, "any": true, "arch": true, "array": true, "ascii": true,
+	"borrow": true, "boxed": true, "cell": true, "char": true, "clone": true,
+	"cmp": true, "collections": true, "convert": true, "default": true, "env": true,
+	"error": true, "f32": true, "f64": true, "ffi": true, "fmt": true,
+	"fs": true, "future": true, "hash": true, "hint": true, "i8": true,
+	"i16": true, "i32": true, "i64": true, "i128": true, "io": true,
+	"isize": true, "iter": true, "marker": true, "mem": true, "net": true,
+	"num": true, "ops": true, "option": true, "os": true, "panic": true,
+	"path": true, "pin": true, "prelude": true, "primitive": true, "process": true,
+	"ptr": true, "rc": true, "result": true, "slice": true, "str": true,
+	"string": true, "sync": true, "task": true, "thread": true, "time": true,
+	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
+	"usize": true, "vec": true,
+}
+
+func isKnownStdlibTopModule(root, mod string) bool {
+	if !isStdlibRoot(root) {
+		return false
+	}
+	return knownStdlibTopModules[stripRawIdent(mod)]
+}
+
 func (e *extractor) recordQualifiedCandidate(segs []string, leading bool, line int, scope *lexicalScope, inlineMod []string) {
-	if len(segs) == 0 {
+	res := expandLexicalPath(segs, leading, scope, callSpan{}, true)
+	if res.shadowed || len(res.segments) == 0 {
 		return
 	}
-	root := segs[0]
-	if !leading && root != kwCrate && root != kwSuper && root != kwSelf && scope.has(root) {
-		return
+	var wcScopes []wildcardScopeRef
+	if !res.expanded && !res.leadingColonColon && len(res.segments) >= 2 {
+		wc, stdlibRoot := collectWildcardScopes(scope, res.segments[0])
+		if stdlibRoot != "" {
+			res.segments = append([]string{stdlibRoot}, res.segments...)
+			res.expanded = true
+			res.fromUse = true
+		} else {
+			wcScopes = wc
+		}
 	}
 	e.out.qualified = append(e.out.qualified, rawImport{
 		kind:              rawQualified,
-		path:              strings.Join(segs, "::"),
-		segments:          segs,
+		path:              strings.Join(res.segments, "::"),
+		segments:          res.segments,
 		inlineModPrefix:   append([]string(nil), inlineMod...),
 		line:              line,
-		leadingColonColon: leading,
+		leadingColonColon: res.leadingColonColon,
+		fromUseAlias:      res.fromUse,
+		wcScopes:          wcScopes,
 	})
 }
 
@@ -716,7 +1124,7 @@ func (e *extractor) extractAttrNode(attrItem *gotreesitter.Node, scope *lexicalS
 		}
 		// Skip non-dependency compiler directives such as cfg/allow/doc.
 		switch headName {
-		case "cfg", "allow", "warn", "deny", "forbid", "expect", "doc":
+		case kwCfg, "allow", "warn", "deny", "forbid", "expect", "doc":
 			continue
 		}
 		if args := attr.ChildByFieldName("arguments", e.lang); args != nil {
@@ -789,10 +1197,26 @@ func isPathToken(nodeType string) bool {
 	return false
 }
 
+type cfgTruth uint8
+
+const (
+	cfgUnknown cfgTruth = iota
+	cfgTrue
+	cfgFalse
+)
+
 func hasInnerCfgTest(container *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return hasInnerCfgExcluded(container, lang, src, false)
+}
+
+func hasInnerCfgExcludedInTest(container *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return hasInnerCfgExcluded(container, lang, src, true)
+}
+
+func hasInnerCfgExcluded(container *gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) bool {
 	for i := 0; i < container.NamedChildCount(); i++ {
 		child := container.NamedChild(i)
-		if child.Type(lang) == nodeInnerAttributeItem && isCfgTestItem(child, lang, src) {
+		if child.Type(lang) == nodeInnerAttributeItem && isCfgExcluded(child, lang, src, testMode) {
 			return true
 		}
 	}
@@ -804,89 +1228,136 @@ func (e *extractor) isCfgTestAttribute(attrItem *gotreesitter.Node) bool {
 }
 
 func isCfgTestItem(attrItem *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return isCfgExcluded(attrItem, lang, src, false)
+}
+
+func isCfgExcludedInTest(attrItem *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return isCfgExcluded(attrItem, lang, src, true)
+}
+
+func isCfgExcluded(attrItem *gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) bool {
 	for i := 0; i < attrItem.NamedChildCount(); i++ {
 		attr := attrItem.NamedChild(i)
 		if attr.Type(lang) != nodeAttribute || attr.NamedChildCount() == 0 {
 			continue
 		}
 		head := attr.NamedChild(0)
-		if head.Type(lang) != nodeIdentifier || head.Text(src) != "cfg" {
+		if head.Type(lang) != nodeIdentifier {
 			continue
 		}
 		args := attr.ChildByFieldName("arguments", lang)
 		if args == nil {
-			return false
+			continue
 		}
-		if evalCfgTokenTreeIsTest(args, lang, src) {
-			return true
+		switch head.Text(src) {
+		case kwCfg:
+			clauses := splitTokenTreeClauses(args, lang)
+			if len(clauses) == 1 && evalCfgPred(clauses[0], lang, src, testMode) == cfgFalse {
+				return true
+			}
+		case kwCfgAttr:
+			if evalCfgAttrExcluded(args, lang, src, testMode) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// evalCfgTokenTreeIsTest evaluates a #[cfg(...)] predicate for whether
-// the item compiles exclusively under test configuration.
-func evalCfgTokenTreeIsTest(tt *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
-	// Collect top-level comma-separated clauses inside (...).
-	type clause struct {
-		nodes []*gotreesitter.Node
-	}
-	var clauses []clause
-	var cur []*gotreesitter.Node
-	for i := 0; i < tt.ChildCount(); i++ {
-		c := tt.Child(i)
-		t := c.Type(lang)
-		if t == "(" || t == ")" {
-			continue
-		}
-		if t == "," {
-			if len(cur) > 0 {
-				clauses = append(clauses, clause{nodes: cur})
-				cur = nil
-			}
-			continue
-		}
-		cur = append(cur, c)
-	}
-	if len(cur) > 0 {
-		clauses = append(clauses, clause{nodes: cur})
-	}
-	if len(clauses) != 1 {
+func evalCfgAttrExcluded(args *gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) bool {
+	clauses := splitTokenTreeClauses(args, lang)
+	if len(clauses) < 2 || evalCfgPred(clauses[0], lang, src, testMode) != cfgTrue {
 		return false
 	}
-	return evalCfgClauseIsTest(clauses[0].nodes, lang, src)
-}
-
-func evalCfgClauseIsTest(nodes []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
-	if len(nodes) == 1 && nodes[0].Type(lang) == nodeIdentifier {
-		return nodes[0].Text(src) == kwTest
-	}
-	if len(nodes) == 2 && nodes[0].Type(lang) == nodeIdentifier && nodes[1].Type(lang) == nodeTokenTree {
-		op := nodes[0].Text(src)
-		subClauses := splitTokenTreeClauses(nodes[1], lang)
-		switch op {
-		case "not":
-			return false
-		case "all":
-			for _, sub := range subClauses {
-				if evalCfgClauseIsTest(sub, lang, src) {
-					return true
-				}
+	for _, cl := range clauses[1:] {
+		if len(cl) != 2 || cl[0].Type(lang) != nodeIdentifier || cl[1].Type(lang) != nodeTokenTree {
+			continue
+		}
+		switch cl[0].Text(src) {
+		case kwCfg:
+			sub := splitTokenTreeClauses(cl[1], lang)
+			if len(sub) == 1 && evalCfgPred(sub[0], lang, src, testMode) == cfgFalse {
+				return true
 			}
-			return false
-		case "any":
-			if len(subClauses) == 0 {
-				return false
+		case kwCfgAttr:
+			if evalCfgAttrExcluded(cl[1], lang, src, testMode) {
+				return true
 			}
-			for _, sub := range subClauses {
-				if !evalCfgClauseIsTest(sub, lang, src) {
-					return false
-				}
-			}
-			return true
 		}
 	}
 	return false
+}
+
+// evalCfgPred evaluates a #[cfg(...)] predicate under production (testMode=false)
+// or test (testMode=true) compilation using 3-valued logic so unknown target/feature
+// predicates remain uncertain without guessing.
+func evalCfgPred(nodes []*gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) cfgTruth {
+	if len(nodes) == 1 && nodes[0].Type(lang) == nodeIdentifier {
+		if stripRawIdent(nodes[0].Text(src)) == kwTest {
+			if testMode {
+				return cfgTrue
+			}
+			return cfgFalse
+		}
+		return cfgUnknown
+	}
+	if len(nodes) != 2 || nodes[0].Type(lang) != nodeIdentifier || nodes[1].Type(lang) != nodeTokenTree {
+		return cfgUnknown
+	}
+	subClauses := splitTokenTreeClauses(nodes[1], lang)
+	switch nodes[0].Text(src) {
+	case "not":
+		if len(subClauses) != 1 {
+			return cfgUnknown
+		}
+		switch evalCfgPred(subClauses[0], lang, src, testMode) {
+		case cfgTrue:
+			return cfgFalse
+		case cfgFalse:
+			return cfgTrue
+		default:
+			return cfgUnknown
+		}
+	case "all":
+		return evalCfgAll(subClauses, lang, src, testMode)
+	case "any":
+		return evalCfgAny(subClauses, lang, src, testMode)
+	}
+	return cfgUnknown
+}
+
+func evalCfgAll(subClauses [][]*gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) cfgTruth {
+	allTrue := true
+	for _, sub := range subClauses {
+		v := evalCfgPred(sub, lang, src, testMode)
+		if v == cfgFalse {
+			return cfgFalse
+		}
+		if v != cfgTrue {
+			allTrue = false
+		}
+	}
+	if allTrue {
+		return cfgTrue
+	}
+	return cfgUnknown
+}
+
+func evalCfgAny(subClauses [][]*gotreesitter.Node, lang *gotreesitter.Language, src []byte, testMode bool) cfgTruth {
+	allFalse := true
+	for _, sub := range subClauses {
+		v := evalCfgPred(sub, lang, src, testMode)
+		if v == cfgTrue {
+			return cfgTrue
+		}
+		if v != cfgFalse {
+			allFalse = false
+		}
+	}
+	if allFalse {
+		return cfgFalse
+	}
+	return cfgUnknown
 }
 
 func splitTokenTreeClauses(tt *gotreesitter.Node, lang *gotreesitter.Language) [][]*gotreesitter.Node {
@@ -895,7 +1366,7 @@ func splitTokenTreeClauses(tt *gotreesitter.Node, lang *gotreesitter.Language) [
 	for i := 0; i < tt.ChildCount(); i++ {
 		c := tt.Child(i)
 		t := c.Type(lang)
-		if t == "(" || t == ")" {
+		if t == "(" || t == ")" || t == nodeLineComment || t == nodeBlockComment {
 			continue
 		}
 		if t == "," {
@@ -913,23 +1384,225 @@ func splitTokenTreeClauses(tt *gotreesitter.Node, lang *gotreesitter.Language) [
 	return out
 }
 
-func (e *extractor) modPathAttribute(attrItem *gotreesitter.Node) string {
+func cfgAnd(a, b cfgTruth) cfgTruth {
+	if a == cfgFalse || b == cfgFalse {
+		return cfgFalse
+	}
+	if a == cfgTrue && b == cfgTrue {
+		return cfgTrue
+	}
+	return cfgUnknown
+}
+
+func (e *extractor) modPathAttribute(attrItem *gotreesitter.Node) (path string, hasUncond bool, condPaths []string) {
 	for i := 0; i < attrItem.NamedChildCount(); i++ {
 		attr := attrItem.NamedChild(i)
-		if attr.Type(e.lang) != nodeAttribute || attr.NamedChildCount() < 2 {
+		if attr.Type(e.lang) != nodeAttribute || attr.NamedChildCount() < 1 {
 			continue
 		}
-		if attr.NamedChild(0).Type(e.lang) == nodeIdentifier && attr.NamedChild(0).Text(e.src) == "path" {
-			val := attr.NamedChild(1)
-			if val.Type(e.lang) == "string_literal" {
-				for j := 0; j < val.NamedChildCount(); j++ {
-					sc := val.NamedChild(j)
-					if sc.Type(e.lang) == "string_content" {
-						return sc.Text(e.src)
-					}
-				}
+		head := attr.NamedChild(0)
+		if head.Type(e.lang) != nodeIdentifier {
+			continue
+		}
+		switch head.Text(e.src) {
+		case kwPath:
+			if attr.NamedChildCount() < 2 {
+				continue
 			}
+			hasUncond = true
+			if p, ok := unquoteRustStringLiteral(attr.NamedChild(1), e.lang, e.src); ok {
+				path = p
+			} else {
+				path = ""
+			}
+		case kwCfgAttr:
+			args := attr.ChildByFieldName("arguments", e.lang)
+			if args == nil {
+				continue
+			}
+			p, u, cp := e.cfgAttrModPaths(args, cfgTrue)
+			if u {
+				hasUncond = true
+				path = p
+			}
+			condPaths = append(condPaths, cp...)
 		}
 	}
-	return ""
+	return path, hasUncond, condPaths
+}
+
+func (e *extractor) cfgAttrModPaths(args *gotreesitter.Node, outerPred cfgTruth) (path string, hasUncond bool, condPaths []string) {
+	clauses := splitTokenTreeClauses(args, e.lang)
+	if len(clauses) < 2 {
+		return "", false, nil
+	}
+	pred := cfgAnd(outerPred, evalCfgPred(clauses[0], e.lang, e.src, false))
+	if pred == cfgFalse {
+		return "", false, nil
+	}
+	for _, cl := range clauses[1:] {
+		if p, ok, matched := e.parseCfgPathClause(cl); matched {
+			path, hasUncond, condPaths = recordCfgPathResult(pred, p, ok, path, hasUncond, condPaths)
+			continue
+		}
+		if len(cl) == 2 && cl[0].Type(e.lang) == nodeIdentifier && cl[0].Text(e.src) == kwCfgAttr && cl[1].Type(e.lang) == nodeTokenTree {
+			p, u, cp := e.cfgAttrModPaths(cl[1], pred)
+			if u {
+				hasUncond = true
+				path = p
+			}
+			condPaths = append(condPaths, cp...)
+		}
+	}
+	return path, hasUncond, condPaths
+}
+
+func (e *extractor) parseCfgPathClause(cl []*gotreesitter.Node) (string, bool, bool) {
+	if len(cl) < 2 || cl[0].Type(e.lang) != nodeIdentifier || cl[0].Text(e.src) != kwPath || cl[1].Text(e.src) != "=" {
+		return "", false, false
+	}
+	if len(cl) != 3 {
+		return "", false, true
+	}
+	parsed, ok := unquoteRustStringLiteral(cl[2], e.lang, e.src)
+	return parsed, ok, true
+}
+
+func recordCfgPathResult(pred cfgTruth, parsed string, ok bool, curPath string, hasUncond bool, condPaths []string) (string, bool, []string) {
+	if pred == cfgTrue {
+		if ok {
+			return parsed, true, condPaths
+		}
+		return "", true, condPaths
+	}
+	if ok {
+		condPaths = append(condPaths, parsed)
+	}
+	return curPath, hasUncond, condPaths
+}
+
+func unquoteRustStringLiteral(val *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {
+	if val == nil {
+		return "", false
+	}
+	raw := val.Text(src)
+	switch val.Type(lang) {
+	case "raw_string_literal":
+		return unquoteRawRustString(raw)
+	case "string_literal":
+		return unquoteRegularRustString(raw)
+	default:
+		return "", false
+	}
+}
+
+func unquoteRawRustString(raw string) (string, bool) {
+	if len(raw) < 3 || raw[0] != 'r' {
+		return "", false
+	}
+	hashes := 0
+	for 1+hashes < len(raw) && raw[1+hashes] == '#' {
+		hashes++
+	}
+	openQuote := 1 + hashes
+	closeQuote := len(raw) - 1 - hashes
+	if openQuote >= closeQuote || raw[openQuote] != '"' || raw[closeQuote] != '"' {
+		return "", false
+	}
+	for i := closeQuote + 1; i < len(raw); i++ {
+		if raw[i] != '#' {
+			return "", false
+		}
+	}
+	return raw[openQuote+1 : closeQuote], true
+}
+
+func unquoteRegularRustString(raw string) (string, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	inner := raw[1 : len(raw)-1]
+	if !strings.ContainsRune(inner, '\\') {
+		return inner, true
+	}
+	var b strings.Builder
+	for i := 0; i < len(inner); {
+		if inner[i] != '\\' {
+			b.WriteByte(inner[i])
+			i++
+			continue
+		}
+		i++
+		if i >= len(inner) {
+			return "", false
+		}
+		switch inner[i] {
+		case '\\', '"', '\'':
+			b.WriteByte(inner[i])
+			i++
+		case 'n':
+			b.WriteByte('\n')
+			i++
+		case 'r':
+			b.WriteByte('\r')
+			i++
+		case 't':
+			b.WriteByte('\t')
+			i++
+		case '0':
+			b.WriteByte(0)
+			i++
+		case '\n', '\r':
+			for i < len(inner) && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\n' || inner[i] == '\r') {
+				i++
+			}
+		case 'x':
+			v, next, ok := parseHexN(inner, i+1, 2)
+			if !ok || v > 0x7f {
+				return "", false
+			}
+			b.WriteByte(byte(v))
+			i = next
+		case 'u':
+			if i+1 >= len(inner) || inner[i+1] != '{' {
+				return "", false
+			}
+			endRel := strings.IndexByte(inner[i+2:], '}')
+			if endRel <= 0 || endRel > 6 {
+				return "", false
+			}
+			v, next, ok := parseHexN(inner, i+2, endRel)
+			if !ok || next != i+2+endRel || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff) {
+				return "", false
+			}
+			b.WriteRune(rune(v))
+			i = next + 1
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func parseHexN(s string, start, count int) (uint32, int, bool) {
+	if start+count > len(s) || count == 0 {
+		return 0, 0, false
+	}
+	var v uint32
+	for j := 0; j < count; j++ {
+		c := s[start+j]
+		var d uint32
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint32(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint32(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint32(c-'A') + 10
+		default:
+			return 0, 0, false
+		}
+		v = v*16 + d
+	}
+	return v, start + count, true
 }

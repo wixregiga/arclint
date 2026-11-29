@@ -851,3 +851,31 @@ pub mod shared;
 		t.Errorf("findings = %v, want %v", found, want)
 	}
 }
+
+func TestHexagonalRustTestsExclusionDoesNotSkipGo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.com/orders\n\ngo 1.22\n")
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+extends:
+  - pattern: arclint/hexagonal@0.1.0-beta.3
+    bind:
+      domain: internal/domain/**
+      application: internal/application/**
+      inbound: internal/adapters/inbound/**
+      outbound: internal/adapters/outbound/**
+      shared: internal/shared/**
+      composition: cmd/**
+`)
+	write(t, root, "internal/domain/tests/core.go", `package tests
+
+import "os"
+
+func Read(k string) string { return os.Getenv(k) }
+`)
+	write(t, root, "cmd/app/main.go", "package main\nfunc main() {}\n")
+	_, found := activeViolations(t, root)
+	want := []string{"arclint/hexagonal:core/performs-no-io internal/domain/tests/core.go"}
+	if !slices.Equal(found, want) {
+		t.Errorf("findings = %v, want %v (Rust tests/**/*.rs exclusion must not skip Go files)", found, want)
+	}
+}

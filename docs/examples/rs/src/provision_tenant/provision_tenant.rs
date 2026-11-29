@@ -18,8 +18,11 @@ pub trait EventPublisher: Send + Sync {
 }
 
 /// Outbound port controlling transactional boundaries for a use case execution.
+///
+/// Production adapters wrap persistent stores in a database transaction; the
+/// in-memory demo adapter executes directly without rollback across stores.
 pub trait UnitOfWork: Send + Sync {
-    /// Runs `work` inside one atomic transaction.
+    /// Runs `work` inside the adapter's unit-of-work boundary.
     fn run(
         &self,
         work: &mut dyn FnMut() -> Result<Provisioned, ProvisioningError>,

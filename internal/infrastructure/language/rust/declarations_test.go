@@ -235,3 +235,66 @@ async fn async_fixture() {
 		}
 	}
 }
+
+func TestCfgPredicatesAndNonFunctionCalls(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/domain.rs": `pub const fn helper() -> usize { 1 }
+pub const N: usize = helper();
+pub static S: usize = helper();
+
+pub fn outer() {
+    struct Local;
+    impl Local {
+        fn run() {
+            let _ = helper();
+        }
+    }
+    let _ = Local;
+}
+
+#[cfg(/* comment */ test)]
+fn comment_cfg_test() {
+    let _ = std::fs::read("x");
+}
+
+#[cfg(not(not(test)))]
+fn double_neg_test() {
+    let _ = std::env::var("X");
+}
+
+#[cfg_attr(not(test), cfg(test))]
+fn cfg_attr_excluded_in_prod() {
+    let _ = std::process::Command::new("ls");
+}
+
+#[cfg(not(test))]
+#[test]
+fn never_runs() {}
+
+#[cfg(any())]
+#[test]
+fn impossible() {}
+
+#[cfg_attr(test, test)]
+fn conditional_test() {}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls)
+	dom := facts["src/domain.rs"]
+
+	if len(dom.Imports) != 0 {
+		t.Errorf("cfg predicates leaked imports: %+v", dom.Imports)
+	}
+	if len(dom.DeclaredTests) != 1 || dom.DeclaredTests[0].Name != "conditional_test" {
+		t.Errorf("DeclaredTests = %+v, want only [conditional_test]", dom.DeclaredTests)
+	}
+	callsByOwner := map[string]int{}
+	for _, c := range dom.Calls {
+		if c.Callee == "helper" {
+			callsByOwner[c.EnclosingOwner+":"+c.Enclosing]++
+		}
+	}
+	if callsByOwner[":N"] != 1 || callsByOwner[":S"] != 1 || callsByOwner["Local:run"] != 1 {
+		t.Errorf("helper calls = %+v, want :N, :S, Local:run", callsByOwner)
+	}
+}

@@ -1,7 +1,7 @@
-//! Password hashing and random-source adapters using Rust stdlib only.
+//! Password cryptography and randomness adapters.
 
-pub mod pbkdf2_key_derivation;
+pub mod demo_key_derivation;
 pub mod system_random;
 
-pub use pbkdf2_key_derivation::PBKDF2KeyDerivation;
+pub use demo_key_derivation::DemoKeyDerivation;
 pub use system_random::SystemRandom;

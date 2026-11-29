@@ -587,12 +587,12 @@ pub fn offer_registration_invitation(
 ) -> Result<String, TenantError> {
     self.assert_invites_only_while_active()?;
     let invitation = RegistrationInvitation::new(description)?;
-    if self.is_registration_available_through(invitation.description()) {
-        return Err(TenantError::InvitationAlreadyOffered);
-    }
     let invitation_id = invitation.invitation_id().to_owned();
     self.invitations.push(invitation);
-    self.ensure_one_open_invitation_per_description()?;
+    if let Err(err) = self.ensure_one_open_invitation_per_description() {
+        self.invitations.pop();
+        return Err(err);
+    }
     Ok(invitation_id)
 }
 ```
@@ -734,14 +734,11 @@ ensureOneOpenInvitationPerDescription(): void {
 
 ```rust
 pub fn ensure_one_open_invitation_per_description(&self) -> Result<(), TenantError> {
-    let now = self.clock.now();
-    let mut seen = HashSet::with_capacity(self.invitations.len());
-    for invitation in &self.invitations {
-        if !invitation.is_available(now) {
-            continue;
-        }
-        if !seen.insert(invitation.description()) {
-            return Err(TenantError::InvitationAlreadyOffered);
+    for (i, left) in self.invitations.iter().enumerate() {
+        for right in &self.invitations[i + 1..] {
+            if left.description() == right.description() && left.overlaps(right) {
+                return Err(TenantError::InvitationAlreadyOffered);
+            }
         }
     }
     Ok(())
@@ -779,8 +776,16 @@ isRegistrationAvailableThrough(identifier: string): boolean {
 ```rust
 pub fn is_registration_available_through(&self, identifier: &str) -> bool {
     let now = self.clock.now();
-    self.invitation_index(identifier)
-        .is_some_and(|idx| self.invitations[idx].is_available(now))
+    if let Some(invitation) = self
+        .invitations
+        .iter()
+        .find(|invitation| invitation.invitation_id() == identifier)
+    {
+        return invitation.is_available(now);
+    }
+    self.invitations
+        .iter()
+        .any(|invitation| invitation.description() == identifier && invitation.is_available(now))
 }
 ```
 

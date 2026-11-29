@@ -30,16 +30,21 @@ type oracleQuery struct {
 	Kind            string
 }
 
-type oracleExport struct {
-	Root       string
-	References int
-	Queries    []oracleQuery
+type oracleDecl struct {
+	File      string
+	Owner     string
+	Name      string
+	Kind      string
+	Line      int
+	Character int
+	EndLine   int
 }
 
-type holdsSite struct {
-	file   string
-	src    []byte
-	offset uint32
+type oracleExport struct {
+	Root         string
+	References   int
+	Declarations []oracleDecl
+	Queries      []oracleQuery
 }
 
 func resolveOracleRoot(t testing.TB, rawRoot string) string {
@@ -99,6 +104,7 @@ func TestExportRustOracle(t *testing.T) {
 	references := countOracleReferences(facts)
 	idx := buildOracleIndex(t, root, files, facts)
 	queries := make([]oracleQuery, 0, references)
+	var decls []oracleDecl
 	add := func(rel string, src []byte, offset uint32, method, kind string, ref conformance.Reference) {
 		line, char := offsetToLineChar(src, offset)
 		queries = append(queries, oracleQuery{
@@ -134,14 +140,20 @@ func TestExportRustOracle(t *testing.T) {
 			}
 			add(file.Path, src, callTargetOffset(cm.node, lang), oracleMethodDefinition, "call", c.Target)
 			if !c.Receiver.IsZero() {
-				add(file.Path, src, callReceiverOffset(cm.node, lang), oracleMethodTypeDefinition, "receiver", c.Receiver)
+				add(file.Path, src, callReceiverOffset(cm.node, lang, src), oracleMethodTypeDefinition, "receiver", c.Receiver)
 			}
 		}
 		for i, d := range f.Declarations {
+			dm := df.declMetas[i]
+			decls = append(decls, buildOracleDecl(file.Path, src, lang, d, dm))
+			selfSym, bounds := declBoundsForOracle(idx, fc, d, dm)
+			if !d.Type.IsZero() {
+				site, kind, method := declTypeQuerySite(idx, fc, src, d, dm, selfSym, bounds)
+				add(site.file, site.src, site.offset, method, kind, d.Type)
+			}
 			if len(d.Holds) == 0 {
 				continue
 			}
-			dm := df.declMetas[i]
 			if dm.typeNode == nil {
 				site := uint32(0)
 				if dm.node != nil {
@@ -152,7 +164,6 @@ func TestExportRustOracle(t *testing.T) {
 				}
 				continue
 			}
-			selfSym, bounds := fieldBoundsForOracle(idx, fc, dm.modPath, d.Owner)
 			sites := collectHoldsSites(idx, fc, dm.modPath, dm.typeNode, selfSym, bounds)
 			if len(sites) != len(d.Holds) {
 				t.Fatalf("%s %s.%s holds site count %d != ref count %d", file.Path, d.Owner, d.Name, len(sites), len(d.Holds))
@@ -167,9 +178,10 @@ func TestExportRustOracle(t *testing.T) {
 		t.Fatalf("exported %d queries for %d produced references", len(queries), references)
 	}
 	payload := oracleExport{
-		Root:       root,
-		References: references,
-		Queries:    queries,
+		Root:         root,
+		References:   references,
+		Declarations: decls,
+		Queries:      queries,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
@@ -178,6 +190,84 @@ func TestExportRustOracle(t *testing.T) {
 	if err := os.WriteFile(output, append(data, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func buildOracleDecl(filePath string, src []byte, lang *gotreesitter.Language, d conformance.Declaration, dm declNodeMeta) oracleDecl {
+	line := d.StartLine - 1
+	char := 0
+	endLine := d.EndLine - 1
+	if dm.node != nil {
+		off := dm.node.StartByte()
+		if nm := dm.node.ChildByFieldName(nodeName, lang); nm != nil {
+			off = nm.StartByte()
+		}
+		line, char = offsetToLineChar(src, off)
+		endLine = int(dm.node.EndPoint().Row)
+	}
+	if line < 0 {
+		line = 0
+	}
+	if endLine < line {
+		endLine = line
+	}
+	return oracleDecl{
+		File:      filePath,
+		Owner:     d.Owner,
+		Name:      d.Name,
+		Kind:      d.Kind,
+		Line:      line,
+		Character: char,
+		EndLine:   endLine,
+	}
+}
+
+func declTypeQuerySite(idx *resIndex, fc *fileResolveCtx, src []byte, d conformance.Declaration, dm declNodeMeta, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (holdsSite, string, string) {
+	var site holdsSite
+	method := oracleMethodDefinition
+	switch d.Kind {
+	case declKindField:
+		if dm.typeNode != nil {
+			idx.resolveOwnType(fc, dm.modPath, dm.typeNode, selfSym, bounds, nil, false, map[typeKey]bool{}, &site)
+			if site.src == nil {
+				site = holdsSite{file: fc.file, src: src, offset: typeLeafOffset(dm.typeNode, fc.pf.lang)}
+			}
+			if isSelfSite(site) {
+				method = oracleMethodTypeDefinition
+			}
+			return site, "field_type", method
+		}
+	case declKindFunc, declKindMethod:
+		if dm.returnNode != nil {
+			idx.resolveOwnType(fc, dm.modPath, dm.returnNode, selfSym, bounds, nil, true, map[typeKey]bool{}, &site)
+			if site.src == nil {
+				site = holdsSite{file: fc.file, src: src, offset: typeLeafOffset(dm.returnNode, fc.pf.lang)}
+			}
+			if isSelfSite(site) {
+				method = oracleMethodTypeDefinition
+			}
+			return site, "return_type", method
+		}
+	}
+	off := uint32(0)
+	if dm.node != nil {
+		off = dm.node.StartByte()
+	}
+	return holdsSite{file: fc.file, src: src, offset: off}, "type", method
+}
+
+func isSelfSite(site holdsSite) bool {
+	if site.src == nil || int(site.offset) >= len(site.src) {
+		return false
+	}
+	rest := site.src[site.offset:]
+	if len(rest) < len(kwSelfType) || string(rest[:len(kwSelfType)]) != kwSelfType {
+		return false
+	}
+	if len(rest) == len(kwSelfType) {
+		return true
+	}
+	b := rest[len(kwSelfType)]
+	return !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_')
 }
 
 func countOracleReferences(facts map[string]conformance.LanguageFacts) int {
@@ -190,6 +280,9 @@ func countOracleReferences(facts map[string]conformance.LanguageFacts) int {
 			}
 		}
 		for _, d := range f.Declarations {
+			if !d.Type.IsZero() {
+				total++
+			}
 			total += len(d.Holds)
 		}
 	}
@@ -235,7 +328,7 @@ func offsetToLineChar(src []byte, offset uint32) (int, int) {
 }
 
 func callTargetNode(callNode *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
-	fn := unwrapCallFunction(callNode.ChildByFieldName("function", lang), lang)
+	fn := unwrapCallFunction(callNode.ChildByFieldName(fieldFunction, lang), lang)
 	if fn == nil {
 		return callNode
 	}
@@ -243,7 +336,7 @@ func callTargetNode(callNode *gotreesitter.Node, lang *gotreesitter.Language) *g
 	case nodeIdentifier:
 		return fn
 	case nodeFieldExpression:
-		if field := fn.ChildByFieldName("field", lang); field != nil {
+		if field := fn.ChildByFieldName(fieldField, lang); field != nil {
 			return field
 		}
 	case nodeScopedIdentifier:
@@ -258,47 +351,47 @@ func callTargetOffset(callNode *gotreesitter.Node, lang *gotreesitter.Language) 
 	return callTargetNode(callNode, lang).StartByte()
 }
 
-func callReceiverOffset(callNode *gotreesitter.Node, lang *gotreesitter.Language) uint32 {
-	fn := unwrapCallFunction(callNode.ChildByFieldName("function", lang), lang)
+func callReceiverOffset(callNode *gotreesitter.Node, lang *gotreesitter.Language, src []byte) uint32 {
+	fn := unwrapCallFunction(callNode.ChildByFieldName(fieldFunction, lang), lang)
 	if fn == nil {
 		return callNode.StartByte()
 	}
-	recv := fn.ChildByFieldName("value", lang)
+	recv := fn.ChildByFieldName(fieldValue, lang)
 	if recv == nil {
 		return fn.StartByte()
 	}
-	site := receiverSiteNode(recv, lang)
+	site := receiverSiteNode(recv, lang, src)
 	if site == nil {
 		return recv.StartByte()
 	}
 	return site.StartByte()
 }
 
-func receiverSiteNode(n *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+func receiverSiteNode(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) *gotreesitter.Node {
 	for n != nil {
 		switch n.Type(lang) {
-		case "parenthesized_expression":
+		case nodeParenExpr:
 			if n.NamedChildCount() == 1 {
 				n = n.NamedChild(0)
 				continue
 			}
-		case "reference_expression":
-			if val := n.ChildByFieldName("value", lang); val != nil {
+		case nodeRefExpr:
+			if val := n.ChildByFieldName(fieldValue, lang); val != nil {
 				n = val
 				continue
 			}
-		case "unary_expression":
-			if n.NamedChildCount() > 0 {
+		case nodeUnaryExpr:
+			if n.ChildCount() > 0 && n.Child(0).Text(src) == "*" && n.NamedChildCount() > 0 {
 				n = n.NamedChild(n.NamedChildCount() - 1)
 				continue
 			}
-		case "try_expression", "await_expression":
+		case nodeTryExpr, nodeAwaitExpr, nodeIndexExpr:
 			if n.NamedChildCount() > 0 {
 				n = n.NamedChild(0)
 				continue
 			}
 		case nodeFieldExpression:
-			if field := n.ChildByFieldName("field", lang); field != nil {
+			if field := n.ChildByFieldName(fieldField, lang); field != nil {
 				return field
 			}
 		case nodeCallExpression:
@@ -309,106 +402,30 @@ func receiverSiteNode(n *gotreesitter.Node, lang *gotreesitter.Language) *gotree
 	return nil
 }
 
-func fieldBoundsForOracle(idx *resIndex, fc *fileResolveCtx, modPath, owner string) (*resolvedSymbol, map[string][]boundTarget) {
-	if owner == "" {
+func declBoundsForOracle(idx *resIndex, fc *fileResolveCtx, d conformance.Declaration, dm declNodeMeta) (*resolvedSymbol, map[string][]boundTarget) {
+	switch d.Kind {
+	case declKindField:
+		if d.Owner == "" {
+			return nil, nil
+		}
+		ownerItem, ownerFound := fc.typeItemsByScope[dm.modPath][d.Owner]
+		if !ownerFound {
+			return nil, nil
+		}
+		it := fc.df.items[ownerItem.itemIdx]
+		sCopy := ownerItem
+		return &sCopy, collectBounds(fc, it.modPath, it.typeParams, it.whereNode, idx)
+	case declKindFunc, declKindMethod:
+		return idx.callableSelfSymbol(fc, dm), idx.callableBounds(fc, dm)
+	default:
 		return nil, nil
 	}
-	ownerItem, ownerFound := fc.itemsByScope[modPath][owner]
-	if !ownerFound {
-		return nil, nil
-	}
-	it := fc.df.items[ownerItem.itemIdx]
-	sCopy := ownerItem
-	return &sCopy, collectBounds(fc, it.modPath, it.typeParams, it.whereNode, idx)
 }
 
 func collectHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) []holdsSite {
 	var out []holdsSite
-	seen := map[typeKey]bool{}
-	walkHoldsSites(idx, fc, modPath, tn, selfSym, bounds, seen, &out)
+	idx.walkHolds(fc, modPath, tn, selfSym, bounds, map[typeKey]bool{}, nil, &out)
 	return out
-}
-
-func walkHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, seen map[typeKey]bool, out *[]holdsSite) {
-	if tn == nil {
-		return
-	}
-	lang := fc.pf.lang
-	switch tn.Type(lang) {
-	case nodeRefType, nodePtrType, nodeParenType:
-		inner := tn.ChildByFieldName(nodeType, lang)
-		if inner == nil && tn.NamedChildCount() > 0 {
-			inner = tn.NamedChild(tn.NamedChildCount() - 1)
-		}
-		walkHoldsSites(idx, fc, modPath, inner, selfSym, bounds, seen, out)
-	case nodeDynType, nodeAbsType:
-		tr := tn.ChildByFieldName(nodeTrait, lang)
-		if tr == nil && tn.NamedChildCount() > 0 {
-			tr = tn.NamedChild(0)
-		}
-		walkHoldsSites(idx, fc, modPath, tr, selfSym, bounds, seen, out)
-	case nodeBoundedType:
-		for i := 0; i < tn.NamedChildCount(); i++ {
-			c := tn.NamedChild(i)
-			if c.Type(lang) == nodeLifetime {
-				continue
-			}
-			walkHoldsSites(idx, fc, modPath, c, selfSym, bounds, seen, out)
-		}
-	case nodeFuncType, nodeUnitType:
-		return
-	case nodeArrayType:
-		walkHoldsSites(idx, fc, modPath, tn.ChildByFieldName("element", lang), selfSym, bounds, seen, out)
-	case nodeTupleType:
-		for i := 0; i < tn.NamedChildCount(); i++ {
-			walkHoldsSites(idx, fc, modPath, tn.NamedChild(i), selfSym, bounds, seen, out)
-		}
-	case nodeGenericType:
-		base := tn.ChildByFieldName(nodeType, lang)
-		if fnLikeTrait(baseTypeIdent(base, lang, fc.pf.src)) {
-			return
-		}
-		baseName, isStd := idx.isProvenStdGeneric(fc, modPath, base)
-		if !isStd || (!transparentWrappers[baseName] && baseName != typeResultName) {
-			offset := tn.StartByte()
-			if base != nil {
-				offset = typeLeafOffset(base, lang)
-			}
-			*out = append(*out, holdsSite{file: fc.file, src: fc.pf.src, offset: offset})
-		}
-		if args := tn.ChildByFieldName(nodeTypeArgs, lang); args != nil {
-			for i := 0; i < args.NamedChildCount(); i++ {
-				arg := args.NamedChild(i)
-				if arg.Type(lang) == nodeLifetime || arg.Type(lang) == nodeTypeBinding {
-					continue
-				}
-				walkHoldsSites(idx, fc, modPath, arg, selfSym, bounds, seen, out)
-			}
-		}
-	default:
-		*out = append(*out, holdsSite{file: fc.file, src: fc.pf.src, offset: typeLeafOffset(tn, lang)})
-		_, sym := idx.resolveNamedTypeNode(fc, modPath, tn, selfSym, bounds)
-		if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
-			walkHoldsSites(idx, targetFC, aliasMod, aliasNode, nil, nil, seen, out)
-		}
-	}
-}
-
-func typeLeafOffset(tn *gotreesitter.Node, lang *gotreesitter.Language) uint32 {
-	for tn != nil {
-		switch tn.Type(lang) {
-		case nodeScopedTypeIdentifier, nodeScopedIdentifier:
-			if nm := tn.ChildByFieldName(nodeName, lang); nm != nil {
-				return nm.StartByte()
-			}
-			return tn.StartByte()
-		case nodeGenericType:
-			tn = tn.ChildByFieldName(nodeType, lang)
-		default:
-			return tn.StartByte()
-		}
-	}
-	return 0
 }
 
 func oracleFiles(t testing.TB, root string) []conformance.ObservedFile {

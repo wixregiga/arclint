@@ -49,6 +49,14 @@ impl RegistrationInvitation {
         }
     }
 
+    /// Reports whether two invitations are ever available at the same instant.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        match (self.window, other.window) {
+            (Some((s1, e1)), Some((s2, e2))) => s1 <= e2 && s2 <= e1,
+            _ => true,
+        }
+    }
+
     /// Reports whether the invitation matches `identifier` by id or description.
     pub fn is_identified_by(&self, identifier: &str) -> bool {
         self.invitation_id == identifier || self.description == identifier

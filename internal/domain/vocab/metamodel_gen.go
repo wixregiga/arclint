@@ -1006,7 +1006,7 @@ func ddd() MetaModel {
 							Facts:       []string{"file_tree", "declarations", "calls"},
 							Languages:   Languages{All: true},
 							Severity:    severityError,
-							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws is not seen"},
+							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws, or a Rust &mut self method returning (), is not seen"},
 						},
 					},
 					{

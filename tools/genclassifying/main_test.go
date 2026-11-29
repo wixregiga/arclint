@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
@@ -137,5 +138,28 @@ func TestSentenceCase(t *testing.T) {
 		if got := sentenceCase(in); got != want {
 			t.Errorf("sentenceCase(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestReadExampleDomainRejectsRustModelDrift(t *testing.T) {
+	goData, err := os.ReadFile(repoRoot + "/" + exampleDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsData, err := os.ReadFile(repoRoot + "/" + rsExample + domainFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drifted := strings.Replace(string(rsData), "TenantProvisioningService", "DriftedService", 1)
+	if drifted == string(rsData) {
+		t.Fatal("failed to construct drifted Rust domain fixture")
+	}
+	fakeRepo := fstest.MapFS{
+		exampleDomain:          {Data: goData},
+		tsExample + domainFile: {Data: goData},
+		rsExample + domainFile: {Data: []byte(drifted)},
+	}
+	if _, err := readExampleDomain(fakeRepo); err == nil {
+		t.Fatal("readExampleDomain accepted drifted Rust domain model")
 	}
 }

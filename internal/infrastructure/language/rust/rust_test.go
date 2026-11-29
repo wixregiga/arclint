@@ -583,3 +583,512 @@ pub fn type_param_shadows<serde_json: Iterator>(_: serde_json::Item) {}
 		t.Errorf("src/types_still_shadow.rs Imports = %+v, want empty (mod and type_param still shadow)", typesShadow.Imports)
 	}
 }
+
+func TestImportAliasesExpandedBeforeQualifiedPathSuppression(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "orders"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod infra;
+pub mod std_alias;
+pub mod chained;
+pub mod reexport_item;
+pub mod self_alias;
+pub mod extern_alias;
+pub mod extern_self_alias;
+pub mod crate_alias;
+pub mod rebind;
+pub mod shadowed_outer;
+pub mod shadowed_inner;
+pub mod direct_no_dup;
+`,
+		"src/infra.rs": `pub fn save() {}
+`,
+		"src/std_alias.rs": `use std as sys;
+
+pub fn load() {
+    let _ = sys::fs::read_to_string("x");
+}
+`,
+		"src/chained.rs": `use std as a;
+use a::fs as f;
+
+pub fn load() {
+    let _ = f::read_to_string("x");
+}
+`,
+		"src/reexport_item.rs": `use std as sys;
+use sys::fs::read_to_string;
+
+pub fn load() {
+    let _ = read_to_string("x");
+}
+`,
+		"src/self_alias.rs": `use std as sys;
+use self::sys::net as n;
+
+pub fn connect() {
+    let _ = n::TcpStream::connect("127.0.0.1:1");
+}
+`,
+		"src/extern_alias.rs": `extern crate std as sys;
+
+pub fn run() {
+    let _ = sys::process::Command::new("ls");
+}
+`,
+		"src/extern_self_alias.rs": `extern crate self as root_crate;
+
+pub fn save() {
+    root_crate::infra::save();
+}
+`,
+		"src/crate_alias.rs": `use crate as root;
+
+pub fn save() {
+    root::infra::save();
+}
+`,
+		"src/rebind.rs": `use std as sys;
+
+pub fn rebind() {
+    use sys::fs as sys;
+    let _ = sys::read_to_string("x");
+}
+`,
+		"src/shadowed_outer.rs": `use std as sys;
+
+pub fn mod_shadows() {
+    mod sys {
+        pub fn read_to_string(_: &str) {}
+    }
+    sys::read_to_string("x");
+}
+
+pub fn struct_shadows() {
+    struct sys;
+    impl sys {
+        fn read_to_string(_: &str) {}
+    }
+    sys::read_to_string("x");
+}
+`,
+		"src/shadowed_inner.rs": `pub struct sys;
+
+pub fn inner_alias() {
+    use std as sys;
+    let _ = sys::fs::read_to_string("x");
+}
+`,
+		"src/direct_no_dup.rs": `use std::fs;
+use crate::infra;
+
+pub fn save() {
+    let _ = fs::read_to_string("x");
+    infra::save();
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	hasImport := func(rel string, class conformance.ImportClass, path, targetFile string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && imp.Path == path && (targetFile == "" || imp.TargetFile == targetFile) {
+				return true
+			}
+		}
+		return false
+	}
+	countImports := func(rel string, class conformance.ImportClass, path, targetFile string) int {
+		n := 0
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && imp.Path == path && (targetFile == "" || imp.TargetFile == targetFile) {
+				n++
+			}
+		}
+		return n
+	}
+
+	if !hasImport("src/std_alias.rs", conformance.ImportStdlib, "std::fs::read_to_string", "") {
+		t.Errorf("src/std_alias.rs Imports = %+v, want std::fs::read_to_string", facts["src/std_alias.rs"].Imports)
+	}
+	if n := countImports("src/chained.rs", conformance.ImportStdlib, "std::fs", ""); n != 1 {
+		t.Errorf("src/chained.rs std::fs count = %d, want 1; imports = %+v", n, facts["src/chained.rs"].Imports)
+	}
+	if hasImport("src/chained.rs", conformance.ImportStdlib, "std::fs::read_to_string", "") {
+		t.Errorf("src/chained.rs unexpectedly duplicated std::fs::read_to_string: %+v", facts["src/chained.rs"].Imports)
+	}
+	if !hasImport("src/reexport_item.rs", conformance.ImportStdlib, "std::fs::read_to_string", "") {
+		t.Errorf("src/reexport_item.rs Imports = %+v, want std::fs::read_to_string", facts["src/reexport_item.rs"].Imports)
+	}
+	if !hasImport("src/self_alias.rs", conformance.ImportStdlib, "std::net", "") {
+		t.Errorf("src/self_alias.rs Imports = %+v, want std::net", facts["src/self_alias.rs"].Imports)
+	}
+	if !hasImport("src/extern_alias.rs", conformance.ImportStdlib, "std::process", "") {
+		t.Errorf("src/extern_alias.rs Imports = %+v, want std::process", facts["src/extern_alias.rs"].Imports)
+	}
+	if !hasImport("src/extern_self_alias.rs", conformance.ImportInternal, "crate::infra::save", "src/infra.rs") {
+		t.Errorf("src/extern_self_alias.rs Imports = %+v, want TargetFile src/infra.rs", facts["src/extern_self_alias.rs"].Imports)
+	}
+	if !hasImport("src/crate_alias.rs", conformance.ImportInternal, "crate::infra::save", "src/infra.rs") {
+		t.Errorf("src/crate_alias.rs Imports = %+v, want TargetFile src/infra.rs", facts["src/crate_alias.rs"].Imports)
+	}
+	if !hasImport("src/rebind.rs", conformance.ImportStdlib, "std::fs", "") {
+		t.Errorf("src/rebind.rs Imports = %+v, want std::fs", facts["src/rebind.rs"].Imports)
+	}
+	if len(facts["src/shadowed_outer.rs"].Imports) != 1 || facts["src/shadowed_outer.rs"].Imports[0].Path != "std" {
+		t.Errorf("src/shadowed_outer.rs Imports = %+v, want only [std]", facts["src/shadowed_outer.rs"].Imports)
+	}
+	if !hasImport("src/shadowed_inner.rs", conformance.ImportStdlib, "std::fs::read_to_string", "") {
+		t.Errorf("src/shadowed_inner.rs Imports = %+v, want std::fs::read_to_string", facts["src/shadowed_inner.rs"].Imports)
+	}
+	if n := countImports("src/direct_no_dup.rs", conformance.ImportStdlib, "std::fs", ""); n != 1 {
+		t.Errorf("src/direct_no_dup.rs std::fs count = %d, want 1; imports = %+v", n, facts["src/direct_no_dup.rs"].Imports)
+	}
+	if len(facts["src/direct_no_dup.rs"].Imports) != 2 || countImports("src/direct_no_dup.rs", conformance.ImportInternal, "crate::infra", "src/infra.rs") != 1 {
+		t.Errorf("src/direct_no_dup.rs Imports = %+v, want exactly [std::fs, src/infra.rs]", facts["src/direct_no_dup.rs"].Imports)
+	}
+}
+
+func TestImportAliasEdgeCasesAndStdlibGlob(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "aliases"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod infra;
+pub mod caller_scope;
+pub mod self_in_fn;
+pub mod grouped;
+pub mod raw_ident;
+pub mod deep_chain;
+pub mod stdlib_glob;
+`,
+		"src/infra.rs": `pub fn save() {}
+`,
+		"src/caller_scope.rs": `use std as sys;
+
+pub fn f() {
+    use core as std;
+    let _ = sys::fs::read_dir(".");
+    let _ = std::option::Option::<i32>::None;
+}
+`,
+		"src/self_in_fn.rs": `use std as sys;
+
+pub fn f() {
+    let _ = self::sys::fs::read_dir(".");
+}
+`,
+		"src/grouped.rs": `use {crate as root, root::infra as db};
+
+pub fn run() {
+    db::save();
+}
+`,
+		"src/raw_ident.rs": `use std as r#sys;
+
+pub fn run() {
+    let _ = sys::fs::read_dir(".");
+}
+`,
+		"src/deep_chain.rs": `use std as a;
+use a as b;
+use b as c;
+use c as d;
+use d as e;
+use e as f;
+use f as g;
+use g as h;
+use h as i;
+use i as j;
+
+pub fn run() {
+    let _ = j::fs::read_dir(".");
+}
+`,
+		"src/stdlib_glob.rs": `use std::*;
+
+pub fn run() {
+    let _ = fs::read("x");
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && imp.Path == path && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !has("src/caller_scope.rs", conformance.ImportStdlib, "std::fs::read_dir", "") {
+		t.Errorf("caller_scope.rs missing std::fs::read_dir; got %+v", facts["src/caller_scope.rs"].Imports)
+	}
+	if has("src/caller_scope.rs", conformance.ImportStdlib, "core::fs::read_dir", "") {
+		t.Errorf("caller_scope.rs falsely expanded sys via local core alias: %+v", facts["src/caller_scope.rs"].Imports)
+	}
+	if !has("src/self_in_fn.rs", conformance.ImportStdlib, "std::fs::read_dir", "") {
+		t.Errorf("self_in_fn.rs missing std::fs::read_dir; got %+v", facts["src/self_in_fn.rs"].Imports)
+	}
+	if !has("src/grouped.rs", conformance.ImportInternal, "crate::infra", "src/infra.rs") {
+		t.Errorf("grouped.rs missing TargetFile src/infra.rs; got %+v", facts["src/grouped.rs"].Imports)
+	}
+	if !has("src/raw_ident.rs", conformance.ImportStdlib, "std::fs::read_dir", "") {
+		t.Errorf("raw_ident.rs missing std::fs::read_dir; got %+v", facts["src/raw_ident.rs"].Imports)
+	}
+	if !has("src/deep_chain.rs", conformance.ImportStdlib, "std::fs::read_dir", "") {
+		t.Errorf("deep_chain.rs missing std::fs::read_dir; got %+v", facts["src/deep_chain.rs"].Imports)
+	}
+	if !has("src/stdlib_glob.rs", conformance.ImportStdlib, "std::fs::read", "") {
+		t.Errorf("stdlib_glob.rs missing std::fs::read; got %+v", facts["src/stdlib_glob.rs"].Imports)
+	}
+}
+
+func TestCargoTargetsReexportsAndCfgTestMod(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[workspace]
+members = ["crates/app"]
+
+[workspace.dependencies]
+leaf = { path = "crates/leaf" }
+shared_ws = { path = "crates/shared_ws" }
+same = "0.1"
+
+[package]
+name = "root_pkg"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+backend = { path = "crates/backend" }
+test = { path = "crates/local_test" }
+shared_ws.workspace = true
+same.workspace = true
+mid = { path = "crates/mid" }
+`,
+		"crates/backend/Cargo.toml": `[package]
+name = "backend"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "actual_lib"
+`,
+		"crates/backend/src/lib.rs":    "pub fn save() {}\n",
+		"crates/local_test/Cargo.toml": "[package]\nname = \"local_test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"crates/local_test/src/lib.rs": "pub fn ping() {}\n",
+		"crates/shared_ws/Cargo.toml":  "[package]\nname = \"shared_ws\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"crates/shared_ws/src/lib.rs":  "pub fn emit() {}\n",
+		"crates/mid/Cargo.toml":        "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nleaf.workspace = true\n",
+		"crates/mid/src/lib.rs":        "pub fn run() { leaf::done(); }\n",
+		"crates/leaf/Cargo.toml":       "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"crates/leaf/src/lib.rs":       "pub fn done() {}\n",
+		"crates/app/Cargo.toml":        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"crates/app/src/lib.rs":        "pub fn helper() {}\n",
+		"src/lib.rs": `pub mod empty;
+pub mod real_backend;
+pub mod facade;
+pub mod common;
+pub mod sub;
+pub mod service;
+pub mod r#rawmod;
+pub mod std_fac;
+pub mod consumer;
+#[path = "lib_dual.rs"]
+pub mod dual;
+#[cfg(test)]
+mod tests;
+
+pub fn root_call() {
+    actual_lib::save();
+    test::ping();
+    shared_ws::emit();
+}
+`,
+		"src/main.rs":                  "pub mod common;\n#[path = \"bin_dual.rs\"]\npub mod dual;\nfn main() {}\n",
+		"src/lib_dual.rs":              "pub fn hit() {}\n",
+		"src/bin_dual.rs":              "pub fn hit() {}\n",
+		"src/common.rs":                "pub fn both() { crate::dual::hit(); }\n",
+		"src/empty.rs":                 "pub fn other() {}\n",
+		"src/real_backend/mod.rs":      "pub mod impls;\npub fn save() {}\n",
+		"src/real_backend/impls.rs":    "pub fn save() {}\n",
+		"src/facade.rs":                "pub use crate::empty::*;\npub use crate::real_backend::*;\n",
+		"src/sub/mod.rs":               "mod same;\nuse same::save;\npub fn call() { save(); }\n",
+		"src/sub/same.rs":              "pub fn save() {}\n",
+		"src/service.rs":               "mod inline {\n    #[path = \"actual.rs\"]\n    pub mod inner;\n}\npub mod inline_extern {\n    extern crate core as std;\n    pub fn k() { let _ = std::mem::size_of::<i32>(); }\n}\npub fn prod() { let _ = std::fs::read(\"x\"); }\n",
+		"src/service/inline/actual.rs": "pub fn ok() {}\n",
+		"src/rawmod.rs":                "pub fn raw() {}\n",
+		"src/std_fac.rs":               "pub use std::fs;\n",
+		"src/tests.rs":                 "use std::fs;\n#[test]\nfn t() { let _ = fs::read_to_string(\"a\"); }\n",
+		"examples/demo.rs":             "pub fn ex() { crate::empty::other(); }\n",
+		"src/consumer.rs":              "use crate::facade::*;\npub fn use_reexport() {\n    crate::facade::save();\n    impls::save();\n    crate::std_fac::fs::read_to_string(\"x\");\n}\n",
+	})
+	facts := produce(t, root, files)
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !has("src/lib.rs", conformance.ImportInternal, "", "crates/backend/src/lib.rs") {
+		t.Errorf("missing [lib] name actual_lib -> crates/backend/src/lib.rs: %+v", facts["src/lib.rs"].Imports)
+	}
+	if !has("src/lib.rs", conformance.ImportInternal, "", "crates/local_test/src/lib.rs") {
+		t.Errorf("missing local `test` dep -> crates/local_test/src/lib.rs: %+v", facts["src/lib.rs"].Imports)
+	}
+	if !has("src/lib.rs", conformance.ImportInternal, "", "crates/shared_ws/src/lib.rs") {
+		t.Errorf("root workspace dep.workspace=true failed: %+v", facts["src/lib.rs"].Imports)
+	}
+	if !has("src/lib.rs", conformance.ImportInternal, "rawmod", "src/rawmod.rs") {
+		t.Errorf("mod r#rawmod failed: %+v", facts["src/lib.rs"].Imports)
+	}
+	if !has("crates/mid/src/lib.rs", conformance.ImportInternal, "", "crates/leaf/src/lib.rs") {
+		t.Errorf("implicit workspace member leaf.workspace=true failed: %+v", facts["crates/mid/src/lib.rs"].Imports)
+	}
+	if !has("src/common.rs", conformance.ImportInternal, "", "src/lib_dual.rs") || !has("src/common.rs", conformance.ImportInternal, "", "src/bin_dual.rs") {
+		t.Errorf("shared common.rs missing lib or bin edge: %+v", facts["src/common.rs"].Imports)
+	}
+	if !has("src/sub/mod.rs", conformance.ImportInternal, "", "src/sub/same.rs") {
+		t.Errorf("local mod same lost to dep same: %+v", facts["src/sub/mod.rs"].Imports)
+	}
+	if !has("src/service.rs", conformance.ImportInternal, "", "src/service/inline/actual.rs") {
+		t.Errorf("inline #[path] failed: %+v", facts["src/service.rs"].Imports)
+	}
+	if !has("src/service.rs", conformance.ImportStdlib, "std::fs::read", "") {
+		t.Errorf("inline extern crate corrupted outer std::fs: %+v", facts["src/service.rs"].Imports)
+	}
+	if has("examples/demo.rs", conformance.ImportInternal, "", "src/empty.rs") {
+		t.Errorf("examples/demo.rs resolved crate:: to lib.rs tree: %+v", facts["examples/demo.rs"].Imports)
+	}
+	if !has("src/consumer.rs", conformance.ImportInternal, "crate::facade::save", "src/real_backend/mod.rs") {
+		t.Errorf("glob re-export crate::facade::save missed src/real_backend/mod.rs: %+v", facts["src/consumer.rs"].Imports)
+	}
+	if !has("src/consumer.rs", conformance.ImportInternal, "impls::save", "src/real_backend/impls.rs") {
+		t.Errorf("use crate::facade::*; impls::save missed src/real_backend/impls.rs: %+v", facts["src/consumer.rs"].Imports)
+	}
+	if !has("src/consumer.rs", conformance.ImportStdlib, "std::fs::read_to_string", "") {
+		t.Errorf("pub use std::fs facade missed std::fs::read_to_string: %+v", facts["src/consumer.rs"].Imports)
+	}
+	if len(facts["src/tests.rs"].Imports) != 0 {
+		t.Errorf("#[cfg(test)] mod tests leaked src/tests.rs Imports = %+v", facts["src/tests.rs"].Imports)
+	}
+	testsFacts, err := NewProducer().Facts(root, files, []rule.Fact{rule.FactDeclarations})
+	if err != nil {
+		t.Fatalf("Facts decls: %v", err)
+	}
+	if len(testsFacts["src/tests.rs"].DeclaredTests) != 1 || testsFacts["src/tests.rs"].DeclaredTests[0].Name != "t" {
+		t.Errorf("src/tests.rs DeclaredTests = %+v, want [t]", testsFacts["src/tests.rs"].DeclaredTests)
+	}
+}
+
+func TestModPathAttributesRawEscapedAndOpaque(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": "[package]\nname = \"pathmod\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": "pub mod domain;\n",
+		"src/domain/mod.rs": `pub mod caller;
+#[path = r"../io.rs"]
+pub mod backend;
+#[path = r#"../raw_hash.rs"#]
+pub mod raw_hash;
+#[path = "\x2e./escaped.rs"]
+pub mod escaped;
+#[path = concat!("../", "io.rs")]
+pub mod macro_mod;
+#[cfg_attr(all(), path = "../cond_io.rs")]
+pub mod cond_backend;
+#[cfg_attr(unix, path = "../unix.rs")]
+pub mod plat;
+#[path = "missing_file.rs"]
+pub mod missing_mod;
+`,
+		"src/domain/caller.rs": `pub fn touch() {
+    super::backend::write();
+    super::cond_backend::write();
+    super::plat::read_plat();
+    super::macro_mod::decoy();
+    super::missing_mod::decoy();
+}
+`,
+		"src/io.rs":                  "pub fn write() {}\n",
+		"src/cond_io.rs":             "pub fn write() {}\n",
+		"src/unix.rs":                "pub fn read_plat() {}\n",
+		"src/raw_hash.rs":            "pub fn hash() {}\n",
+		"src/escaped.rs":             "pub fn esc() {}\n",
+		"src/domain/backend.rs":      "pub fn decoy() {}\n",
+		"src/domain/cond_backend.rs": "pub fn decoy() {}\n",
+		"src/domain/plat.rs":         "pub fn decoy() {}\n",
+		"src/domain/raw_hash.rs":     "pub fn decoy() {}\n",
+		"src/domain/escaped.rs":      "pub fn decoy() {}\n",
+		"src/domain/macro_mod.rs":    "pub fn decoy() {}\n",
+		"src/domain/missing_mod.rs":  "pub fn decoy() {}\n",
+	})
+	facts := produce(t, root, files)
+
+	has := func(file, path, tf string) bool {
+		for _, imp := range facts[file].Imports {
+			if imp.Class == conformance.ImportInternal && imp.Path == path && imp.TargetFile == tf {
+				return true
+			}
+		}
+		return false
+	}
+	if !has("src/domain/mod.rs", "backend", "src/io.rs") || has("src/domain/mod.rs", "backend", "src/domain/backend.rs") {
+		t.Errorf("r\"../io.rs\" mod attribute wrong: %+v", facts["src/domain/mod.rs"].Imports)
+	}
+	if !has("src/domain/mod.rs", "cond_backend", "src/cond_io.rs") || has("src/domain/mod.rs", "cond_backend", "src/domain/cond_backend.rs") {
+		t.Errorf("#[cfg_attr(all(), path = ...)] mod attribute wrong: %+v", facts["src/domain/mod.rs"].Imports)
+	}
+	if !has("src/domain/mod.rs", "plat", "src/unix.rs") {
+		t.Errorf("#[cfg_attr(unix, path = ...)] missing src/unix.rs: %+v", facts["src/domain/mod.rs"].Imports)
+	}
+	if !has("src/domain/caller.rs", "super::backend::write", "src/io.rs") || has("src/domain/caller.rs", "super::backend::write", "src/domain/backend.rs") {
+		t.Errorf("super::backend::write call escaped via decoy: %+v", facts["src/domain/caller.rs"].Imports)
+	}
+	if !has("src/domain/caller.rs", "super::cond_backend::write", "src/cond_io.rs") || has("src/domain/caller.rs", "super::cond_backend::write", "src/domain/cond_backend.rs") {
+		t.Errorf("super::cond_backend::write call escaped via decoy: %+v", facts["src/domain/caller.rs"].Imports)
+	}
+	if !has("src/domain/caller.rs", "super::plat::read_plat", "src/unix.rs") {
+		t.Errorf("super::plat::read_plat missed src/unix.rs: %+v", facts["src/domain/caller.rs"].Imports)
+	}
+	if has("src/domain/mod.rs", "macro_mod", "src/domain/macro_mod.rs") || has("src/domain/caller.rs", "super::macro_mod::decoy", "src/domain/macro_mod.rs") {
+		t.Errorf("opaque #[path = concat!(...)] fell back to decoy: mod=%+v caller=%+v", facts["src/domain/mod.rs"].Imports, facts["src/domain/caller.rs"].Imports)
+	}
+	if has("src/domain/mod.rs", "missing_mod", "src/domain/missing_mod.rs") || has("src/domain/caller.rs", "super::missing_mod::decoy", "src/domain/missing_mod.rs") {
+		t.Errorf("missing literal #[path] fell back to decoy: mod=%+v caller=%+v", facts["src/domain/mod.rs"].Imports, facts["src/domain/caller.rs"].Imports)
+	}
+	if !has("src/domain/mod.rs", "raw_hash", "src/raw_hash.rs") || has("src/domain/mod.rs", "raw_hash", "src/domain/raw_hash.rs") {
+		t.Errorf("r#\"../raw_hash.rs\"# mod attribute wrong: %+v", facts["src/domain/mod.rs"].Imports)
+	}
+	if !has("src/domain/mod.rs", "escaped", "src/escaped.rs") || has("src/domain/mod.rs", "escaped", "src/domain/escaped.rs") {
+		t.Errorf("escaped mod attribute wrong: %+v", facts["src/domain/mod.rs"].Imports)
+	}
+
+	// Rust 2015 crate without explicit edition resolves leading `::dep::call()` internally.
+	ed2015Root, ed2015Files := writeFiles(t, map[string]string{
+		"Cargo.toml":    "[package]\nname = \"legacy2015\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":    "pub mod dep;\npub mod caller;\n",
+		"src/dep.rs":    "pub fn call() {}\n",
+		"src/caller.rs": "pub fn run() { ::dep::call(); }\n",
+	})
+	ed2015Facts := produce(t, ed2015Root, ed2015Files)
+	found2015 := false
+	for _, imp := range ed2015Facts["src/caller.rs"].Imports {
+		if imp.Class == conformance.ImportInternal && imp.TargetFile == "src/dep.rs" {
+			found2015 = true
+		}
+	}
+	if !found2015 {
+		t.Errorf("Rust 2015 ::dep::call() missed internal dep.rs edge: %+v", ed2015Facts["src/caller.rs"].Imports)
+	}
+}

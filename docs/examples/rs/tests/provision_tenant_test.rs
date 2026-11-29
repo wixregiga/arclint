@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use identityaccess::adapters::memory::{EventLog, InMemoryUnitOfWork, Roles, Tenants, Users};
-use identityaccess::adapters::passwords::{PBKDF2KeyDerivation, SystemRandom};
+use identityaccess::adapters::passwords::{DemoKeyDerivation, SystemRandom};
 use identityaccess::event::SystemClock;
 use identityaccess::provision_tenant::{
     ProvisionTenant, ProvisionTenantError, ProvisionTenantRequest,
@@ -34,7 +34,7 @@ fn new_fixture() -> Fixture {
         users.clone(),
         roles.clone(),
         PasswordGenerator::new(Arc::new(SystemRandom)),
-        Encrypter::new(Arc::new(PBKDF2KeyDerivation)),
+        Encrypter::new(Arc::new(DemoKeyDerivation)),
         Arc::new(SystemClock),
     );
     let use_case = ProvisionTenant::new(service, log.clone(), Arc::new(InMemoryUnitOfWork));
@@ -73,7 +73,7 @@ fn provision_tenant_registers_an_enabled_administrator() {
         .user_of_id(&outcome.administrator_id)
         .expect("administrator stored");
     assert!(admin.is_enabled());
-    let encrypter = Encrypter::new(Arc::new(PBKDF2KeyDerivation));
+    let encrypter = Encrypter::new(Arc::new(DemoKeyDerivation));
     assert!(encrypter.matches(&outcome.initial_password, admin.password()));
 
     let next_password = Password::new("n3w-Str0ng!Pass").expect("valid new password");

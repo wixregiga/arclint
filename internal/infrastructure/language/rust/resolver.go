@@ -8,24 +8,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/wixregiga/arclint/internal/domain/conformance"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
-
-type rawDep struct {
-	pkg       string
-	depPath   string
-	workspace bool
-}
-
-type workspaceInfo struct {
-	dir     string
-	members []rule.Glob
-	exclude []rule.Glob
-	deps    map[string]rawDep
-}
 
 type depTarget struct {
 	internalCrate *crateInfo
@@ -35,16 +20,24 @@ type depTarget struct {
 type reexportTarget struct {
 	target   *targetTree
 	segments []string
-	wildcard bool
+}
+
+type fileModCtx struct {
+	target  *targetTree
+	modPath string
 }
 
 type targetTree struct {
-	crate         *crateInfo
-	rootFile      string
-	modules       map[string]string
-	reexports     map[string]map[string]reexportTarget
-	anonReexports map[string][]reexportTarget
-	wildcards     map[string][]reexportTarget
+	crate           *crateInfo
+	rootFile        string
+	modules         map[string]string
+	fileBaseMod     map[string]string
+	blockedMods     map[string]bool
+	reexports       map[string]map[string]reexportTarget
+	anonReexports   map[string][]reexportTarget
+	wildcards       map[string][]reexportTarget
+	stdlibReexports map[string]map[string][]string
+	stdlibWildcards map[string][][]string
 }
 
 func (t *targetTree) hasModScope(modName string) bool {
@@ -54,34 +47,68 @@ func (t *targetTree) hasModScope(modName string) bool {
 	if _, ok := t.modules[modName]; ok {
 		return true
 	}
-	return len(t.reexports[modName]) > 0 || len(t.anonReexports[modName]) > 0 || len(t.wildcards[modName]) > 0
+	return len(t.reexports[modName]) > 0 ||
+		len(t.anonReexports[modName]) > 0 ||
+		len(t.wildcards[modName]) > 0 ||
+		len(t.stdlibReexports[modName]) > 0 ||
+		len(t.stdlibWildcards[modName]) > 0
 }
 
 func newTargetTree(c *crateInfo, rootFile string) *targetTree {
 	return &targetTree{
-		crate:         c,
-		rootFile:      rootFile,
-		modules:       map[string]string{},
-		reexports:     map[string]map[string]reexportTarget{},
-		anonReexports: map[string][]reexportTarget{},
-		wildcards:     map[string][]reexportTarget{},
+		crate:           c,
+		rootFile:        rootFile,
+		modules:         map[string]string{},
+		fileBaseMod:     map[string]string{},
+		blockedMods:     map[string]bool{},
+		reexports:       map[string]map[string]reexportTarget{},
+		anonReexports:   map[string][]reexportTarget{},
+		wildcards:       map[string][]reexportTarget{},
+		stdlibReexports: map[string]map[string][]string{},
+		stdlibWildcards: map[string][][]string{},
 	}
 }
 
 type crateInfo struct {
 	dir         string
 	packageName string
+	edition     string
 	libIdent    string
 	libRoot     string
 	binRoots    []string
 	deps        map[string]depTarget
 
-	// Separate module trees for the library target (if any) and each binary target
+	// Separate module trees for the library target (if any) and each binary/example/test target
 	// so crate-relative lookups resolve within the originating target's tree.
-	libTarget  *targetTree
-	binTargets []*targetTree
-	fileModule map[string]string
-	fileTarget map[string]*targetTree
+	libTarget    *targetTree
+	binTargets   []*targetTree
+	fileModule   map[string]string
+	fileTarget   map[string]*targetTree
+	fileContexts map[string][]fileModCtx
+}
+
+func (c *crateInfo) isEdition2015() bool {
+	return c != nil && c.edition == "2015"
+}
+
+func (c *crateInfo) isModBlocked(modPath string) bool {
+	if c == nil || modPath == "" {
+		return false
+	}
+	checks := make([]*targetTree, 0, 1+len(c.binTargets))
+	checks = append(checks, c.libTarget)
+	checks = append(checks, c.binTargets...)
+	for _, t := range checks {
+		if t == nil {
+			continue
+		}
+		for blocked := range t.blockedMods {
+			if modPath == blocked || strings.HasPrefix(modPath, blocked+"::") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *crateInfo) targetForFile(file string) *targetTree {
@@ -107,14 +134,39 @@ func (c *crateInfo) libraryTarget() *targetTree {
 	return c.libTarget
 }
 
+func (c *crateInfo) contextsForFile(file string) []fileModCtx {
+	if c == nil {
+		return nil
+	}
+	if ctxs := c.fileContexts[file]; len(ctxs) > 0 {
+		return ctxs
+	}
+	if origin := c.targetForFile(file); origin != nil {
+		return []fileModCtx{{target: origin, modPath: c.fileModule[file]}}
+	}
+	return nil
+}
+
+func (c *crateInfo) isTargetRoot(file string) bool {
+	if c == nil || file == "" {
+		return false
+	}
+	if file == c.libRoot {
+		return true
+	}
+	return containsStr(c.binRoots, file)
+}
+
 type resolver struct {
-	files        map[string]bool
-	parsed       map[string]parsedFile
-	cratesByDir  map[string]*crateInfo
-	crates       []*crateInfo
-	fileCrate    map[string]*crateInfo
-	fileAliases  map[string]map[string]string
-	defaultCrate *crateInfo
+	files            map[string]bool
+	parsed           map[string]parsedFile
+	cratesByDir      map[string]*crateInfo
+	crates           []*crateInfo
+	fileCrate        map[string]*crateInfo
+	fileAliases      map[string]map[string]string
+	reachedProd      map[string]bool
+	cfgTestOnlyFiles map[string]bool
+	defaultCrate     *crateInfo
 }
 
 func normalizeCrateIdent(name string) string {
@@ -123,11 +175,13 @@ func normalizeCrateIdent(name string) string {
 
 func newResolver(root string, files []conformance.ObservedFile, parsed map[string]parsedFile) *resolver {
 	r := &resolver{
-		files:       make(map[string]bool, len(files)),
-		parsed:      parsed,
-		cratesByDir: map[string]*crateInfo{},
-		fileCrate:   map[string]*crateInfo{},
-		fileAliases: map[string]map[string]string{},
+		files:            make(map[string]bool, len(files)),
+		parsed:           parsed,
+		cratesByDir:      map[string]*crateInfo{},
+		fileCrate:        map[string]*crateInfo{},
+		fileAliases:      map[string]map[string]string{},
+		reachedProd:      map[string]bool{},
+		cfgTestOnlyFiles: map[string]bool{},
 	}
 	for _, f := range files {
 		r.files[f.Path] = true
@@ -142,10 +196,6 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 	sort.Strings(manifests)
 
 	var workspaces []*workspaceInfo
-	type pendingCrate struct {
-		crate   *crateInfo
-		rawDeps map[string]rawDep
-	}
 	var pending []*pendingCrate
 
 	for _, mf := range manifests {
@@ -163,10 +213,11 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 		}
 		if doc.hasWorkspace {
 			workspaces = append(workspaces, &workspaceInfo{
-				dir:     dir,
-				members: compileGlobs(doc.wsMembers),
-				exclude: compileGlobs(doc.wsExclude),
-				deps:    doc.wsDeps,
+				dir:        dir,
+				members:    compileGlobs(doc.wsMembers),
+				exclude:    compileGlobs(doc.wsExclude),
+				deps:       doc.wsDeps,
+				pkgEdition: doc.wsPkgEdition,
 			})
 		}
 		if doc.packageName != "" {
@@ -174,19 +225,25 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 			if doc.libName != "" {
 				libIdent = normalizeCrateIdent(doc.libName)
 			}
+			ed := doc.edition
+			if !doc.wsEdition && ed == "" {
+				ed = "2015"
+			}
 			crate := &crateInfo{
-				dir:         dir,
-				packageName: doc.packageName,
-				libIdent:    libIdent,
-				deps:        map[string]depTarget{},
-				fileModule:  map[string]string{},
-				fileTarget:  map[string]*targetTree{},
+				dir:          dir,
+				packageName:  doc.packageName,
+				edition:      ed,
+				libIdent:     libIdent,
+				deps:         map[string]depTarget{},
+				fileModule:   map[string]string{},
+				fileTarget:   map[string]*targetTree{},
+				fileContexts: map[string][]fileModCtx{},
 			}
 			crate.libRoot = r.findLibRoot(dir, doc.libPath)
-			crate.binRoots = r.findBinRoots(dir, doc.binPaths)
+			crate.binRoots = r.findBinRoots(dir, doc.targetPaths)
 			r.cratesByDir[dir] = crate
 			r.crates = append(r.crates, crate)
-			pending = append(pending, &pendingCrate{crate: crate, rawDeps: doc.deps})
+			pending = append(pending, &pendingCrate{crate: crate, rawDeps: doc.deps, wsEdition: doc.wsEdition})
 		}
 	}
 
@@ -199,21 +256,39 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 		return di < dj
 	})
 
+	populateImplicitWorkspaceMembers(workspaces, r.cratesByDir, pending)
+
 	// Resolve crate dependencies (path deps, workspace inheritance, external crates).
 	for _, pc := range pending {
 		ws := enclosingWorkspace(pc.crate.dir, workspaces)
+		if pc.wsEdition {
+			if ws != nil && ws.pkgEdition != "" {
+				pc.crate.edition = ws.pkgEdition
+			} else {
+				pc.crate.edition = "2021"
+			}
+		}
 		for localAlias, rd := range pc.rawDeps {
-			pc.crate.deps[localAlias] = r.resolveDepTarget(pc.crate.dir, localAlias, rd, ws)
+			dt, renamed := r.resolveDepTarget(pc.crate.dir, localAlias, rd, ws)
+			bindKey := localAlias
+			if !renamed && dt.internalCrate != nil &&
+				localAlias == normalizeCrateIdent(dt.internalCrate.packageName) &&
+				dt.internalCrate.libIdent != "" {
+				bindKey = dt.internalCrate.libIdent
+			}
+			pc.crate.deps[bindKey] = dt
 		}
 	}
 
 	// Synthesize an implicit fallback crate if no Cargo.toml exists.
 	r.defaultCrate = &crateInfo{
-		dir:        "",
-		libIdent:   "",
-		deps:       map[string]depTarget{},
-		fileModule: map[string]string{},
-		fileTarget: map[string]*targetTree{},
+		dir:          "",
+		edition:      "2021",
+		libIdent:     "",
+		deps:         map[string]depTarget{},
+		fileModule:   map[string]string{},
+		fileTarget:   map[string]*targetTree{},
+		fileContexts: map[string][]fileModCtx{},
 	}
 	if lib := r.findLibRoot("", ""); lib != "" {
 		r.defaultCrate.libRoot = lib
@@ -230,9 +305,17 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 	}
 
 	for _, c := range r.crates {
-		r.buildModuleTree(c)
+		r.walkCrateTargets(c)
 	}
-	r.buildModuleTree(r.defaultCrate)
+	r.walkCrateTargets(r.defaultCrate)
+
+	r.markCfgTestOnlyFiles()
+
+	for _, c := range r.crates {
+		r.attachFallbackModules(c)
+	}
+	r.attachFallbackModules(r.defaultCrate)
+
 	for _, c := range r.crates {
 		r.collectReexports(c)
 	}
@@ -240,200 +323,40 @@ func newResolver(root string, files []conformance.ObservedFile, parsed map[strin
 	return r
 }
 
-type parsedCargo struct {
-	hasWorkspace bool
-	wsMembers    []string
-	wsExclude    []string
-	wsDeps       map[string]rawDep
-	packageName  string
-	libName      string
-	libPath      string
-	binPaths     []string
-	deps         map[string]rawDep
+func lookupWorkspaceDep(localAlias string, rd rawDep, ws *workspaceInfo) (rawDep, bool) {
+	if !rd.workspace || ws == nil {
+		return rawDep{}, false
+	}
+	lookupKey := localAlias
+	if rd.pkg != "" {
+		lookupKey = normalizeCrateIdent(rd.pkg)
+	}
+	wsDep, ok := ws.deps[lookupKey]
+	return wsDep, ok
 }
 
-func parseCargoTOML(data []byte) (parsedCargo, bool) {
-	var raw map[string]any
-	if err := toml.Unmarshal(data, &raw); err != nil {
-		return parsedCargo{}, false
-	}
-	var out parsedCargo
-	out.deps = map[string]rawDep{}
-	out.wsDeps = map[string]rawDep{}
-
-	if pkg, ok := raw["package"].(map[string]any); ok {
-		if name, ok := pkg["name"].(string); ok {
-			out.packageName = strings.TrimSpace(name)
-		}
-	}
-	if lib, ok := raw["lib"].(map[string]any); ok {
-		if name, ok := lib["name"].(string); ok {
-			out.libName = strings.TrimSpace(name)
-		}
-		if p, ok := lib["path"].(string); ok {
-			out.libPath = strings.TrimSpace(p)
-		}
-	}
-	if bins, ok := raw["bin"].([]map[string]any); ok {
-		for _, b := range bins {
-			if p, ok := b["path"].(string); ok && strings.TrimSpace(p) != "" {
-				out.binPaths = append(out.binPaths, strings.TrimSpace(p))
-			}
-		}
-	}
-	if binsAny, ok := raw["bin"].([]any); ok {
-		for _, item := range binsAny {
-			if b, ok := item.(map[string]any); ok {
-				if p, ok := b["path"].(string); ok && strings.TrimSpace(p) != "" {
-					out.binPaths = append(out.binPaths, strings.TrimSpace(p))
-				}
-			}
-		}
-	}
-
-	if ws, ok := raw["workspace"].(map[string]any); ok {
-		out.hasWorkspace = true
-		out.wsMembers = stringSliceField(ws["members"])
-		out.wsExclude = stringSliceField(ws["exclude"])
-		if depsMap, ok := ws["dependencies"].(map[string]any); ok {
-			readDepTable(depsMap, out.wsDeps)
-		}
-	}
-
-	for _, key := range []string{"dependencies", "dev-dependencies", "build-dependencies"} {
-		if tbl, ok := raw[key].(map[string]any); ok {
-			readDepTable(tbl, out.deps)
-		}
-	}
-	if targets, ok := raw["target"].(map[string]any); ok {
-		for _, tVal := range targets {
-			tMap, ok := tVal.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, key := range []string{"dependencies", "dev-dependencies", "build-dependencies"} {
-				if tbl, ok := tMap[key].(map[string]any); ok {
-					readDepTable(tbl, out.deps)
-				}
-			}
-		}
-	}
-	return out, true
-}
-
-func stringSliceField(v any) []string {
-	items, ok := v.([]any)
-	if !ok {
-		if strs, ok := v.([]string); ok {
-			return strs
-		}
-		return nil
-	}
-	out := make([]string, 0, len(items))
-	for _, it := range items {
-		if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
-			out = append(out, strings.TrimSpace(s))
-		}
-	}
-	return out
-}
-
-func readDepTable(tbl map[string]any, dst map[string]rawDep) {
-	for key, val := range tbl {
-		ident := normalizeCrateIdent(key)
-		if ident == "" {
-			continue
-		}
-		rd := rawDep{}
-		if m, ok := val.(map[string]any); ok {
-			if p, ok := m["package"].(string); ok {
-				rd.pkg = strings.TrimSpace(p)
-			}
-			if p, ok := m["path"].(string); ok {
-				rd.depPath = filepath.ToSlash(strings.TrimSpace(p))
-			}
-			if ws, ok := m["workspace"].(bool); ok {
-				rd.workspace = ws
-			}
-		}
-		// Keep a path-based entry if we encounter the same crate in multiple tables.
-		if existing, exists := dst[ident]; exists && existing.depPath != "" && rd.depPath == "" {
-			continue
-		}
-		dst[ident] = rd
-	}
-}
-
-func compileGlobs(patterns []string) []rule.Glob {
-	var out []rule.Glob
-	for _, p := range patterns {
-		p = strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(p)), "/")
-		if p == "" {
-			continue
-		}
-		g, err := rule.NewGlob(p)
-		if err == nil {
-			out = append(out, g)
-		}
-	}
-	return out
-}
-
-func enclosingWorkspace(crateDir string, workspaces []*workspaceInfo) *workspaceInfo {
-	var best *workspaceInfo
-	for _, ws := range workspaces {
-		rel := crateDir
-		if ws.dir != "" {
-			if crateDir != ws.dir && !strings.HasPrefix(crateDir, ws.dir+"/") {
-				continue
-			}
-			rel = strings.TrimPrefix(crateDir, ws.dir+"/")
-			if crateDir == ws.dir {
-				rel = "."
-			}
-		}
-		if rel == "." || workspaceMatches(rel, ws.members, ws.exclude) {
-			if best == nil || len(ws.dir) > len(best.dir) {
-				best = ws
-			}
-		}
-	}
-	return best
-}
-
-func workspaceMatches(rel string, members, exclude []rule.Glob) bool {
-	for _, ex := range exclude {
-		if ex.Match(rel) {
-			return false
-		}
-	}
-	for _, m := range members {
-		if m.Match(rel) {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *resolver) resolveDepTarget(crateDir, localAlias string, rd rawDep, ws *workspaceInfo) depTarget {
+func (r *resolver) resolveDepTarget(crateDir, localAlias string, rd rawDep, ws *workspaceInfo) (depTarget, bool) {
 	baseDir := crateDir
 	effective := rd
-	if rd.workspace && ws != nil {
-		if wsDep, ok := ws.deps[localAlias]; ok {
-			baseDir = ws.dir
-			effective = wsDep
-			if rd.pkg != "" {
-				effective.pkg = rd.pkg
-			}
+	explicitPkg := rd.pkg
+	if wsDep, ok := lookupWorkspaceDep(localAlias, rd, ws); ok {
+		baseDir = ws.dir
+		effective = wsDep
+		if rd.pkg != "" {
+			effective.pkg = rd.pkg
+		}
+		if wsDep.pkg != "" {
+			explicitPkg = wsDep.pkg
 		}
 	}
+	renamed := rd.pkg != "" || explicitPkg != ""
 	if effective.depPath != "" {
 		joined := path.Clean(path.Join(baseDir, effective.depPath))
 		if joined == "." {
 			joined = ""
 		}
 		if target, ok := r.cratesByDir[joined]; ok {
-			return depTarget{internalCrate: target}
+			return depTarget{internalCrate: target}, renamed
 		}
 	}
 	// If workspace = true refers directly to a workspace member package name.
@@ -446,60 +369,12 @@ func (r *resolver) resolveDepTarget(crateDir, localAlias string, rd rawDep, ws *
 		for _, c := range r.crates {
 			if normalizeCrateIdent(c.packageName) == normPkg || c.libIdent == normPkg {
 				if enclosingWorkspace(c.dir, []*workspaceInfo{ws}) == ws {
-					return depTarget{internalCrate: c}
+					return depTarget{internalCrate: c}, renamed
 				}
 			}
 		}
 	}
-	return depTarget{externalName: normPkg}
-}
-
-func joinRepoRel(dir, rel string) string {
-	rel = filepath.ToSlash(strings.TrimPrefix(rel, "./"))
-	if dir == "" {
-		return path.Clean(rel)
-	}
-	return path.Clean(path.Join(dir, rel))
-}
-
-func (r *resolver) findLibRoot(dir, explicit string) string {
-	if explicit != "" {
-		p := joinRepoRel(dir, explicit)
-		if r.files[p] {
-			return p
-		}
-	}
-	p := joinRepoRel(dir, "src/lib.rs")
-	if r.files[p] {
-		return p
-	}
-	return ""
-}
-
-func (r *resolver) findBinRoots(dir string, explicit []string) []string {
-	seen := map[string]bool{}
-	var roots []string
-	add := func(p string) {
-		if p != "" && r.files[p] && !seen[p] {
-			seen[p] = true
-			roots = append(roots, p)
-		}
-	}
-	for _, e := range explicit {
-		add(joinRepoRel(dir, e))
-	}
-	add(joinRepoRel(dir, "src/main.rs"))
-	binPrefix := joinRepoRel(dir, "src/bin") + "/"
-	for f := range r.files {
-		if strings.HasPrefix(f, binPrefix) && strings.HasSuffix(f, ".rs") {
-			rest := strings.TrimPrefix(f, binPrefix)
-			if !strings.Contains(rest, "/") || strings.HasSuffix(rest, "/main.rs") {
-				add(f)
-			}
-		}
-	}
-	sort.Strings(roots)
-	return roots
+	return depTarget{externalName: normPkg}, renamed
 }
 
 func (r *resolver) findEnclosingCrate(rel string) *crateInfo {
@@ -526,6 +401,9 @@ func (r *resolver) collectFileExternAliases(rel string) {
 	}
 	aliases := map[string]string{}
 	for _, ex := range pf.externs {
+		if len(ex.inlineModPrefix) > 0 || ex.blockLocal {
+			continue
+		}
 		name := normalizeCrateIdent(ex.path)
 		if ex.alias != "" {
 			aliases[ex.alias] = name
@@ -536,7 +414,7 @@ func (r *resolver) collectFileExternAliases(rel string) {
 	}
 }
 
-func (r *resolver) buildModuleTree(c *crateInfo) {
+func (r *resolver) walkCrateTargets(c *crateInfo) {
 	if c.libRoot != "" {
 		c.libTarget = newTargetTree(c, c.libRoot)
 		r.walkModTree(c.libTarget, c.libRoot, "", map[string]bool{})
@@ -546,28 +424,106 @@ func (r *resolver) buildModuleTree(c *crateInfo) {
 		c.binTargets = append(c.binTargets, bt)
 		r.walkModTree(bt, binRoot, "", map[string]bool{})
 	}
+}
+
+func (r *resolver) attachFallbackModules(c *crateInfo) {
 	// Directory-based fallback for files not reached from lib/bin roots
-	// (e.g., partial fixtures without lib.rs or standalone files).
+	// (e.g., partial fixtures without lib.rs or standalone files),
+	// skipping files loaded solely by #[cfg(test)] mod declarations.
 	srcPrefix := joinRepoRel(c.dir, "src")
 	var fallback *targetTree
+	var unmapped []string
 	for f, fc := range r.fileCrate {
-		if fc != c {
+		if fc != c || r.cfgTestOnlyFiles[f] {
 			continue
 		}
 		if _, seen := c.fileModule[f]; seen {
 			continue
 		}
+		unmapped = append(unmapped, f)
+	}
+	sort.Strings(unmapped)
+	for _, f := range unmapped {
+		modPath := fallbackModulePath(c.dir, srcPrefix, f)
+		if c.isModBlocked(modPath) {
+			continue
+		}
 		if fallback == nil {
 			fallback = c.selectFallbackTarget()
 		}
-		modPath := fallbackModulePath(c.dir, srcPrefix, f)
 		if modPath != "" {
 			if _, exists := fallback.modules[modPath]; !exists {
 				fallback.modules[modPath] = f
 			}
 		}
-		c.fileModule[f] = modPath
-		c.fileTarget[f] = fallback
+		recordFileContext(c, fallback, f, modPath)
+	}
+}
+
+func recordFileContext(c *crateInfo, t *targetTree, file, modPath string) {
+	if _, exists := t.fileBaseMod[file]; !exists {
+		t.fileBaseMod[file] = modPath
+	}
+	if _, exists := c.fileModule[file]; !exists {
+		c.fileModule[file] = modPath
+	}
+	if _, exists := c.fileTarget[file]; !exists {
+		c.fileTarget[file] = t
+	}
+	for _, existing := range c.fileContexts[file] {
+		if existing.target == t && existing.modPath == modPath {
+			return
+		}
+	}
+	c.fileContexts[file] = append(c.fileContexts[file], fileModCtx{target: t, modPath: modPath})
+}
+
+func (r *resolver) markCfgTestOnlyFiles() {
+	var queue []string
+	seen := map[string]bool{}
+	var prodFiles []string
+	for file, pf := range r.parsed {
+		if pf.testOnly {
+			continue
+		}
+		prodFiles = append(prodFiles, file)
+	}
+	sort.Strings(prodFiles)
+
+	enqueueMod := func(c *crateInfo, parentFile string, m rawImport) {
+		for _, childPath := range r.resolveModFiles(c, parentFile, m) {
+			if r.reachedProd[childPath] || c.isTargetRoot(childPath) || seen[childPath] {
+				continue
+			}
+			seen[childPath] = true
+			r.cfgTestOnlyFiles[childPath] = true
+			queue = append(queue, childPath)
+		}
+	}
+
+	for _, file := range prodFiles {
+		c := r.fileCrate[file]
+		if c == nil {
+			continue
+		}
+		for _, m := range r.parsed[file].cfgTestMods {
+			enqueueMod(c, file, m)
+		}
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		c := r.fileCrate[cur]
+		if c == nil {
+			continue
+		}
+		pf := r.parsed[cur]
+		for _, m := range pf.mods {
+			enqueueMod(c, cur, m)
+		}
+		for _, m := range pf.cfgTestMods {
+			enqueueMod(c, cur, m)
+		}
 	}
 }
 
@@ -608,24 +564,23 @@ func (r *resolver) walkModTree(t *targetTree, file, modPath string, visited map[
 		return
 	}
 	visited[file] = true
+	r.reachedProd[file] = true
 	if _, exists := t.modules[modPath]; !exists {
 		t.modules[modPath] = file
 	}
-	if _, exists := t.crate.fileModule[file]; !exists {
-		t.crate.fileModule[file] = modPath
-	}
-	if _, exists := t.crate.fileTarget[file]; !exists {
-		t.crate.fileTarget[file] = t
-	}
+	recordFileContext(t.crate, t, file, modPath)
 
 	pf := r.parsed[file]
 	for _, m := range pf.mods {
-		childPath := r.resolveModFile(t.crate, file, m)
-		if childPath == "" {
+		childMod := joinModSegments(modPath, m.inlineModPrefix, m.path)
+		targets := r.resolveModFiles(t.crate, file, m)
+		if len(targets) == 0 && (m.hasAttrPath || m.attrPath != "") {
+			t.blockedMods[childMod] = true
 			continue
 		}
-		childMod := joinModSegments(modPath, m.inlineModPrefix, m.path)
-		r.walkModTree(t, childPath, childMod, visited)
+		for _, childPath := range targets {
+			r.walkModTree(t, childPath, childMod, visited)
+		}
 	}
 }
 
@@ -634,102 +589,158 @@ func joinModSegments(base string, inlinePrefix []string, name string) string {
 	if base != "" {
 		parts = append(parts, base)
 	}
-	parts = append(parts, inlinePrefix...)
-	parts = append(parts, name)
+	for _, seg := range inlinePrefix {
+		parts = append(parts, stripRawIdent(seg))
+	}
+	parts = append(parts, stripRawIdent(name))
 	return strings.Join(parts, "::")
 }
 
-func (r *resolver) resolveModFile(c *crateInfo, parentFile string, m rawImport) string {
+func (r *resolver) resolveModFiles(c *crateInfo, parentFile string, m rawImport) []string {
 	parentDir := path.Dir(parentFile)
 	if parentDir == "." {
 		parentDir = ""
 	}
-	inlineSub := strings.Join(m.inlineModPrefix, "/")
-	if m.attrPath != "" {
-		base := parentDir
-		if inlineSub != "" {
-			base = joinRepoRel(base, inlineSub)
-		}
-		cand := joinRepoRel(base, m.attrPath)
-		if r.files[cand] {
-			return cand
-		}
-		return ""
-	}
-
 	var searchDir string
 	baseName := path.Base(parentFile)
-	isRoot := parentFile == c.libRoot || containsStr(c.binRoots, parentFile)
+	isRoot := c != nil && (parentFile == c.libRoot || containsStr(c.binRoots, parentFile))
 	if isRoot || baseName == "mod.rs" {
 		searchDir = parentDir
 	} else {
 		stem := strings.TrimSuffix(baseName, ".rs")
 		searchDir = joinRepoRel(parentDir, stem)
 	}
+	inlineSub := strings.Join(m.inlineModPrefix, "/")
+	attrBase := parentDir
+	if inlineSub != "" {
+		attrBase = joinRepoRel(searchDir, inlineSub)
+	}
+	if m.hasAttrPath || m.attrPath != "" {
+		if m.attrPath == "" {
+			return nil
+		}
+		cand := joinRepoRel(attrBase, m.attrPath)
+		if r.files[cand] {
+			return []string{cand}
+		}
+		return nil
+	}
+
+	var targets []string
+	seen := map[string]bool{}
+	addTarget := func(cand string) {
+		if cand != "" && r.files[cand] && !seen[cand] {
+			seen[cand] = true
+			targets = append(targets, cand)
+		}
+	}
+	for _, extra := range m.extraAttrPaths {
+		addTarget(joinRepoRel(attrBase, extra))
+	}
 	if inlineSub != "" {
 		searchDir = joinRepoRel(searchDir, inlineSub)
 	}
-	direct := joinRepoRel(searchDir, m.path+".rs")
-	if r.files[direct] {
-		return direct
+	modName := stripRawIdent(m.path)
+	if direct := joinRepoRel(searchDir, modName+".rs"); r.files[direct] {
+		addTarget(direct)
+	} else {
+		addTarget(joinRepoRel(searchDir, modName+"/mod.rs"))
 	}
-	modRs := joinRepoRel(searchDir, m.path+"/mod.rs")
-	if r.files[modRs] {
-		return modRs
-	}
-	return ""
+	return targets
 }
 
 func (r *resolver) collectReexports(c *crateInfo) {
 	for file, pf := range r.parsed {
-		if r.fileCrate[file] != c {
+		if r.fileCrate[file] != c || r.cfgTestOnlyFiles[file] {
 			continue
 		}
-		modPath, ok := c.fileModule[file]
-		if !ok {
-			continue
-		}
-		origin := c.targetForFile(file)
-		if origin == nil {
-			continue
-		}
-		for _, u := range pf.uses {
-			if !u.exported || u.blockLocal || len(u.segments) == 0 {
+		ctxs := c.contextsForFile(file)
+		for _, ctx := range ctxs {
+			origin := ctx.target
+			if origin == nil {
 				continue
 			}
-			useMod := joinModPath(modPath, strings.Join(u.inlineModPrefix, "::"))
-			target, resolvedSegs, ok := r.resolveRelativeToTarget(origin, useMod, u)
-			if !ok {
-				continue
-			}
-			if u.wildcard {
-				origin.wildcards[useMod] = append(origin.wildcards[useMod], reexportTarget{
+			for _, u := range pf.uses {
+				if !u.exported || u.blockLocal || len(u.segments) == 0 {
+					continue
+				}
+				useMod := joinModPath(ctx.modPath, strings.Join(u.inlineModPrefix, "::"))
+				if recordStdlibReexport(c, origin, useMod, u) {
+					continue
+				}
+				target, resolvedSegs, ok := r.resolveRelativeToTarget(origin, useMod, u)
+				if !ok {
+					continue
+				}
+				if u.wildcard {
+					origin.wildcards[useMod] = append(origin.wildcards[useMod], reexportTarget{
+						target:   target,
+						segments: resolvedSegs,
+					})
+					continue
+				}
+				if u.alias == "_" {
+					origin.anonReexports[useMod] = append(origin.anonReexports[useMod], reexportTarget{
+						target:   target,
+						segments: resolvedSegs,
+					})
+					continue
+				}
+				bindName := stripRawIdent(u.alias)
+				if bindName == "" {
+					bindName = stripRawIdent(u.segments[len(u.segments)-1])
+				}
+				if origin.reexports[useMod] == nil {
+					origin.reexports[useMod] = map[string]reexportTarget{}
+				}
+				origin.reexports[useMod][bindName] = reexportTarget{
 					target:   target,
 					segments: resolvedSegs,
-					wildcard: true,
-				})
-				continue
-			}
-			if u.alias == "_" {
-				origin.anonReexports[useMod] = append(origin.anonReexports[useMod], reexportTarget{
-					target:   target,
-					segments: resolvedSegs,
-				})
-				continue
-			}
-			bindName := u.alias
-			if bindName == "" {
-				bindName = u.segments[len(u.segments)-1]
-			}
-			if origin.reexports[useMod] == nil {
-				origin.reexports[useMod] = map[string]reexportTarget{}
-			}
-			origin.reexports[useMod][bindName] = reexportTarget{
-				target:   target,
-				segments: resolvedSegs,
+				}
 			}
 		}
 	}
+}
+
+func recordStdlibReexport(c *crateInfo, origin *targetTree, useMod string, u rawImport) bool {
+	first := stripRawIdent(u.segments[0])
+	if !isStdlibRoot(first) {
+		return false
+	}
+	if _, isDep := c.deps[first]; first == kwTest && isDep {
+		return false
+	}
+	if !u.leadingColonColon {
+		relSub := joinSplitSegments(useMod, u.segments)
+		minLen := len(splitModPath(useMod)) + 1
+		if (useMod != "" && hasModulePrefix(origin, relSub, minLen)) || hasModulePrefix(origin, u.segments, 1) {
+			return false
+		}
+	}
+	if u.wildcard {
+		origin.stdlibWildcards[useMod] = append(origin.stdlibWildcards[useMod], normalizedSegments(u.segments))
+		return true
+	}
+	if u.alias == "_" {
+		return true
+	}
+	bindName := stripRawIdent(u.alias)
+	if bindName == "" {
+		bindName = stripRawIdent(u.segments[len(u.segments)-1])
+	}
+	if origin.stdlibReexports[useMod] == nil {
+		origin.stdlibReexports[useMod] = map[string][]string{}
+	}
+	origin.stdlibReexports[useMod][bindName] = normalizedSegments(u.segments)
+	return true
+}
+
+func normalizedSegments(segs []string) []string {
+	out := make([]string, len(segs))
+	for i, s := range segs {
+		out[i] = stripRawIdent(s)
+	}
+	return out
 }
 
 // resolveRelativeToTarget translates a path inside `modPath` of `origin`
@@ -739,8 +750,22 @@ func (r *resolver) resolveRelativeToTarget(origin *targetTree, modPath string, u
 		return nil, nil, false
 	}
 	c := origin.crate
-	segs := u.segments
+	segs := normalizedSegments(u.segments)
 	root := segs[0]
+	if u.leadingColonColon {
+		if root == c.libIdent && c.libIdent != "" {
+			lib := c.libraryTarget()
+			return lib, segs[1:], lib != nil
+		}
+		if dep, ok := c.deps[root]; ok && dep.internalCrate != nil {
+			lib := dep.internalCrate.libraryTarget()
+			return lib, segs[1:], lib != nil
+		}
+		if c.isEdition2015() && hasModulePrefix(origin, segs, 1) {
+			return origin, segs, true
+		}
+		return nil, nil, false
+	}
 	switch {
 	case root == kwCrate:
 		return origin, segs[1:], true
@@ -761,18 +786,16 @@ func (r *resolver) resolveRelativeToTarget(origin *targetTree, modPath string, u
 		lib := c.libraryTarget()
 		return lib, segs[1:], lib != nil
 	default:
-		if dep, ok := c.deps[root]; ok && dep.internalCrate != nil {
-			lib := dep.internalCrate.libraryTarget()
-			return lib, segs[1:], lib != nil
-		}
-		// Unprefixed module path inside the same target (e.g. `pub use domain::Order;`
-		// in Rust 2018+ or `mod domain;` submodule).
 		if modPath != "" {
 			sub := joinSplitSegments(modPath, segs)
 			minLen := len(splitModPath(modPath)) + 1
 			if hasModulePrefix(origin, sub, minLen) {
 				return origin, sub, true
 			}
+		}
+		if dep, ok := c.deps[root]; ok && dep.internalCrate != nil {
+			lib := dep.internalCrate.libraryTarget()
+			return lib, segs[1:], lib != nil
 		}
 		if hasModulePrefix(origin, segs, 1) {
 			return origin, segs, true
@@ -807,25 +830,62 @@ func joinSplitSegments(modPath string, tail []string) []string {
 	parts := splitModPath(modPath)
 	out := make([]string, 0, len(parts)+len(tail))
 	out = append(out, parts...)
-	out = append(out, tail...)
+	out = append(out, normalizedSegments(tail)...)
 	return out
+}
+
+func (r *resolver) fileDeclaresTail(t *targetTree, file, modName string, tailSegs []string) bool {
+	if len(tailSegs) == 0 {
+		return true
+	}
+	pf, ok := r.parsed[file]
+	if !ok {
+		return false
+	}
+	inlineBase := ""
+	if baseMod, ok := t.fileBaseMod[file]; ok {
+		if modName == baseMod {
+			inlineBase = ""
+		} else if baseMod == "" {
+			inlineBase = modName
+		} else if strings.HasPrefix(modName, baseMod+"::") {
+			inlineBase = strings.TrimPrefix(modName, baseMod+"::")
+		}
+	}
+	curMod := inlineBase
+	for i := 0; i < len(tailSegs); i++ {
+		sym := stripRawIdent(tailSegs[i])
+		if pf.declaredNames[curMod][sym] {
+			nextInline := joinModPath(curMod, sym)
+			if i+1 < len(tailSegs) {
+				if _, isInlineMod := pf.declaredNames[nextInline]; isInlineMod {
+					curMod = nextInline
+					continue
+				}
+			}
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // resolveModuleTarget finds the declaring file inside `t` for module-relative
 // path segments, following pub use re-exports up to a fixed depth.
-func (r *resolver) resolveModuleTarget(t *targetTree, segs []string, depth int, seen map[string]bool) string {
+func (r *resolver) resolveModuleTarget(t *targetTree, segs []string, depth int, seen map[string]bool, requireSymbol bool) string {
 	if t == nil || t.crate == nil || depth > 16 {
 		return ""
 	}
-	key := t.crate.dir + "|" + t.rootFile + "::" + strings.Join(segs, "::")
+	normSegs := normalizedSegments(segs)
+	key := "m|" + t.crate.dir + "|" + t.rootFile + "|" + boolTag(requireSymbol) + "::" + strings.Join(normSegs, "::")
 	if seen[key] {
 		return ""
 	}
 	seen[key] = true
 
 	// Longest module prefix match.
-	for prefixLen := len(segs); prefixLen >= 0; prefixLen-- {
-		modName := strings.Join(segs[:prefixLen], "::")
+	for prefixLen := len(normSegs); prefixLen >= 0; prefixLen-- {
+		modName := strings.Join(normSegs[:prefixLen], "::")
 		file, hasMod := t.modules[modName]
 		if !hasMod && prefixLen == 0 && t.rootFile != "" {
 			file = t.rootFile
@@ -834,40 +894,108 @@ func (r *resolver) resolveModuleTarget(t *targetTree, segs []string, depth int, 
 		if !hasMod {
 			continue
 		}
-		if prefixLen == len(segs) {
+		if prefixLen == len(normSegs) {
 			return file
 		}
-		for rePrefix := len(segs) - 1; rePrefix >= prefixLen; rePrefix-- {
-			reMod := strings.Join(segs[:rePrefix], "::")
-			if resolved := r.followModuleReexport(t, reMod, segs[rePrefix:], depth, seen); resolved != "" {
+		for rePrefix := len(normSegs) - 1; rePrefix >= prefixLen; rePrefix-- {
+			reMod := strings.Join(normSegs[:rePrefix], "::")
+			if resolved := r.followModuleReexport(t, reMod, normSegs[rePrefix:], depth, seen, requireSymbol); resolved != "" {
 				return resolved
 			}
+		}
+		if requireSymbol && !r.fileDeclaresTail(t, file, modName, normSegs[prefixLen:]) {
+			return ""
 		}
 		return file
 	}
 	return ""
 }
 
-func (r *resolver) followModuleReexport(t *targetTree, modName string, tailSegs []string, depth int, seen map[string]bool) string {
+func boolTag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}
+
+func (r *resolver) followModuleReexport(t *targetTree, modName string, tailSegs []string, depth int, seen map[string]bool, requireSymbol bool) string {
 	if len(tailSegs) == 0 {
 		return ""
 	}
-	nextIdent := tailSegs[0]
+	nextIdent := stripRawIdent(tailSegs[0])
 	if reexports := t.reexports[modName]; reexports != nil {
 		if target, ok := reexports[nextIdent]; ok {
 			tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
-			if resolved := r.resolveModuleTarget(target.target, tail, depth+1, seen); resolved != "" {
+			if resolved := r.resolveModuleTarget(target.target, tail, depth+1, seen, requireSymbol); resolved != "" {
 				return resolved
 			}
 		}
 	}
 	for _, wc := range t.wildcards[modName] {
 		tail := append(append([]string(nil), wc.segments...), tailSegs...)
-		if resolved := r.resolveModuleTarget(wc.target, tail, depth+1, seen); resolved != "" {
+		if resolved := r.resolveModuleTarget(wc.target, tail, depth+1, seen, true); resolved != "" {
 			return resolved
 		}
 	}
 	return ""
+}
+
+func (r *resolver) resolveStdlibReexport(t *targetTree, segs []string, depth int, seen map[string]bool) ([]string, bool) {
+	if t == nil || t.crate == nil || depth > 16 {
+		return nil, false
+	}
+	normSegs := normalizedSegments(segs)
+	key := "s|" + t.crate.dir + "|" + t.rootFile + "::" + strings.Join(normSegs, "::")
+	if seen[key] {
+		return nil, false
+	}
+	seen[key] = true
+
+	for prefixLen := len(normSegs); prefixLen >= 0; prefixLen-- {
+		modName := strings.Join(normSegs[:prefixLen], "::")
+		if _, hasMod := t.modules[modName]; !hasMod && !t.hasModScope(modName) && (prefixLen != 0 || t.rootFile == "") {
+			continue
+		}
+		for rePrefix := len(normSegs) - 1; rePrefix >= prefixLen; rePrefix-- {
+			reMod := strings.Join(normSegs[:rePrefix], "::")
+			tailSegs := normSegs[rePrefix:]
+			if len(tailSegs) == 0 {
+				continue
+			}
+			nextIdent := tailSegs[0]
+			if stdMap := t.stdlibReexports[reMod]; stdMap != nil {
+				if base, ok := stdMap[nextIdent]; ok {
+					return append(append([]string(nil), base...), tailSegs[1:]...), true
+				}
+			}
+			if file, hasFile := t.modules[modName]; true {
+				for _, wc := range t.stdlibWildcards[reMod] {
+					if len(wc) == 1 && isKnownStdlibTopModule(wc[0], nextIdent) {
+						return append(append([]string(nil), wc...), tailSegs...), true
+					}
+					if len(wc) >= 2 && (!hasFile || !r.fileDeclaresTail(t, file, modName, normSegs[prefixLen:])) {
+						return append(append([]string(nil), wc...), tailSegs...), true
+					}
+				}
+			}
+			if reexports := t.reexports[reMod]; reexports != nil {
+				if target, ok := reexports[nextIdent]; ok {
+					tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
+					if res, ok := r.resolveStdlibReexport(target.target, tail, depth+1, seen); ok {
+						return res, true
+					}
+				}
+			}
+			for _, wc := range t.wildcards[reMod] {
+				tail := append(append([]string(nil), wc.segments...), tailSegs...)
+				if res, ok := r.resolveStdlibReexport(wc.target, tail, depth+1, seen); ok {
+					return res, true
+				}
+			}
+		}
+		break
+	}
+	return nil, false
 }
 
 func (r *resolver) lookupDep(rel, rootIdent string) (depTarget, bool) {
@@ -875,6 +1003,7 @@ func (r *resolver) lookupDep(rel, rootIdent string) (depTarget, bool) {
 	if c == nil {
 		return depTarget{}, false
 	}
+	rootIdent = stripRawIdent(rootIdent)
 	if aliases := r.fileAliases[rel]; aliases != nil {
 		if resolved, ok := aliases[rootIdent]; ok {
 			rootIdent = resolved
@@ -884,51 +1013,75 @@ func (r *resolver) lookupDep(rel, rootIdent string) (depTarget, bool) {
 	return dep, ok
 }
 
-func (r *resolver) classify(rel string, raw rawImport) (conformance.Import, bool) {
+func (r *resolver) classifyAllForRaw(rel string, raw rawImport) []conformance.Import {
 	c := r.fileCrate[rel]
 	if c == nil {
 		c = r.defaultCrate
 	}
-	origin := c.targetForFile(rel)
-	modPath := c.fileModule[rel]
-	if (raw.kind == rawUse || raw.kind == rawQualified) && len(raw.inlineModPrefix) > 0 {
-		modPath = joinModPath(modPath, strings.Join(raw.inlineModPrefix, "::"))
+	ctxs := c.contextsForFile(rel)
+	if len(ctxs) == 0 {
+		ctxs = []fileModCtx{{target: nil, modPath: c.fileModule[rel]}}
 	}
 
+	if raw.kind == rawMod || raw.kind == rawExternCrate {
+		return r.classifyInCtx(c, ctxs[0].target, ctxs[0].modPath, rel, raw)
+	}
+
+	var out []conformance.Import
+	for _, ctx := range ctxs {
+		modPath := ctx.modPath
+		if (raw.kind == rawUse || raw.kind == rawQualified) && len(raw.inlineModPrefix) > 0 {
+			modPath = joinModPath(modPath, strings.Join(normalizedSegments(raw.inlineModPrefix), "::"))
+		}
+		out = append(out, r.classifyInCtx(c, ctx.target, modPath, rel, raw)...)
+	}
+	return out
+}
+
+func (r *resolver) classifyInCtx(c *crateInfo, origin *targetTree, modPath, rel string, raw rawImport) []conformance.Import {
 	switch raw.kind {
 	case rawMod:
-		target := r.resolveModFile(c, rel, raw)
-		imp := conformance.Import{
-			Path:       raw.path,
-			Line:       raw.line,
-			Class:      conformance.ImportInternal,
-			TargetFile: target,
+		targets := r.resolveModFiles(c, rel, raw)
+		if len(targets) == 0 {
+			return []conformance.Import{{
+				Path:  raw.path,
+				Line:  raw.line,
+				Class: conformance.ImportInternal,
+			}}
 		}
-		if target != "" {
-			imp.TargetDir = path.Dir(target)
+		out := make([]conformance.Import, 0, len(targets))
+		for _, target := range targets {
+			out = append(out, internalImport(raw.path, raw.line, target, ""))
 		}
-		return imp, true
+		return out
 
 	case rawExternCrate:
-		root := normalizeCrateIdent(raw.path)
-		if isStdlibRoot(root) {
-			return conformance.Import{Path: root, Line: raw.line, Class: conformance.ImportStdlib}, true
-		}
-		if dep, ok := c.deps[root]; ok {
-			if dep.internalCrate != nil {
-				return r.internalCrateImport(raw.path, raw.line, dep.internalCrate, nil), true
+		root := normalizeCrateIdent(stripRawIdent(raw.path))
+		if root == kwTest {
+			if dep, ok := r.lookupDep(rel, root); ok {
+				if dep.internalCrate != nil {
+					return []conformance.Import{r.internalCrateImport(raw.path, raw.line, dep.internalCrate, nil)}
+				}
+				return []conformance.Import{{Path: dep.externalName, Line: raw.line, Class: conformance.ImportExternal}}
 			}
-			return conformance.Import{Path: dep.externalName, Line: raw.line, Class: conformance.ImportExternal}, true
 		}
-		return conformance.Import{Path: raw.path, Line: raw.line, Class: conformance.ImportUnknown}, true
+		if isStdlibRoot(root) {
+			return []conformance.Import{{Path: root, Line: raw.line, Class: conformance.ImportStdlib}}
+		}
+		if dep, ok := r.lookupDep(rel, root); ok {
+			if dep.internalCrate != nil {
+				return []conformance.Import{r.internalCrateImport(raw.path, raw.line, dep.internalCrate, nil)}
+			}
+			return []conformance.Import{{Path: dep.externalName, Line: raw.line, Class: conformance.ImportExternal}}
+		}
+		return []conformance.Import{{Path: raw.path, Line: raw.line, Class: conformance.ImportUnknown}}
 
 	case rawUse, rawQualified:
-		// Shared path resolution continues below.
 	}
 
-	segs := raw.segments
+	segs := normalizedSegments(raw.segments)
 	if len(segs) == 0 {
-		return conformance.Import{}, false
+		return nil
 	}
 	root := segs[0]
 	if aliases := r.fileAliases[rel]; aliases != nil && !raw.leadingColonColon {
@@ -940,87 +1093,162 @@ func (r *resolver) classify(rel string, raw rawImport) (conformance.Import, bool
 	// 1. Crate-relative paths (`crate::`, `self::`, `super::`).
 	switch root {
 	case kwCrate:
-		target := r.resolveModuleTarget(origin, segs[1:], 0, map[string]bool{})
-		return internalImport(raw.path, raw.line, target, c.dir), true
+		return r.resolveTargetWithStdlib(origin, segs[1:], c.dir, raw.path, raw.line)
 	case kwSelf:
-		target := r.resolveModuleTarget(origin, joinSplitSegments(modPath, segs[1:]), 0, map[string]bool{})
-		return internalImport(raw.path, raw.line, target, c.dir), true
+		return r.resolveTargetWithStdlib(origin, joinSplitSegments(modPath, segs[1:]), c.dir, raw.path, raw.line)
 	case kwSuper:
 		parts := splitModPath(modPath)
 		rest := segs
 		for len(rest) > 0 && rest[0] == kwSuper {
 			if len(parts) == 0 {
-				return conformance.Import{Path: raw.path, Line: raw.line, Class: conformance.ImportInternal}, true
+				return []conformance.Import{{Path: raw.path, Line: raw.line, Class: conformance.ImportInternal}}
 			}
 			parts = parts[:len(parts)-1]
 			rest = rest[1:]
 		}
-		target := r.resolveModuleTarget(origin, append(parts, rest...), 0, map[string]bool{})
-		return internalImport(raw.path, raw.line, target, c.dir), true
+		return r.resolveTargetWithStdlib(origin, append(parts, rest...), c.dir, raw.path, raw.line)
 	}
 
-	// 2. Rust standard library (`std::`, `core::`, `alloc::`, `proc_macro::`, `test::`).
+	// 2. Local child/sibling module inside non-root module before deps/stdlib.
+	if (raw.kind == rawUse || raw.fromUseAlias) && !raw.leadingColonColon && origin != nil && modPath != "" {
+		relSub := joinSplitSegments(modPath, segs)
+		minLen := len(splitModPath(modPath)) + 1
+		if hasModulePrefix(origin, relSub, minLen) {
+			return r.resolveTargetWithStdlib(origin, relSub, c.dir, raw.path, raw.line)
+		}
+	}
+
+	// 3. Explicit Cargo dep named `test` takes precedence over stdlib `test` root.
+	if root == kwTest {
+		if dep, ok := r.lookupDep(rel, root); ok {
+			return r.resolveDepImport(raw, dep)
+		}
+	}
+
+	// 4. Rust standard library (`std::`, `core::`, `alloc::`, `proc_macro::`, `test::`).
 	if isStdlibRoot(root) {
-		return conformance.Import{
+		return []conformance.Import{{
 			Path:  normalizeStdlibPath(root, segs[1:]),
 			Line:  raw.line,
 			Class: conformance.ImportStdlib,
-		}, true
+		}}
 	}
 
-	// 3. Current crate referred to by its own library name (e.g. main.rs or tests/*.rs).
+	// 5. Current crate referred to by its own library name (e.g. main.rs or tests/*.rs).
 	if c.libIdent != "" && root == c.libIdent {
 		if lib := c.libraryTarget(); lib != nil {
-			target := r.resolveModuleTarget(lib, segs[1:], 0, map[string]bool{})
-			return internalImport(raw.path, raw.line, target, c.dir), true
+			return r.resolveTargetWithStdlib(lib, segs[1:], c.dir, raw.path, raw.line)
 		}
 	}
 
-	// 4. Declared Cargo dependencies (path/workspace internal or registry external).
+	// 6. Declared Cargo dependencies (path/workspace internal or registry external).
 	if dep, ok := r.lookupDep(rel, root); ok {
-		if dep.internalCrate != nil {
-			return r.internalCrateImport(raw.path, raw.line, dep.internalCrate, segs[1:]), true
-		}
-		return conformance.Import{
-			Path:  dep.externalName,
-			Line:  raw.line,
-			Class: conformance.ImportExternal,
-		}, true
+		return r.resolveDepImport(raw, dep)
 	}
 
-	// 5. In Rust `use foo::bar` in a non-root module can refer to a sibling/child
-	// module path (e.g. `use crate_mod::item` or 2015-style submodule use).
-	if raw.kind == rawUse && !raw.leadingColonColon && origin != nil {
-		if modPath != "" {
-			relSub := joinSplitSegments(modPath, segs)
-			minLen := len(splitModPath(modPath)) + 1
-			if hasModulePrefix(origin, relSub, minLen) {
-				target := r.resolveModuleTarget(origin, relSub, 0, map[string]bool{})
-				return internalImport(raw.path, raw.line, target, c.dir), true
-			}
-		}
-		// Or crate-root module in 2018/2021 fixture without `crate::` prefix.
+	// 7. Crate-root module in 2018/2021 fixture without `crate::` prefix, or `::mod` in Rust 2015.
+	if ((!raw.leadingColonColon && (raw.kind == rawUse || raw.fromUseAlias)) || (raw.leadingColonColon && c.isEdition2015())) && origin != nil {
 		if hasModulePrefix(origin, segs, 1) {
-			target := r.resolveModuleTarget(origin, segs, 0, map[string]bool{})
-			return internalImport(raw.path, raw.line, target, c.dir), true
+			return r.resolveTargetWithStdlib(origin, segs, c.dir, raw.path, raw.line)
 		}
 	}
 
-	// 6. Unrecognized root: `use` and explicit `::root::...` are unknown imports;
+	// 8. Wildcard-bound qualified path in scope (`use crate::facade::*; impls::save()`).
+	if raw.kind == rawQualified && !raw.leadingColonColon && len(raw.wcScopes) > 0 && origin != nil {
+		if out := r.resolveWildcardQualified(c, origin, rel, raw, segs); len(out) > 0 {
+			return out
+		}
+	}
+
+	// 9. Unrecognized root: `use` and explicit `::root::...` are unknown imports;
 	// unprefixed inline paths like `OrderStatus::Confirmed` or `Vec::new()` are
 	// type/enum paths, not crate imports, so drop them.
 	if raw.kind == rawUse || raw.leadingColonColon {
-		return conformance.Import{
+		return []conformance.Import{{
 			Path:  raw.path,
 			Line:  raw.line,
 			Class: conformance.ImportUnknown,
-		}, true
+		}}
 	}
-	return conformance.Import{}, false
+	return nil
+}
+
+func (r *resolver) resolveWildcardQualified(c *crateInfo, origin *targetTree, rel string, raw rawImport, segs []string) []conformance.Import {
+	baseMod := ""
+	for _, fc := range c.contextsForFile(rel) {
+		if fc.target == origin {
+			baseMod = fc.modPath
+			break
+		}
+	}
+	for _, wc := range raw.wcScopes {
+		wcMod := joinModPath(baseMod, strings.Join(normalizedSegments(wc.inlineModPrefix), "::"))
+		wcTarget, wcSegs, ok := r.resolveRelativeToTarget(origin, wcMod, rawImport{segments: wc.segments})
+		if !ok || wcTarget == nil {
+			continue
+		}
+		probeSegs := append(append([]string(nil), wcSegs...), segs...)
+		var out []conformance.Import
+		if target := r.resolveModuleTarget(wcTarget, probeSegs, 0, map[string]bool{}, true); target != "" {
+			out = append(out, internalImport(raw.path, raw.line, target, wcTarget.crate.dir))
+		}
+		if stdSegs, ok := r.resolveStdlibReexport(wcTarget, probeSegs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
+			out = append(out, conformance.Import{
+				Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
+				Line:  raw.line,
+				Class: conformance.ImportStdlib,
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}
+
+func (r *resolver) resolveDepImport(raw rawImport, dep depTarget) []conformance.Import {
+	if dep.internalCrate != nil {
+		return r.resolveInternalCrateImports(raw.path, raw.line, dep.internalCrate, normalizedSegments(raw.segments)[1:])
+	}
+	return []conformance.Import{{
+		Path:  dep.externalName,
+		Line:  raw.line,
+		Class: conformance.ImportExternal,
+	}}
+}
+
+func (r *resolver) resolveTargetWithStdlib(origin *targetTree, segs []string, fallbackDir, writtenPath string, line int) []conformance.Import {
+	target := r.resolveModuleTarget(origin, segs, 0, map[string]bool{}, false)
+	out := []conformance.Import{internalImport(writtenPath, line, target, fallbackDir)}
+	if stdSegs, ok := r.resolveStdlibReexport(origin, segs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
+		out = append(out, conformance.Import{
+			Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
+			Line:  line,
+			Class: conformance.ImportStdlib,
+		})
+	}
+	return out
+}
+
+func (r *resolver) resolveInternalCrateImports(writtenPath string, line int, targetCrate *crateInfo, segs []string) []conformance.Import {
+	lib := targetCrate.libraryTarget()
+	targetFile := r.resolveModuleTarget(lib, segs, 0, map[string]bool{}, false)
+	if targetFile == "" {
+		targetFile = targetCrate.libRoot
+	}
+	out := []conformance.Import{internalImport(writtenPath, line, targetFile, targetCrate.dir)}
+	if stdSegs, ok := r.resolveStdlibReexport(lib, segs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
+		out = append(out, conformance.Import{
+			Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
+			Line:  line,
+			Class: conformance.ImportStdlib,
+		})
+	}
+	return out
 }
 
 func (r *resolver) internalCrateImport(writtenPath string, line int, targetCrate *crateInfo, segs []string) conformance.Import {
-	targetFile := r.resolveModuleTarget(targetCrate.libraryTarget(), segs, 0, map[string]bool{})
+	targetFile := r.resolveModuleTarget(targetCrate.libraryTarget(), segs, 0, map[string]bool{}, false)
 	if targetFile == "" {
 		targetFile = targetCrate.libRoot
 	}
@@ -1061,9 +1289,9 @@ func normalizeStdlibPath(root string, rest []string) string {
 	return strings.Join(parts, "::")
 }
 
-func containsStr(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
+func containsStr(items []string, target string) bool {
+	for _, it := range items {
+		if it == target {
 			return true
 		}
 	}

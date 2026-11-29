@@ -102,7 +102,7 @@ check that each named test exists:
 | Go | a `func Test...(t *testing.T)` in a `_test.go` file, with no type parameters and no results, named as `go test` runs it, with `testing` under the name the file imports it by |
 | Python | a module-level `def test...`, or a `test...` method spelled `Class.test_name` |
 | TypeScript | its name written in the file, since a test is a call such as `test("...")` |
-| Rust | a `#[test]` function top-level or inside a `#[cfg(test)]` module (spelled with its module prefix, such as `tests::name`), or an integration test under `tests/` |
+| Rust | a `#[test]`, `#[rstest]`, `#[*::test]`, or `#[cfg_attr(test, test)]` function top-level or inside a `#[cfg(test)]` module (spelled with its module prefix, such as `tests::name`), or an integration test under `tests/` |
 
 A missing file, a renamed test, or a function that is not a test is a
 finding at the recorded entry. A test file that `scan.exclude` or a `testdata`
@@ -146,11 +146,15 @@ copy.
   (`Cargo.toml`, `mod` declarations, `use` trees, `pub use` re-exports,
   inline-module `use` scopes), following references, proven standard
   library wrappers and collections (`Option`, `Result`, `Box`, `Rc`,
-  `Arc`, `Mutex`, `Vec`, `HashMap`, and peers), repository `type`
-  aliases, declared `type_parameters` trait bounds, and local `let`
-  bindings; methods not explicitly declared in observed source (such as
-  `#[derive]` or macro-generated methods) and external return or field
-  types remain *undetermined*.
+  `Arc`, `Mutex`, `Vec`, `HashMap`, and peers), non-generic repository
+  `type` aliases, declared `type_parameters` trait bounds, and typed
+  local `let` bindings. Uninstantiated generic type aliases,
+  specialized/wrapper/reference/blanket impl ambiguity, competing
+  inherent and trait impls, block-local item declarations, methods not
+  explicitly declared in observed source (such as `#[derive]` or macro
+  output), and external member or call-return types remain
+  *undetermined* (explicitly written external field or return types are
+  recorded as *external*).
 
 Every reference ends as one of four answers: *declared* (a declaration
 in an observed file of the repository), *external* (the standard

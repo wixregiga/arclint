@@ -1519,209 +1519,6 @@ pub fn local_beats_glob(local: &crate::shadowed_facade::Local) {
 	}
 }
 
-func TestSpecializedInherentAndTraitImplsStayDistinct(t *testing.T) {
-	root, files := writeFiles(t, map[string]string{
-		"src/lib.rs": `pub mod repo {
-    pub trait Repository {
-        fn save(&self);
-    }
-
-    pub struct Widget;
-    impl Widget {
-        pub fn save(&self) {}
-    }
-}
-
-pub struct Holder<T>(pub std::marker::PhantomData<T>);
-pub type ByteHolder = Holder<u8>;
-
-impl Holder<u8> {
-    pub fn new() -> Self {
-        Self(std::marker::PhantomData)
-    }
-
-    pub fn make(&self) -> Box<dyn crate::repo::Repository> {
-        todo!()
-    }
-
-    pub fn inside_self(&self) {
-        self.make().save();
-        Self::make(self).save();
-    }
-}
-
-impl Holder<u16> {
-    pub fn make(&self) -> crate::repo::Widget {
-        crate::repo::Widget
-    }
-}
-
-pub trait Getter {
-    fn get(&self) -> Box<dyn crate::repo::Repository>;
-}
-
-pub struct OnlyU8<T>(pub std::marker::PhantomData<T>);
-
-impl OnlyU8<u8> {
-    pub fn get(&self) -> crate::repo::Widget {
-        crate::repo::Widget
-    }
-}
-
-impl<T> Getter for OnlyU8<T> {
-    fn get(&self) -> Box<dyn crate::repo::Repository> {
-        todo!()
-    }
-}
-
-pub trait SpecTrait {
-    fn fetch(&self) -> Box<dyn crate::repo::Repository>;
-}
-
-pub struct SpecBox<T>(pub std::marker::PhantomData<T>);
-
-impl SpecTrait for SpecBox<u8> {
-    fn fetch(&self) -> Box<dyn crate::repo::Repository> {
-        todo!()
-    }
-}
-
-impl SpecTrait for SpecBox<u16> {
-    fn fetch(&self) -> crate::repo::Widget {
-        crate::repo::Widget
-    }
-}
-
-pub fn call_u8(h: &Holder<u8>) {
-    h.make().save();
-}
-
-pub fn call_u16(h: &Holder<u16>) {
-    h.make().save();
-}
-
-pub fn call_alias(bh: &ByteHolder) {
-    bh.make().save();
-}
-
-pub fn call_boxed(b: Box<Holder<u8>>) {
-    b.make().save();
-}
-
-pub fn call_generic<T>(h: &Holder<T>) {
-    h.make().save();
-}
-
-pub fn call_assoc_u8(h: &Holder<u8>) {
-    Holder::<u8>::make(h).save();
-}
-
-pub fn call_assoc_u16(h: &Holder<u16>) {
-    Holder::<u16>::make(h).save();
-}
-
-pub fn call_bracketed_u8(h: &Holder<u8>) {
-    <Holder<u8>>::make(h).save();
-}
-
-pub fn call_bare_assoc(h: &Holder<u8>) {
-    Holder::make(h);
-}
-
-pub fn call_new_self() {
-    let h = Holder::<u8>::new();
-    h.make().save();
-}
-
-pub fn call_only_u8(x: &OnlyU8<u8>) {
-    x.get().save();
-}
-
-pub fn call_only_u16(x: &OnlyU8<u16>) {
-    x.get().save();
-}
-
-pub fn call_only_generic<T>(x: &OnlyU8<T>) {
-    x.get();
-}
-
-pub fn call_spec_trait_u8(x: &SpecBox<u8>) {
-    x.fetch().save();
-}
-
-pub fn call_spec_trait_u16(x: &SpecBox<u16>) {
-    x.fetch().save();
-}
-
-pub fn call_spec_trait_generic<T>(x: &SpecBox<T>) {
-    x.fetch();
-}
-`,
-	})
-	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
-	lib := facts["src/lib.rs"]
-
-	assertMethodSave := func(owner, fnName, wantSaveOwner string) {
-		t.Helper()
-		sv, ok := findCall(lib.Calls, owner, fnName, "save")
-		if !ok {
-			t.Fatalf("%s:%s missing save() call", owner, fnName)
-		}
-		if !sv.Target.Declares("src/lib.rs", wantSaveOwner) || sv.Target.Name != "save" {
-			t.Errorf("%s:%s save() Target = %+v, want src/lib.rs:%s::save", owner, fnName, sv.Target, wantSaveOwner)
-		}
-	}
-	assertUndetermined := func(fnName, callee string) {
-		t.Helper()
-		c, ok := findCall(lib.Calls, "", fnName, callee)
-		if !ok {
-			t.Fatalf("%s missing %s() call", fnName, callee)
-		}
-		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
-			t.Errorf("%s %s() Target = %+v, want ResolutionUndetermined with reason", fnName, callee, c.Target)
-		}
-	}
-
-	assertMethodSave("", "call_u8", "Repository")
-	assertMethodSave("", "call_u16", "Widget")
-	assertMethodSave("", "call_alias", "Repository")
-	assertMethodSave("", "call_boxed", "Repository")
-	assertMethodSave("", "call_assoc_u8", "Repository")
-	assertMethodSave("", "call_assoc_u16", "Widget")
-	assertMethodSave("", "call_bracketed_u8", "Repository")
-	assertMethodSave("", "call_new_self", "Repository")
-
-	// Both `self.make().save()` and `Self::make(self).save()` inside impl Holder<u8> resolve to Repository::save.
-	var insideSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.EnclosingOwner == "Holder" && c.Enclosing == "inside_self" && c.Callee == "save" {
-			insideSaves = append(insideSaves, c)
-		}
-	}
-	if len(insideSaves) != 2 {
-		t.Fatalf("Holder::inside_self save() count = %d, want 2; calls=%+v", len(insideSaves), lib.Calls)
-	}
-	for i, sv := range insideSaves {
-		if !sv.Target.Declares("src/lib.rs", "Repository") || sv.Target.Name != "save" {
-			t.Errorf("Holder::inside_self save[%d] Target = %+v, want Repository::save", i, sv.Target)
-		}
-	}
-
-	assertUndetermined("call_generic", "make")
-	assertUndetermined("call_generic", "save")
-	assertUndetermined("call_bare_assoc", "make")
-
-	// Specialized inherent vs generic trait fallback.
-	assertMethodSave("", "call_only_u8", "Widget")
-	assertMethodSave("", "call_only_u16", "Repository")
-	assertUndetermined("call_only_generic", "get")
-
-	// Disjoint specialized trait impls.
-	assertMethodSave("", "call_spec_trait_u8", "Repository")
-	assertMethodSave("", "call_spec_trait_u16", "Widget")
-	assertUndetermined("call_spec_trait_generic", "fetch")
-}
-
 func TestBindingsShadowPreludeFunctionDropAndTypeOnlyItems(t *testing.T) {
 	root, files := writeFiles(t, map[string]string{
 		"src/lib.rs": `pub trait Repository {
@@ -1803,138 +1600,6 @@ impl Aggregate {
 	}
 	if dr.Target.Resolution != conformance.ResolutionExternal || dr.Target.Package != "std" || dr.Target.Name != "drop" {
 		t.Errorf("Aggregate::run_unshadowed_drop drop() Target = %+v, want External std drop", dr.Target)
-	}
-}
-
-func TestMethodCallRespectsReceiverAdjustmentOrder(t *testing.T) {
-	root, files := writeFiles(t, map[string]string{
-		"src/lib.rs": `pub trait Repository {
-    fn save(&self);
-}
-
-pub struct Object;
-impl Object {
-    pub fn save(&self) {}
-}
-
-pub trait Factory {
-    fn make(&self) -> Object {
-        Object
-    }
-}
-
-pub struct Widget;
-
-impl Widget {
-    pub fn make(&mut self) -> Box<dyn Repository> {
-        todo!()
-    }
-
-    pub fn inside_ref(&self) {
-        self.make().save();
-    }
-
-    pub fn inside_mut(&mut self) {
-        self.make().save();
-    }
-}
-
-impl Factory for Widget {}
-
-pub trait ConsumeFactory {
-    fn make(self) -> Object where Self: Sized;
-}
-
-pub struct ByValWidget;
-
-impl ByValWidget {
-    pub fn make(&self) -> Box<dyn Repository> {
-        todo!()
-    }
-}
-
-impl ConsumeFactory for ByValWidget {
-    fn make(self) -> Object {
-        Object
-    }
-}
-
-pub fn on_val(mut w: Widget) {
-    w.make().save();
-}
-
-pub fn on_ref(w: &Widget) {
-    w.make().save();
-}
-
-pub fn on_mut(w: &mut Widget) {
-    w.make().save();
-}
-
-pub fn on_reborrow_ref(mut w: Widget) {
-    (&w).make().save();
-}
-
-pub fn on_reborrow_mut(mut w: Widget) {
-    (&mut w).make().save();
-}
-
-pub fn on_deref(w: &mut Widget) {
-    (*w).make().save();
-}
-
-pub fn on_box(w: Box<Widget>) {
-    w.make().save();
-}
-
-pub fn on_ufcs(w: &mut Widget) {
-    Widget::make(w).save();
-}
-
-pub fn by_val(w: ByValWidget) {
-    w.make().save();
-}
-
-pub fn by_ref(w: &ByValWidget) {
-    w.make().save();
-}
-`,
-	})
-	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
-	lib := facts["src/lib.rs"]
-
-	assertSave := func(owner, fnName, wantOwner string) {
-		t.Helper()
-		sv, ok := findCall(lib.Calls, owner, fnName, "save")
-		if !ok {
-			t.Fatalf("%s:%s missing save() call", owner, fnName)
-		}
-		if !sv.Target.Declares("src/lib.rs", wantOwner) || sv.Target.Name != "save" {
-			t.Errorf("%s:%s save() Target = %+v, want src/lib.rs:%s::save", owner, fnName, sv.Target, wantOwner)
-		}
-	}
-
-	assertSave("", "on_val", "Object")
-	assertSave("", "on_ref", "Object")
-	assertSave("", "on_mut", "Repository")
-	assertSave("", "on_reborrow_ref", "Object")
-	assertSave("", "on_reborrow_mut", "Repository")
-	assertSave("", "on_deref", "Object")
-	assertSave("", "on_ufcs", "Repository")
-	assertSave("Widget", "inside_ref", "Object")
-	assertSave("Widget", "inside_mut", "Repository")
-	assertSave("", "by_val", "Object")
-	assertSave("", "by_ref", "Repository")
-
-	// Deref-wrapped Box<Widget> with competing receiver adjustments stays undetermined.
-	for _, callee := range []string{"make", "save"} {
-		c, ok := findCall(lib.Calls, "", "on_box", callee)
-		if !ok {
-			t.Fatalf("on_box missing %s() call", callee)
-		}
-		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
-			t.Errorf("on_box %s() Target = %+v, want ResolutionUndetermined with reason", callee, c.Target)
-		}
 	}
 }
 
@@ -2126,322 +1791,589 @@ pub fn check_multi(m: &Multi) {
 	}
 }
 
-func TestBlockLocalTypeAndItemDeclarationsHonoredDuringResolution(t *testing.T) {
+func TestConservativeUndeterminedForSpecializedCompetingAndBlockLocalItems(t *testing.T) {
 	root, files := writeFiles(t, map[string]string{
-		"src/lib.rs": `pub mod facade {
-    pub struct Thing;
-    impl Thing {
-        pub fn save(&self) {}
-    }
-}
-
-pub trait Repository {
+		"src/lib.rs": `pub trait Repository {
     fn save(&self);
-}
-
-pub trait SafeMaker {
-    fn make(&self) -> Widget;
 }
 
 pub struct Widget;
 impl Widget {
     pub fn save(&self) {}
-    pub fn make(&mut self) -> Box<dyn Repository> {
-        todo!()
-    }
-}
-impl SafeMaker for Widget {
-    fn make(&self) -> Widget {
-        Widget
-    }
 }
 
-pub struct Object;
-impl Object {
-    pub fn make() -> Box<dyn Repository> {
-        todo!()
-    }
-}
-
-pub struct Holder<T>(pub T);
+pub struct Holder<T>(pub std::marker::PhantomData<T>);
 impl Holder<u8> {
-    pub fn check(&self) -> Widget {
-        Widget
-    }
+    pub fn make(&self) -> Widget { Widget }
 }
 impl Holder<u16> {
-    pub fn check(&self) -> Box<dyn Repository> {
-        todo!()
-    }
+    pub fn make(&self) -> Widget { Widget }
 }
 
-pub type Thing = dyn Repository;
-pub type Safe = Widget;
-pub type ModHolder = Holder<u8>;
-
-pub struct RepoImpl;
-impl Repository for RepoImpl {
-    fn save(&self) {}
+pub trait Factory {
+    fn make(&self) -> Widget { Widget }
 }
 
-pub fn helper() -> Box<dyn Repository> {
-    todo!()
+pub struct Competing;
+impl Competing {
+    pub fn make(&mut self) -> Widget { Widget }
 }
+impl Factory for Competing {}
 
-pub const ITEM: &dyn Repository = &RepoImpl;
+pub fn outer_fn() -> Widget { Widget }
 
-pub struct Aggregate;
-impl Aggregate {
-    pub fn shadow_module_alias(&self, widget: &Widget) {
+pub const OUTER_CONST: Widget = Widget;
+
+pub fn check_conservative(h: &Holder<u8>, c: &mut Competing, r: &dyn Repository) {
+    let _ = h.make();
+    let _ = Holder::<u8>::make(h);
+    let _ = c.make();
+
+    {
         type Thing = Widget;
-        let thing: &Thing = widget;
-        thing.save();
+        let t: &Thing = &Widget;
+        t.save();
     }
-}
-
-pub fn reverse_shadow(repo: &dyn Repository) {
-    type Safe = dyn Repository;
-    let s: &Safe = repo;
-    s.save();
-}
-
-pub fn forward_and_chain(w: &Widget) {
-    let t: &First = w;
-    t.save();
-    type First = Second;
-    type Second = Widget;
-}
-
-pub fn nested_lexical_scope(w: &Widget) {
-    type Alias = Safe;
-    {
-        type Safe = dyn Repository;
-        let x: &Alias = w;
-        x.save();
-    }
-}
-
-pub fn block_type_and_use_shadowing(w: &Widget, r: &dyn Repository) {
-    {
-        use crate::Thing as Alias;
-        {
-            type Alias = Widget;
-            let a: &Alias = w;
-            a.save();
-        }
-        let outer: &Alias = r;
-        outer.save();
-    }
-    {
-        type Alias = dyn Repository;
-        {
-            use crate::Widget as Alias;
-            let b: &Alias = w;
-            b.save();
-        }
-        let outer: &Alias = r;
-        outer.save();
-    }
-}
-
-pub fn generic_param_shadowed_by_block_type<T: Repository>(w: &Widget, repo: &T) {
-    type T = Widget;
-    let t: &T = w;
-    t.save();
-    let _ = repo;
-}
-
-pub fn lifetime_and_ref_alias_order(w: &Widget) {
-    {
-        type RefW<'a> = &'a Widget;
-        let x: RefW<'_> = w;
-        x.save();
-    }
-    {
-        type RefWidget = &Widget;
-        let r: RefWidget = w;
-        r.make().save();
-    }
-}
-
-pub fn specialized_local_aliases(h: &Holder<u8>) {
-    {
-        type SafeHolder = Holder<u8>;
-        let _ = SafeHolder::check(h);
-        SafeHolder::check(h).save();
-    }
-    {
-        type Byte = u8;
-        let local_h: &Holder<Byte> = h;
-        local_h.check().save();
-    }
-    {
-        type ViaModAlias = ModHolder;
-        ViaModAlias::check(h).save();
-    }
-}
-
-pub fn std_generic_local_alias(w: &Widget) {
-    type OptW = Option<Widget>;
-    let o: OptW = Some(Widget);
-    o.unwrap().save();
-    let _ = w;
-}
-
-pub fn opaque_local_items_become_undetermined() {
     {
         struct Thing;
+        impl Thing {
+            fn save(&self) {}
+        }
         let t: Thing = Thing;
         t.save();
     }
     {
-        type Thing<T> = T;
-        let t: Thing<Widget> = Widget;
-        t.save();
+        fn outer_fn() -> Widget { Widget }
+        outer_fn().save();
     }
     {
-        mod facade {
-            pub struct Thing;
+        const OUTER_CONST: Widget = Widget;
+        OUTER_CONST.save();
+    }
+    {
+        mod sub {
+            pub struct Widget;
         }
-        use facade::Thing;
-        let t: Thing = Thing;
-        t.save();
+        use sub::Widget;
+        let _w: Widget = Widget;
     }
-}
-
-pub fn value_items_and_namespace_separation() {
-    {
-        fn helper() -> Widget {
-            Widget
-        }
-        helper().save();
-    }
-    {
-        type helper = Widget;
-        helper().save();
-    }
-    {
-        const ITEM: &Widget = &Widget;
-        ITEM.save();
-    }
-    {
-        type MyAlias = Widget;
-        fn nested(t: &MyAlias) {
-            t.save();
-        }
-        nested(&Widget);
-    }
+    r.save();
 }
 `,
 	})
-	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
 	lib := facts["src/lib.rs"]
 
-	assertCallOwner := func(owner, fnName, callee, wantOwner string) {
+	// Specialized and competing-adjustment calls remain conservatively undetermined.
+	for _, callee := range []string{"make", "outer_fn"} {
+		for _, c := range lib.Calls {
+			if c.Enclosing == "check_conservative" && c.Callee == callee && c.Target.Resolution != conformance.ResolutionUndetermined {
+				t.Errorf("%s Target = %+v, want ResolutionUndetermined", callee, c.Target)
+			}
+		}
+	}
+	var saveCalls []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "check_conservative" && c.Callee == "save" {
+			saveCalls = append(saveCalls, c)
+		}
+	}
+	if len(saveCalls) != 5 {
+		t.Fatalf("check_conservative save count = %d, want 5: %+v", len(saveCalls), saveCalls)
+	}
+	for i := 0; i < 4; i++ {
+		if saveCalls[i].Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("block-local save[%d] = %+v, want ResolutionUndetermined (must not leak module items)", i, saveCalls[i].Target)
+		}
+	}
+	if !saveCalls[4].Target.Declares("src/lib.rs", "Repository") {
+		t.Errorf("unshadowed r.save() = %+v, want Repository::save", saveCalls[4].Target)
+	}
+}
+
+func TestResolverSoundnessBlockersAndExpressionEdges(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod wrapper_impls;
+pub mod double_ref_clone;
+pub mod blanket_impls;
+pub mod generic_alias;
+pub mod ns_and_wildcard;
+pub mod expr_edges;
+`,
+		"src/wrapper_impls.rs": `pub mod p_only {
+    pub trait P {
+        fn ping(&self);
+    }
+
+    pub struct S;
+    impl P for S {
+        fn ping(&self) {}
+    }
+
+    impl<T> P for Box<T> {
+        fn ping(&self) {}
+    }
+
+    pub fn call_box(x: Box<S>) {
+        x.ping();
+    }
+
+    pub fn call_s(s: S) {
+        s.ping();
+    }
+}
+
+pub mod with_other {
+    use super::p_only::P;
+
+    pub trait Other {
+        fn ping(&self);
+    }
+
+    impl<T: P> Other for Box<T> {
+        fn ping(&self) {}
+    }
+
+    pub fn call_dyn_p(p: &dyn P) {
+        p.ping();
+    }
+}
+
+pub trait LocalLookup {
+    fn role_of_id(&self) -> u8;
+}
+
+pub trait RoleRepository {
+    fn role_of_id(&self) -> u8;
+    fn save(&self);
+}
+
+impl<T: ?Sized> LocalLookup for Box<T> {
+    fn role_of_id(&self) -> u8 { 1 }
+}
+
+pub struct Role;
+impl Role {
+    pub fn consult(&self, repo: Box<dyn RoleRepository>) {
+        let _ = repo.role_of_id();
+        repo.save();
+    }
+}
+`,
+		"src/double_ref_clone.rs": `pub struct Item;
+impl Clone for Item {
+    fn clone(&self) -> Self { Item }
+}
+
+pub fn via_single_ref(r: &Item) -> Item { r.clone() }
+pub fn via_double_ref<'a>(r: &'a &'a Item) -> &'a Item { r.clone() }
+pub fn via_deref_ref<'a>(r: &'a &'a Item) -> Item { (*r).clone() }
+pub fn via_box(b: Box<Item>) -> Box<Item> { b.clone() }
+pub fn via_deref_box(b: Box<Item>) -> Item { (*b).clone() }
+`,
+		"src/blanket_impls.rs": `pub mod trait_def {
+    pub trait Bound {
+        fn ping(&self);
+    }
+
+    pub trait Other {
+        fn ping(&self);
+    }
+
+    impl<T: Bound> Other for T {
+        fn ping(&self) {}
+    }
+}
+
+pub struct A;
+impl A {
+    pub fn ping(&self) {}
+}
+impl trait_def::Bound for A {
+    fn ping(&self) {}
+}
+
+pub mod with_other {
+    #[allow(unused_imports)]
+    use super::trait_def::Other;
+    use super::A;
+
+    pub fn call_blocked(a: A) {
+        a.ping();
+    }
+}
+
+pub mod without_other {
+    use super::A;
+
+    pub fn call_allowed(a: A) {
+        a.ping();
+    }
+}
+`,
+		"src/generic_alias.rs": `pub struct T;
+impl T {
+    pub fn ping(&self) {}
+}
+
+pub struct A;
+impl A {
+    pub fn ping(&self) {}
+}
+
+pub type Alias<T = A> = T;
+
+pub struct Holder {
+    pub alias: Alias,
+}
+
+pub fn check(h: Holder) {
+    h.alias.ping();
+}
+`,
+		"src/ns_and_wildcard.rs": `pub mod funcs {
+    pub fn target() {}
+}
+
+pub mod items {
+    pub struct Box<T>(pub T);
+    impl<T> Box<T> {
+        pub fn save(&self) {}
+    }
+}
+
+use funcs::target;
+use items::*;
+
+#[allow(non_camel_case_types)]
+pub struct target {
+    pub x: i32,
+}
+
+pub struct Uses {
+    pub f: target,
+    pub b: Box<u8>,
+}
+
+pub fn drive(u: Uses) {
+    target();
+    u.b.save();
+}
+`,
+		"src/expr_edges.rs": `use std::ops::{Neg, Not};
+
+pub struct A;
+impl A {
+    pub fn ping(&self) {}
+}
+
+pub struct B;
+impl B {
+    pub fn ping(&self) {}
+}
+
+impl Not for A {
+    type Output = B;
+    fn not(self) -> B { B }
+}
+
+impl Neg for A {
+    type Output = B;
+    fn neg(self) -> B { B }
+}
+
+pub struct IterWrap;
+impl IterWrap {
+    pub fn ping(&self) {}
+}
+
+impl IntoIterator for IterWrap {
+    type Item = B;
+    type IntoIter = std::iter::Empty<B>;
+    fn into_iter(self) -> Self::IntoIter { std::iter::empty() }
+}
+
+pub trait ClosureExt {
+    fn ping(&self);
+}
+
+impl<F: Fn() -> A> ClosureExt for F {
+    fn ping(&self) {}
+}
+
+pub fn check_exprs(a: A, w: IterWrap) {
+    (|| A {}).ping();
+    (!a).ping();
+    for item in w {
+        item.ping();
+    }
+}
+
+pub mod inner_closure {
+    use super::A;
+
+    pub fn call_in_closure() {
+        let f = || {
+            A {}.ping();
+        };
+        f();
+    }
+}
+
+pub fn check_neg(a: A) {
+    (-a).ping();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactFieldTypes, rule.FactCalls, rule.FactResolvedCalls)
+
+	assertUndet := func(file, owner, fnName, callee string) {
 		t.Helper()
-		c, ok := findCall(lib.Calls, owner, fnName, callee)
+		c, ok := findCall(facts[file].Calls, owner, fnName, callee)
 		if !ok {
-			t.Fatalf("%s:%s missing %s() call in %+v", owner, fnName, callee, lib.Calls)
+			t.Fatalf("%s %s:%s missing %s() call", file, owner, fnName, callee)
 		}
-		if !c.Target.Declares("src/lib.rs", wantOwner) || c.Target.Name != callee {
-			t.Errorf("%s:%s %s() Target = %+v, want src/lib.rs:%s::%s", owner, fnName, callee, c.Target, wantOwner, callee)
-		}
-	}
-
-	assertCallOwner("Aggregate", "shadow_module_alias", "save", "Widget")
-	assertCallOwner("", "reverse_shadow", "save", "Repository")
-	assertCallOwner("", "forward_and_chain", "save", "Widget")
-	assertCallOwner("", "nested_lexical_scope", "save", "Widget")
-	assertCallOwner("", "generic_param_shadowed_by_block_type", "save", "Widget")
-	assertCallOwner("", "std_generic_local_alias", "save", "Widget")
-	assertCallOwner("", "nested", "save", "Widget")
-
-	var specChecks, specSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.Enclosing == "specialized_local_aliases" && c.Callee == "check" {
-			specChecks = append(specChecks, c)
-		}
-		if c.Enclosing == "specialized_local_aliases" && c.Callee == "save" {
-			specSaves = append(specSaves, c)
+		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
+			t.Errorf("%s %s:%s %s() Target = %+v, want ResolutionUndetermined", file, owner, fnName, callee, c.Target)
 		}
 	}
-	if len(specChecks) != 4 || len(specSaves) != 3 {
-		t.Fatalf("specialized_local_aliases check/save counts = %d/%d, want 4/3: %+v", len(specChecks), len(specSaves), lib.Calls)
-	}
-	for i, c := range specChecks {
-		if !c.Target.Declares("src/lib.rs", "Holder") {
-			t.Errorf("specialized_local_aliases check()[%d] Target = %+v, want Holder::check", i, c.Target)
+	assertDeclCall := func(file, owner, fnName, callee, wantOwner string) {
+		t.Helper()
+		c, ok := findCall(facts[file].Calls, owner, fnName, callee)
+		if !ok {
+			t.Fatalf("%s %s:%s missing %s() call", file, owner, fnName, callee)
 		}
-	}
-	for i, c := range specSaves {
-		if !c.Target.Declares("src/lib.rs", "Widget") {
-			t.Errorf("specialized_local_aliases save()[%d] Target = %+v, want Widget::save", i, c.Target)
+		if !c.Target.Declares(file, wantOwner) || c.Target.Name != callee {
+			t.Errorf("%s %s:%s %s() Target = %+v, want %s:%s::%s", file, owner, fnName, callee, c.Target, file, wantOwner, callee)
 		}
 	}
 
-	// Verify both inner (Widget) and outer (Repository) save() calls in block_type_and_use_shadowing.
-	var shadowSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.Enclosing == "block_type_and_use_shadowing" && c.Callee == "save" {
-			shadowSaves = append(shadowSaves, c)
+	// 1 & 2. Wrapper trait impls block wrapper receivers without attaching to inner bound P or dropping impls.
+	assertUndet("src/wrapper_impls.rs", "", "call_box", "ping")
+	assertDeclCall("src/wrapper_impls.rs", "", "call_dyn_p", "ping", "P")
+	assertDeclCall("src/wrapper_impls.rs", "", "call_s", "ping", "S")
+	assertUndet("src/wrapper_impls.rs", "Role", "consult", "role_of_id")
+	assertDeclCall("src/wrapper_impls.rs", "Role", "consult", "save", "RoleRepository")
+
+	// 2b. Clone on &Item resolves to Item::clone; &&Item and Box<Item> stay undetermined; *deref recovers Item::clone.
+	assertDeclCall("src/double_ref_clone.rs", "", "via_single_ref", "clone", "Item")
+	assertUndet("src/double_ref_clone.rs", "", "via_double_ref", "clone")
+	assertDeclCall("src/double_ref_clone.rs", "", "via_deref_ref", "clone", "Item")
+	assertUndet("src/double_ref_clone.rs", "", "via_box", "clone")
+	assertDeclCall("src/double_ref_clone.rs", "", "via_deref_box", "clone", "Item")
+
+	// 3. Blanket trait impls block concrete dispatch when in scope and allow it when not in scope.
+	assertUndet("src/blanket_impls.rs", "", "call_blocked", "ping")
+	assertDeclCall("src/blanket_impls.rs", "", "call_allowed", "ping", "A")
+
+	// 4. Generic type aliases never resolve uninstantiated type parameters to unrelated module items.
+	if f, ok := findField(facts["src/generic_alias.rs"].Declarations, "Holder", "alias"); !ok || !f.Type.Declares("src/generic_alias.rs", "Alias") {
+		t.Errorf("generic_alias Holder.alias Type = %+v, want Declared(Alias)", f.Type)
+	}
+	assertUndet("src/generic_alias.rs", "", "check", "ping")
+
+	// 5. Type/value namespaces stay distinct and declared wildcard shadows std prelude Box.
+	if f, ok := findField(facts["src/ns_and_wildcard.rs"].Declarations, "Uses", "f"); !ok || !f.Type.Declares("src/ns_and_wildcard.rs", "target") {
+		t.Errorf("ns_and_wildcard Uses.f Type = %+v, want struct target", f.Type)
+	}
+	if f, ok := findField(facts["src/ns_and_wildcard.rs"].Declarations, "Uses", "b"); !ok || !f.Type.Declares("src/ns_and_wildcard.rs", "Box") {
+		t.Errorf("ns_and_wildcard Uses.b Type = %+v, want custom items::Box (not std Box)", f.Type)
+	}
+	if c, ok := findCall(facts["src/ns_and_wildcard.rs"].Calls, "", "drive", "target"); !ok || !c.Target.Declares("src/ns_and_wildcard.rs", "target") || c.Target.Owner != "" {
+		t.Errorf("ns_and_wildcard drive target() = %+v, want funcs::target", c.Target)
+	}
+	assertDeclCall("src/ns_and_wildcard.rs", "", "drive", "save", "Box")
+
+	// 6. Closure return value, unary !/-, and non-std IntoIterator stay undetermined, while calls inside closure body resolve.
+	var exprPings []conformance.Call
+	for _, c := range facts["src/expr_edges.rs"].Calls {
+		if c.Enclosing == "check_exprs" && c.Callee == "ping" {
+			exprPings = append(exprPings, c)
 		}
 	}
-	if len(shadowSaves) != 4 {
-		t.Fatalf("block_type_and_use_shadowing save() count = %d, want 4: %+v", len(shadowSaves), shadowSaves)
+	if len(exprPings) != 3 {
+		t.Fatalf("check_exprs ping count = %d, want 3: %+v", len(exprPings), exprPings)
 	}
-	wantOwners := []string{"Widget", "Repository", "Widget", "Repository"}
-	for i, wantOwner := range wantOwners {
-		if !shadowSaves[i].Target.Declares("src/lib.rs", wantOwner) {
-			t.Errorf("block_type_and_use_shadowing save()[%d] Target = %+v, want %s::save", i, shadowSaves[i].Target, wantOwner)
+	for i, name := range []string{"(|| A {}).ping()", "(!a).ping()", "for item in w { item.ping() }"} {
+		if exprPings[i].Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("%s = %+v, want ResolutionUndetermined", name, exprPings[i].Target)
 		}
+	}
+	assertDeclCall("src/expr_edges.rs", "", "call_in_closure", "ping", "A")
+	assertUndet("src/expr_edges.rs", "", "check_neg", "ping")
+}
+
+func TestLeadingColonColonAndMultiTargetResolution(t *testing.T) {
+	// Leading :: must resolve against the external prelude even when local `mod std` shadows `std`.
+	absRoot, absFiles := writeFiles(t, map[string]string{
+		"Cargo.toml": "[package]\nname = \"abs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": `pub mod caller;
+pub mod std {
+    pub mod env {
+        pub fn args() {}
+    }
+    pub mod collections {
+        pub struct HashMap<K, V>(pub K, pub V);
+    }
+}
+use ::std::env::args as ext_args;
+pub use ::std::env::args as abs_args;
+
+pub struct Holder {
+    pub ext_map: ::std::collections::HashMap<String, u32>,
+    pub local_map: std::collections::HashMap<String, u32>,
+}
+
+pub fn call_paths() {
+    let _ = ::std::env::args();
+    let _ = std::env::args();
+    let _ = ext_args();
+}
+`,
+		"src/caller.rs": `pub fn call_reexport() {
+    let _ = crate::abs_args();
+}
+`,
+	})
+	absFacts := produceFacts(t, absRoot, absFiles, rule.FactDeclarations, rule.FactFieldTypes, rule.FactCalls, rule.FactResolvedCalls)
+
+	if f, ok := findField(absFacts["src/lib.rs"].Declarations, "Holder", "ext_map"); !ok ||
+		f.Type.Resolution != conformance.ResolutionExternal || f.Type.Package != "std::collections" || f.Type.Name != "HashMap" {
+		t.Errorf("Holder.ext_map Type = %+v, want External(std::collections::HashMap)", f.Type)
+	}
+	if f, ok := findField(absFacts["src/lib.rs"].Declarations, "Holder", "local_map"); !ok ||
+		!f.Type.Declares("src/lib.rs", "HashMap") {
+		t.Errorf("Holder.local_map Type = %+v, want Declared(src/lib.rs::HashMap)", f.Type)
+	}
+	var argsCalls []conformance.Call
+	for _, c := range absFacts["src/lib.rs"].Calls {
+		if c.Enclosing == "call_paths" && c.Callee == "args" {
+			argsCalls = append(argsCalls, c)
+		}
+	}
+	if len(argsCalls) != 2 {
+		t.Fatalf("call_paths args() count = %d, want 2: %+v", len(argsCalls), argsCalls)
+	}
+	if argsCalls[0].Target.Resolution != conformance.ResolutionExternal || argsCalls[0].Target.Package != "std::env::args" || argsCalls[0].Target.Name != "args" {
+		t.Errorf("::std::env::args() Target = %+v, want External(std::env::args)", argsCalls[0].Target)
+	}
+	if !argsCalls[1].Target.Declares("src/lib.rs", "args") {
+		t.Errorf("std::env::args() Target = %+v, want Declared(src/lib.rs::args)", argsCalls[1].Target)
+	}
+	if c, ok := findCall(absFacts["src/lib.rs"].Calls, "", "call_paths", "ext_args"); !ok ||
+		c.Target.Resolution != conformance.ResolutionExternal || c.Target.Package != "std::env::args" || c.Target.Name != "args" {
+		t.Errorf("ext_args() Target = %+v, want External(std::env::args)", c.Target)
+	}
+	if c, ok := findCall(absFacts["src/caller.rs"].Calls, "", "call_reexport", "abs_args"); !ok ||
+		c.Target.Resolution != conformance.ResolutionExternal || c.Target.Package != "std::env::args" || c.Target.Name != "args" {
+		t.Errorf("crate::abs_args() Target = %+v, want External(std::env::args)", c.Target)
 	}
 
-	// Verify lifetime alias and reference alias preserve autoref order: SafeMaker::make (&self) beats Widget::make (&mut self), returning Widget.
-	var lrSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.Enclosing == "lifetime_and_ref_alias_order" && c.Callee == "save" {
-			lrSaves = append(lrSaves, c)
-		}
-	}
-	if len(lrSaves) != 2 {
-		t.Fatalf("lifetime_and_ref_alias_order save() count = %d, want 2: %+v", len(lrSaves), lrSaves)
-	}
-	for i, c := range lrSaves {
-		if !c.Target.Declares("src/lib.rs", "Widget") {
-			t.Errorf("lifetime_and_ref_alias_order save()[%d] Target = %+v, want Widget::save", i, c.Target)
-		}
+	// Rust 2015 crate without explicit edition resolves ::dep::call() against crate root mod dep.
+	ed2015Root, ed2015Files := writeFiles(t, map[string]string{
+		"Cargo.toml":    "[package]\nname = \"legacy2015\"\nversion = \"0.1.0\"\n",
+		"src/lib.rs":    "pub mod dep;\npub mod caller;\n",
+		"src/dep.rs":    "pub fn call() {}\n",
+		"src/caller.rs": "pub fn run() { ::dep::call(); }\n",
+	})
+	ed2015Facts := produceFacts(t, ed2015Root, ed2015Files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	if c, ok := findCall(ed2015Facts["src/caller.rs"].Calls, "", "run", "call"); !ok ||
+		!c.Target.Declares("src/dep.rs", "call") {
+		t.Errorf("Rust 2015 ::dep::call() Target = %+v, want Declared(src/dep.rs::call)", c.Target)
 	}
 
-	// Verify all 3 save() calls in opaque_local_items_become_undetermined stay undetermined (never Repository/facade).
-	var opaqueSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.Enclosing == "opaque_local_items_become_undetermined" && c.Callee == "save" {
-			opaqueSaves = append(opaqueSaves, c)
-		}
-	}
-	if len(opaqueSaves) != 3 {
-		t.Fatalf("opaque_local_items_become_undetermined save() count = %d, want 3: %+v", len(opaqueSaves), opaqueSaves)
-	}
-	for i, c := range opaqueSaves {
-		if c.Target.Resolution != conformance.ResolutionUndetermined {
-			t.Errorf("opaque_local_items_become_undetermined save()[%d] Target = %+v, want ResolutionUndetermined", i, c.Target)
-		}
-	}
+	// Shared common.rs across lib and bin targets must stay undetermined where targets diverge
+	// (including lib-only inherent methods) and agree only where both targets resolve identically.
+	multiRoot, multiFiles := writeFiles(t, map[string]string{
+		"Cargo.toml": "[package]\nname = \"multitarget\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": `pub mod common;
+pub mod lib_impl;
+#[path = "dep.rs"]
+pub mod dep;
+#[path = "shared.rs"]
+pub mod shared;
+pub fn call_lib_only(s: &shared::SharedType) {
+    let _ = s.to_string();
+}
+`,
+		"src/main.rs": `pub mod common;
+#[path = "dep_bin.rs"]
+pub mod dep;
+#[path = "shared.rs"]
+pub mod shared;
+fn main() {}
+`,
+		"src/lib_impl.rs": `use crate::shared::SharedType;
+impl SharedType {
+    pub fn to_string(&self) -> String { String::new() }
+}
+`,
+		"src/dep.rs": `pub trait Ambig {
+    fn only(&self);
+}
+impl Ambig for crate::shared::SharedType {
+    fn only(&self) {}
+}
+pub fn call() {}
+`,
+		"src/dep_bin.rs": `pub trait Ambig {
+    fn only(&self);
+}
+impl Ambig for crate::shared::SharedType {
+    fn only(&self) {}
+}
+pub fn call() {}
+`,
+		"src/shared.rs": `pub struct SharedType;
+impl std::fmt::Display for SharedType {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+pub fn helper() {}
+`,
+		"src/common.rs": `use crate::dep::call as aliased_call;
+use crate::dep::Ambig;
 
-	// Verify value-namespace vs type-namespace calls in value_items_and_namespace_separation.
-	var valSaves []conformance.Call
-	for _, c := range lib.Calls {
-		if c.Enclosing == "value_items_and_namespace_separation" && c.Callee == "save" {
-			valSaves = append(valSaves, c)
-		}
+pub struct CommonHolder {
+    pub shared_f: crate::shared::SharedType,
+}
+
+pub fn run(s: crate::shared::SharedType) {
+    crate::dep::call();
+    aliased_call();
+    crate::shared::helper();
+    s.only();
+    let _ = s.to_string();
+}
+`,
+	})
+	multiFacts := produceFacts(t, multiRoot, multiFiles, rule.FactDeclarations, rule.FactFieldTypes, rule.FactCalls, rule.FactResolvedCalls)
+
+	if f, ok := findField(multiFacts["src/common.rs"].Declarations, "CommonHolder", "shared_f"); !ok ||
+		!f.Type.Declares("src/shared.rs", "SharedType") {
+		t.Errorf("CommonHolder.shared_f Type = %+v, want Declared(src/shared.rs::SharedType)", f.Type)
 	}
-	if len(valSaves) != 3 {
-		t.Fatalf("value_items_and_namespace_separation save() count = %d, want 3: %+v", len(valSaves), valSaves)
+	if c, ok := findCall(multiFacts["src/common.rs"].Calls, "", "run", "call"); !ok ||
+		c.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("shared common.rs crate::dep::call() = %+v, want ResolutionUndetermined", c.Target)
 	}
-	wantValOwners := []string{"Widget", "Repository", "Widget"}
-	for i, wantOwner := range wantValOwners {
-		if !valSaves[i].Target.Declares("src/lib.rs", wantOwner) {
-			t.Errorf("value_items_and_namespace_separation save()[%d] Target = %+v, want %s::save", i, valSaves[i].Target, wantOwner)
-		}
+	if c, ok := findCall(multiFacts["src/common.rs"].Calls, "", "run", "aliased_call"); !ok ||
+		c.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("shared common.rs aliased_call() = %+v, want ResolutionUndetermined", c.Target)
+	}
+	if c, ok := findCall(multiFacts["src/common.rs"].Calls, "", "run", "only"); !ok ||
+		c.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("shared common.rs trait call s.only() = %+v, want ResolutionUndetermined", c.Target)
+	}
+	if c, ok := findCall(multiFacts["src/common.rs"].Calls, "", "run", "to_string"); !ok ||
+		c.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("shared common.rs lib-only inherent s.to_string() = %+v, want ResolutionUndetermined", c.Target)
+	}
+	if c, ok := findCall(multiFacts["src/lib.rs"].Calls, "", "call_lib_only", "to_string"); !ok ||
+		!c.Target.Declares("src/lib_impl.rs", "SharedType") || c.Target.Name != "to_string" {
+		t.Errorf("lib-only call_lib_only s.to_string() = %+v, want Declared(src/lib_impl.rs::SharedType::to_string)", c.Target)
+	}
+	if c, ok := findCall(multiFacts["src/common.rs"].Calls, "", "run", "helper"); !ok ||
+		!c.Target.Declares("src/shared.rs", "helper") {
+		t.Errorf("shared common.rs crate::shared::helper() = %+v, want Declared(src/shared.rs::helper)", c.Target)
 	}
 }

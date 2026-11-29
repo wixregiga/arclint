@@ -874,7 +874,7 @@ building_blocks:
           facts: [file_tree, declarations, calls]
           languages: all
           limitations:
-            - a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws is not seen
+            - "a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws, or a Rust &mut self method returning (), is not seen"
       - id: invariant/verified-by-names-tests
         statement: "Every entry of an invariant's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected."
         sources:

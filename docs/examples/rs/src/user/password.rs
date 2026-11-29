@@ -6,9 +6,15 @@ use std::sync::Arc;
 use super::UserError;
 
 /// Plain-text password accepted for registration or password change; never stored.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Password {
     value: String,
+}
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Password([REDACTED])")
+    }
 }
 
 impl Password {
@@ -152,6 +158,14 @@ mod tests {
             Err(UserError::EncryptedPasswordEmpty)
         );
         assert!(EncryptedPassword::new("hashed").is_ok());
+    }
+
+    #[test]
+    fn debug_redacts_plaintext_password() {
+        let password = Password::new("c0rrect-Horse").expect("strong password");
+        let rendered = format!("{password:?}");
+        assert!(!rendered.contains("c0rrect-Horse"));
+        assert!(rendered.contains("REDACTED"));
     }
 
     #[test]

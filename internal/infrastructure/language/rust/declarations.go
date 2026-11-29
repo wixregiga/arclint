@@ -72,7 +72,6 @@ type callNodeMeta struct {
 	fnMetaIdx    int                // index into declMetas for enclosing func/method; -1 if unavailable
 	modPath      string
 	implBlockIdx int // index into impls when inside an impl method; -1 otherwise
-	ownerName    string
 }
 
 type implMeta struct {
@@ -100,25 +99,23 @@ type itemMeta struct {
 }
 
 type fileDeclFacts struct {
-	decls      []conformance.Declaration
-	calls      []conformance.Call
-	tests      []conformance.DeclaredTest
-	declMetas  []declNodeMeta
-	callMetas  []callNodeMeta
-	impls      []implMeta
-	items      []itemMeta
-	itemByDecl map[int]int
+	decls     []conformance.Declaration
+	calls     []conformance.Call
+	tests     []conformance.DeclaredTest
+	declMetas []declNodeMeta
+	callMetas []callNodeMeta
+	impls     []implMeta
+	items     []itemMeta
 }
 
 func extractFileDeclFacts(pf parsedFile, wantDecls, wantCalls bool) fileDeclFacts {
-	out := fileDeclFacts{itemByDecl: map[int]int{}}
+	var out fileDeclFacts
 	if pf.root == nil || pf.lang == nil {
 		return out
 	}
 	w := &declWalker{
 		lang:      pf.lang,
 		src:       pf.src,
-		wantDecls: wantDecls,
 		wantCalls: wantCalls,
 		out:       &out,
 	}
@@ -136,7 +133,6 @@ func extractFileDeclFacts(pf parsedFile, wantDecls, wantCalls bool) fileDeclFact
 type declWalker struct {
 	lang      *gotreesitter.Language
 	src       []byte
-	wantDecls bool
 	wantCalls bool
 	out       *fileDeclFacts
 }
@@ -146,22 +142,22 @@ type declWalker struct {
 func (w *declWalker) walkTests(container *gotreesitter.Node, modPath string) {
 	items := collectAnnotatedNodes(container, w.lang, w.src)
 	for _, it := range items {
-		if it.node == nil {
+		if it.node == nil || hasCfgExcludedAttrInTest(it.attrs, w.lang, w.src) {
 			continue
 		}
 		switch it.node.Type(w.lang) {
 		case nodeModItem:
 			body := it.node.ChildByFieldName(nodeBody, w.lang)
-			if body == nil {
+			if body == nil || hasInnerCfgExcludedInTest(body, w.lang, w.src) {
 				continue
 			}
 			nm := it.node.ChildByFieldName(nodeName, w.lang)
 			if nm == nil {
 				continue
 			}
-			w.walkTests(body, joinModPath(modPath, nm.Text(w.src)))
+			w.walkTests(body, joinModPath(modPath, stripRawIdent(nm.Text(w.src))))
 		case nodeFunctionItem:
-			if !hasTestAttr(it.attrs, w.lang, w.src) {
+			if !hasTestAttrInTestMode(it.attrs, w.lang, w.src) {
 				continue
 			}
 			nm := it.node.ChildByFieldName(nodeName, w.lang)
@@ -169,13 +165,22 @@ func (w *declWalker) walkTests(container *gotreesitter.Node, modPath string) {
 				continue
 			}
 			w.out.tests = append(w.out.tests, conformance.DeclaredTest{
-				Name:      nm.Text(w.src),
+				Name:      stripRawIdent(nm.Text(w.src)),
 				Module:    modPath,
 				StartLine: int(it.node.StartPoint().Row) + 1,
 				Generic:   it.node.ChildByFieldName(nodeTypeParameters, w.lang) != nil,
 			})
 		}
 	}
+}
+
+func hasCfgExcludedAttrInTest(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	for _, attr := range attrs {
+		if isCfgExcludedInTest(attr, lang, src) {
+			return true
+		}
+	}
+	return false
 }
 
 func joinModPath(prefix, name string) string {
@@ -194,15 +199,23 @@ func collectAnnotatedNodes(container *gotreesitter.Node, lang *gotreesitter.Lang
 }
 
 func hasTestAttr(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return hasTestAttrMode(attrs, lang, src, false)
+}
+
+func hasTestAttrInTestMode(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	return hasTestAttrMode(attrs, lang, src, true)
+}
+
+func hasTestAttrMode(attrs []*gotreesitter.Node, lang *gotreesitter.Language, src []byte, includeCfgAttr bool) bool {
 	for _, attrItem := range attrs {
-		if isTestAttrItem(attrItem, lang, src) {
+		if isTestAttrItem(attrItem, lang, src, includeCfgAttr) {
 			return true
 		}
 	}
 	return false
 }
 
-func isTestAttrItem(attrItem *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+func isTestAttrItem(attrItem *gotreesitter.Node, lang *gotreesitter.Language, src []byte, includeCfgAttr bool) bool {
 	for i := 0; i < attrItem.NamedChildCount(); i++ {
 		attr := attrItem.NamedChild(i)
 		if attr.Type(lang) != nodeAttribute || attr.NamedChildCount() == 0 {
@@ -211,16 +224,61 @@ func isTestAttrItem(attrItem *gotreesitter.Node, lang *gotreesitter.Language, sr
 		head := attr.NamedChild(0)
 		switch head.Type(lang) {
 		case nodeIdentifier:
-			if isTestAttrName(head.Text(src)) {
+			name := stripRawIdent(head.Text(src))
+			if isTestAttrName(name) {
 				return true
 			}
+			if includeCfgAttr && name == kwCfgAttr {
+				if args := attr.ChildByFieldName("arguments", lang); args != nil && cfgAttrHasTest(args, lang, src) {
+					return true
+				}
+			}
 		case nodeScopedIdentifier:
-			if nm := head.ChildByFieldName(nodeName, lang); nm != nil && isTestAttrName(nm.Text(src)) {
+			if nm := head.ChildByFieldName(nodeName, lang); nm != nil && isTestAttrName(stripRawIdent(nm.Text(src))) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func cfgAttrHasTest(args *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	clauses := splitTokenTreeClauses(args, lang)
+	if len(clauses) < 2 || evalCfgPred(clauses[0], lang, src, true) != cfgTrue {
+		return false
+	}
+	for _, cl := range clauses[1:] {
+		if testAttrClauseMatches(cl, lang, src) {
+			return true
+		}
+	}
+	return false
+}
+
+func testAttrClauseMatches(cl []*gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	if len(cl) == 0 {
+		return false
+	}
+	if len(cl) >= 2 && cl[0].Type(lang) == nodeIdentifier && cl[0].Text(src) == kwCfgAttr && cl[len(cl)-1].Type(lang) == nodeTokenTree {
+		return cfgAttrHasTest(cl[len(cl)-1], lang, src)
+	}
+	if len(cl) > 1 && cl[len(cl)-1].Type(lang) == nodeTokenTree {
+		cl = cl[:len(cl)-1]
+	}
+	if len(cl) == 1 {
+		n := cl[0]
+		switch n.Type(lang) {
+		case nodeIdentifier:
+			return isTestAttrName(stripRawIdent(n.Text(src)))
+		case nodeScopedIdentifier:
+			if nm := n.ChildByFieldName(nodeName, lang); nm != nil {
+				return isTestAttrName(stripRawIdent(nm.Text(src)))
+			}
+		}
+		return false
+	}
+	last := cl[len(cl)-1]
+	return last.Type(lang) == nodeIdentifier && isTestAttrName(stripRawIdent(last.Text(src)))
 }
 
 func isTestAttrName(name string) bool {
@@ -245,7 +303,7 @@ func (w *declWalker) visitTopItem(n *gotreesitter.Node, modPath string) {
 			return
 		}
 		if nm := n.ChildByFieldName(nodeName, w.lang); nm != nil {
-			w.walkContainer(body, joinModPath(modPath, nm.Text(w.src)))
+			w.walkContainer(body, joinModPath(modPath, stripRawIdent(nm.Text(w.src))))
 		}
 	case nodeStructItem:
 		w.visitStructItem(n, modPath)
@@ -309,9 +367,7 @@ func (w *declWalker) visitStructItem(n *gotreesitter.Node, modPath string) {
 	if body := n.ChildByFieldName(nodeBody, w.lang); body != nil {
 		item.fieldIdxs = w.extractStructFields(body, name, modPath)
 	}
-	itemIdx := len(w.out.items)
 	w.out.items = append(w.out.items, item)
-	w.out.itemByDecl[declIdx] = itemIdx
 }
 
 func (w *declWalker) extractStructFields(body *gotreesitter.Node, owner, modPath string) []int {
@@ -428,9 +484,7 @@ func (w *declWalker) visitEnumItem(n *gotreesitter.Node, modPath string) {
 	if body := n.ChildByFieldName(nodeBody, w.lang); body != nil {
 		item.fieldIdxs = w.extractEnumVariantFields(body, name, modPath, exported)
 	}
-	itemIdx := len(w.out.items)
 	w.out.items = append(w.out.items, item)
-	w.out.itemByDecl[declIdx] = itemIdx
 }
 
 func (w *declWalker) visitTraitItem(n *gotreesitter.Node, modPath string) {
@@ -485,7 +539,6 @@ func (w *declWalker) visitTraitItem(n *gotreesitter.Node, modPath string) {
 		}
 	}
 	w.out.items = append(w.out.items, item)
-	w.out.itemByDecl[declIdx] = itemIdx
 }
 
 func (w *declWalker) visitTypeItem(n *gotreesitter.Node, modPath string) {
@@ -513,7 +566,6 @@ func (w *declWalker) visitTypeItem(n *gotreesitter.Node, modPath string) {
 		implOwnerIdx:  -1,
 		traitOwnerIdx: -1,
 	})
-	itemIdx := len(w.out.items)
 	w.out.items = append(w.out.items, itemMeta{
 		kind:       declKindType,
 		name:       name,
@@ -524,7 +576,6 @@ func (w *declWalker) visitTypeItem(n *gotreesitter.Node, modPath string) {
 		whereNode:  whereNode,
 		targetNode: targetNode,
 	})
-	w.out.itemByDecl[declIdx] = itemIdx
 }
 
 func (w *declWalker) visitConstOrStatic(n *gotreesitter.Node, kind, modPath string) {
@@ -532,9 +583,10 @@ func (w *declWalker) visitConstOrStatic(n *gotreesitter.Node, kind, modPath stri
 	if nm == nil {
 		return
 	}
+	name := nm.Text(w.src)
 	declIdx := w.addDecl(conformance.Declaration{
 		Kind:      kind,
-		Name:      nm.Text(w.src),
+		Name:      name,
 		Exported:  hasVisibilityModifier(n, w.lang),
 		StartLine: int(n.StartPoint().Row) + 1,
 		EndLine:   int(n.EndPoint().Row) + 1,
@@ -545,15 +597,18 @@ func (w *declWalker) visitConstOrStatic(n *gotreesitter.Node, kind, modPath stri
 		implOwnerIdx:  -1,
 		traitOwnerIdx: -1,
 	})
-	itemIdx := len(w.out.items)
 	w.out.items = append(w.out.items, itemMeta{
 		kind:      kind,
-		name:      nm.Text(w.src),
+		name:      name,
 		modPath:   modPath,
 		declIndex: declIdx,
 		node:      n,
 	})
-	w.out.itemByDecl[declIdx] = itemIdx
+	if w.wantCalls {
+		if val := n.ChildByFieldName("value", w.lang); val != nil {
+			w.walkCalls(val, n, declIdx, name, "", modPath, -1)
+		}
+	}
 }
 
 func (w *declWalker) visitImplItem(n *gotreesitter.Node, modPath string) {
@@ -631,7 +686,6 @@ func (w *declWalker) visitFunctionItem(n *gotreesitter.Node, modPath, owner stri
 		traitOwnerIdx: traitIdx,
 	})
 	if owner == "" {
-		itemIdx := len(w.out.items)
 		w.out.items = append(w.out.items, itemMeta{
 			kind:       declKindFunc,
 			name:       name,
@@ -641,7 +695,6 @@ func (w *declWalker) visitFunctionItem(n *gotreesitter.Node, modPath, owner stri
 			typeParams: typeParams,
 			whereNode:  whereNode,
 		})
-		w.out.itemByDecl[declIdx] = itemIdx
 	}
 	if w.wantCalls {
 		if body := n.ChildByFieldName(nodeBody, w.lang); body != nil {
@@ -703,7 +756,25 @@ func (w *declWalker) walkCalls(n *gotreesitter.Node, fnNode *gotreesitter.Node, 
 		return
 	}
 	switch n.Type(w.lang) {
-	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem, nodeUnionItem, nodeImplItem:
+	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem, nodeUnionItem:
+		return
+	case nodeImplItem:
+		body := n.ChildByFieldName(nodeBody, w.lang)
+		if body == nil {
+			return
+		}
+		localOwner := baseTypeIdent(n.ChildByFieldName(nodeType, w.lang), w.lang, w.src)
+		for _, it := range collectAnnotatedNodes(body, w.lang, w.src) {
+			if it.cfgTest || it.node == nil || it.node.Type(w.lang) != nodeFunctionItem {
+				continue
+			}
+			mNm := it.node.ChildByFieldName(nodeName, w.lang)
+			mBody := it.node.ChildByFieldName(nodeBody, w.lang)
+			if mNm == nil || mBody == nil {
+				continue
+			}
+			w.walkCalls(mBody, it.node, -1, mNm.Text(w.src), localOwner, modPath, -1)
+		}
 		return
 	case nodeFunctionItem:
 		// Nested fn inside a function body establishes its own enclosing function.
@@ -738,7 +809,6 @@ func (w *declWalker) walkCalls(n *gotreesitter.Node, fnNode *gotreesitter.Node, 
 				fnMetaIdx:    fnMetaIdx,
 				modPath:      modPath,
 				implBlockIdx: implIdx,
-				ownerName:    owner,
 			})
 		}
 	}

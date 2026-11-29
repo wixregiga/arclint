@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -104,40 +105,126 @@ func readExampleDomain(repo fs.FS) (exampleEntries, error) {
 	if err != nil {
 		return exampleEntries{}, fmt.Errorf("%s: %w", exampleDomain, err)
 	}
-	entries, err := parseExampleEntries(exampleDomain, data, recording)
+	entries, goLang, err := parseExampleEntries(exampleDomain, data, recording)
 	if err != nil {
 		return exampleEntries{}, err
 	}
-	if _, err := parseExampleEntries(rsDomain, rsData, recording); err != nil {
+	_, rsLang, err := parseExampleEntries(rsDomain, rsData, recording)
+	if err != nil {
 		return exampleEntries{}, err
+	}
+	if !reflect.DeepEqual(normalizeExampleDomain(goLang), normalizeExampleDomain(rsLang)) {
+		return exampleEntries{}, fmt.Errorf("domain.arclint.yaml differs between %s and %s outside verified_by and line numbers", exampleDomain, rsDomain)
 	}
 	return entries, nil
 }
 
-func parseExampleEntries(domainPath string, data []byte, recording vocab.DomainRecording) (exampleEntries, error) {
+func normalizeExampleDomain(lang vocab.UbiquitousLanguage) vocab.UbiquitousLanguage {
+	out := lang
+	out.Recording = vocab.DomainRecording{}
+	out.DescriptionLine = 0
+	out.Relations = append([]vocab.ContextRelation(nil), lang.Relations...)
+	for i := range out.Relations {
+		out.Relations[i].Line = 0
+	}
+	out.Contexts = append([]vocab.BoundedContext(nil), lang.Contexts...)
+	for i := range out.Contexts {
+		ctx := out.Contexts[i]
+		ctx.Line = 0
+		ctx.Aggregates = normalizeAggregates(ctx.Aggregates)
+		ctx.ValueObjects = normalizeValueObjects(ctx.ValueObjects)
+		ctx.Events = append([]vocab.DomainEvent(nil), ctx.Events...)
+		for j := range ctx.Events {
+			ctx.Events[j].Line = 0
+		}
+		ctx.Services = normalizeServices(ctx.Services)
+		ctx.Specifications = append([]vocab.Specification(nil), ctx.Specifications...)
+		for j := range ctx.Specifications {
+			ctx.Specifications[j].Line = 0
+		}
+		ctx.Questions = append([]vocab.Question(nil), ctx.Questions...)
+		for j := range ctx.Questions {
+			ctx.Questions[j].Line = 0
+		}
+		out.Contexts[i] = ctx
+	}
+	return out
+}
+
+func normalizeAggregates(in []vocab.Aggregate) []vocab.Aggregate {
+	out := append([]vocab.Aggregate(nil), in...)
+	for i := range out {
+		out[i].Line = 0
+		out[i].Entities = append([]vocab.Entity(nil), out[i].Entities...)
+		for j := range out[i].Entities {
+			out[i].Entities[j].Line = 0
+		}
+		out[i].Invariants = normalizeInvariants(out[i].Invariants)
+		out[i].Assertions = normalizeAssertions(out[i].Assertions)
+	}
+	return out
+}
+
+func normalizeValueObjects(in []vocab.ValueObject) []vocab.ValueObject {
+	out := append([]vocab.ValueObject(nil), in...)
+	for i := range out {
+		out[i].Line = 0
+		out[i].Invariants = normalizeInvariants(out[i].Invariants)
+	}
+	return out
+}
+
+func normalizeServices(in []vocab.DomainService) []vocab.DomainService {
+	out := append([]vocab.DomainService(nil), in...)
+	for i := range out {
+		out[i].Line = 0
+		out[i].Assertions = normalizeAssertions(out[i].Assertions)
+	}
+	return out
+}
+
+func normalizeInvariants(in []vocab.Invariant) []vocab.Invariant {
+	out := append([]vocab.Invariant(nil), in...)
+	for i := range out {
+		out[i].VerifiedBy = nil
+		out[i].Line = 0
+	}
+	return out
+}
+
+func normalizeAssertions(in []vocab.Assertion) []vocab.Assertion {
+	out := append([]vocab.Assertion(nil), in...)
+	for i := range out {
+		out[i].VerifiedBy = nil
+		out[i].Line = 0
+	}
+	return out
+}
+
+func parseExampleEntries(domainPath string, data []byte, recording vocab.DomainRecording) (exampleEntries, vocab.UbiquitousLanguage, error) {
 	lang, err := vocabyaml.Parse(data, recording)
 	if err != nil {
-		return exampleEntries{}, fmt.Errorf("%s: %w", domainPath, err)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s: %w", domainPath, err)
 	}
 	ctx, ok := lang.Context(exampleContext)
 	if !ok {
-		return exampleEntries{}, fmt.Errorf("%s records no context %q", domainPath, exampleContext)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s records no context %q", domainPath, exampleContext)
 	}
 	value, ok := ctx.ValueObject(exampleValue)
 	if !ok || len(value.Invariants) == 0 {
-		return exampleEntries{}, fmt.Errorf("%s records no value object %s with an invariant", domainPath, exampleValue)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s records no value object %s with an invariant", domainPath, exampleValue)
 	}
 	agg, ok := ctx.Aggregate(exampleAggregate)
 	if !ok || len(agg.Invariants) == 0 || len(agg.Assertions) == 0 {
-		return exampleEntries{}, fmt.Errorf("%s records no aggregate %s with an invariant and an assertion", domainPath, exampleAggregate)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s records no aggregate %s with an invariant and an assertion", domainPath, exampleAggregate)
 	}
 	svc, ok := ctx.Service(exampleService)
 	if !ok {
-		return exampleEntries{}, fmt.Errorf("%s records no service %s", domainPath, exampleService)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s records no service %s", domainPath, exampleService)
 	}
 	svcAs, ok := svc.Assertion(exampleServiceAs)
 	if !ok {
-		return exampleEntries{}, fmt.Errorf("%s: service %s records no assertion %s", domainPath, exampleService, exampleServiceAs)
+		return exampleEntries{}, vocab.UbiquitousLanguage{}, fmt.Errorf("%s: service %s records no assertion %s", domainPath, exampleService, exampleServiceAs)
 	}
 	return exampleEntries{
 		value:    value,
@@ -147,7 +234,7 @@ func parseExampleEntries(domainPath string, data []byte, recording vocab.DomainR
 		aggAs:    agg.Assertions[0],
 		svc:      svc,
 		svcAs:    svcAs,
-	}, nil
+	}, lang, nil
 }
 
 // page accumulates the Markdown and the numbered list of references the

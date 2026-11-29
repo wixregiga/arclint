@@ -2,10 +2,11 @@
 """Offline unit tests for the Rust oracle comparator."""
 from __future__ import annotations
 
-import contextlib
-import io
+import json
 from pathlib import Path
 import sys
+import tempfile
+from typing import Any, Callable
 import unittest
 from unittest import mock
 
@@ -16,351 +17,412 @@ except ImportError:  # pragma: no cover - fallback when invoked directly under -
     import compare
 
 
+def build_synthetic_suite() -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    Path,
+    Callable[[dict[str, Any]], list[dict[str, Any]]],
+    Callable[[Path], str],
+]:
+    root = Path("/tmp/arclint_rust_oracle_fixture").resolve()
+    role_file = (root / "src/role/role.rs").resolve()
+    other_file = (root / "src/role/role_id.rs").resolve()
+    ext_vec = Path("/tmp/rustlib/src/rust/library/alloc/src/vec/mod.rs").resolve()
+    ext_str = Path("/tmp/rustlib/src/rust/library/core/src/str/mod.rs").resolve()
+    ext_string = Path("/tmp/rustlib/src/rust/library/alloc/src/string.rs").resolve()
+    ext_slice = Path("/tmp/rustlib/src/rust/library/core/src/slice/mod.rs").resolve()
+    ext_atomic = Path("/tmp/rustlib/src/rust/library/core/src/sync/atomic.rs").resolve()
+    ext_serde = Path("/tmp/.cargo/registry/src/index/serde-1.0.210/src/de/mod.rs").resolve()
+
+    files = {
+        role_file: (
+            "pub struct Role {\n"
+            "    pub id: RoleID,\n"
+            "}\n"
+            "pub enum RoleError {\n"
+            "    DuplicateMember(String),\n"
+            "}\n"
+            "pub mod a {\n"
+            "    pub fn hit() {}\n"
+            "}\n"
+            "pub mod b {\n"
+            "    pub fn hit() {}\n"
+            "}\n"
+            "impl Role {\n"
+            "    pub fn assign_user(&mut self) {\n"
+            "        let local_name = \"ok\";\n"
+            "        let _ = Self::build().trim();\n"
+            "    }\n"
+            "}\n"
+            "pub fn run() {}\n"
+        ),
+        other_file: "pub struct RoleID(u64);\n",
+        ext_vec: (
+            "pub struct Vec<T> { _p: T }\n"
+            "impl<T> Vec<T> {\n"
+            "    pub fn new() -> Self { todo!() }\n"
+            "    pub fn push(&mut self, v: T) {}\n"
+            "}\n"
+        ),
+        ext_str: "impl str {\n    pub fn trim(&self) -> &str { self }\n}\n",
+        ext_string: "pub struct String;\nimpl String {\n    pub fn new() -> Self { String }\n}\n",
+        ext_slice: "impl<T> [T] {\n    pub const fn iter(&self) {}\n    pub fn contains(&self, x: &T) -> bool { false }\n}\n",
+        ext_atomic: (
+            "pub struct Atomic<T> { _v: T }\n"
+            "pub type DirectAlias = Atomic<u32>;\n"
+            "macro_rules! atomic_int {\n"
+            "    ($int_ty:ty, $atomic_ty:ident) => {\n"
+            "        pub type $atomic_ty = Atomic<$int_ty>;\n"
+            "        impl $atomic_ty {\n"
+            "            pub const fn new(v: $int_ty) -> Self { loop {} }\n"
+            "        }\n"
+            "    };\n"
+            "}\n"
+            "atomic_int!(u64, AtomicU64);\n"
+        ),
+        ext_serde: "pub trait Deserialize {\n    fn deserialize();\n}\n",
+    }
+
+    declarations = [
+        {"File": "src/role/role.rs", "Owner": "", "Name": "Role", "Kind": "struct", "Line": 0, "EndLine": 2},
+        {"File": "src/role/role.rs", "Owner": "", "Name": "RoleError", "Kind": "enum", "Line": 3, "EndLine": 5},
+        {"File": "src/role/role.rs", "Owner": "", "Name": "hit", "Kind": "func", "Line": 7, "EndLine": 7},
+        {"File": "src/role/role.rs", "Owner": "", "Name": "hit", "Kind": "func", "Line": 10, "EndLine": 10},
+        {"File": "src/role/role.rs", "Owner": "Role", "Name": "assign_user", "Kind": "method", "Line": 13, "EndLine": 16},
+        {"File": "src/role/role.rs", "Owner": "", "Name": "run", "Kind": "func", "Line": 18, "EndLine": 18},
+        {"File": "src/role/role_id.rs", "Owner": "", "Name": "RoleID", "Kind": "struct", "Line": 0, "EndLine": 0},
+    ]
+
+    queries = [
+        {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "declared", "File": "src/role/role.rs", "Package": "", "Owner": "Role", "Name": "assign_user", "Reason": ""},
+        },
+        {
+            "File": "src/role/role.rs", "Line": 14, "Character": 12,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std", "Owner": "Vec", "Name": "push", "Reason": ""},
+        },
+        {
+            "File": "src/role/role.rs", "Line": 14, "Character": 4,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "declared", "File": "src/role/role.rs", "Package": "", "Owner": "", "Name": "Role", "Reason": ""},
+        },
+        {
+            "File": "src/role/role.rs", "Line": 1, "Character": 12,
+            "Method": "textDocument/definition", "Kind": "holds",
+            "Expected": {"Resolution": "declared", "File": "src/role/role_id.rs", "Package": "", "Owner": "", "Name": "RoleID", "Reason": ""},
+        },
+    ]
+
+    def query_fn(q: dict[str, Any]) -> list[dict[str, Any]]:
+        key = (q["Kind"], q["Line"])
+        if key == ("call", 14) and q["Expected"]["Resolution"] == "declared":
+            return [{"targetUri": role_file.as_uri(), "targetSelectionRange": {"start": {"line": 13, "character": 11}}}]
+        if key == ("call", 14) and q["Expected"]["Resolution"] == "external":
+            return [{"uri": ext_vec.as_uri(), "range": {"start": {"line": 3, "character": 11}}}]
+        if key == ("receiver", 14):
+            return [{"uri": role_file.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
+        if key == ("holds", 1):
+            return [{"uri": other_file.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
+        return []
+
+    def reader(path: Path) -> str:
+        resolved = path.resolve()
+        if resolved not in files:
+            raise FileNotFoundError(str(resolved))
+        return files[resolved]
+
+    return queries, declarations, root, query_fn, reader
+
+
 class UTF16OffsetTests(unittest.TestCase):
-    def test_ascii_and_bounds(self) -> None:
-        line = "pub fn execute(&self) {}"
-        self.assertEqual(compare.utf16_offset_to_byte(line, -2), 0)
-        self.assertEqual(compare.utf16_offset_to_byte(line, 0), 0)
-        self.assertEqual(compare.utf16_offset_to_byte(line, 7), 7)
-        self.assertEqual(compare.utf16_offset_to_byte(line, 100), len(line.encode("utf-8")))
-
-    def test_multibyte_bmp_and_non_bmp_unicode(self) -> None:
-        # "é" and "中" are 1 UTF-16 unit each (2 and 3 UTF-8 bytes);
-        # "🦀" (U+1F980) is 2 UTF-16 units (4 UTF-8 bytes).
+    def test_unicode_and_bounds(self) -> None:
         line = "// café 中 🦀 pub struct Crab;"
-        prefix_before_crab = "// café 中 "
-        expected_before_crab = len(prefix_before_crab.encode("utf-8"))
-        self.assertEqual(compare.utf16_offset_to_byte(line, len(prefix_before_crab)), expected_before_crab)
-
-        # Mid-surrogate offset clamps to the code point boundary.
-        self.assertEqual(compare.utf16_offset_to_byte(line, len(prefix_before_crab) + 1), expected_before_crab)
-
-        after_crab_utf16 = len(prefix_before_crab) + 2 + 1  # crab (2) + space (1)
-        expected_after_crab = len((prefix_before_crab + "🦀 ").encode("utf-8"))
-        self.assertEqual(compare.utf16_offset_to_byte(line, after_crab_utf16), expected_after_crab)
+        prefix = "// café 中 "
+        self.assertEqual(compare.utf16_offset_to_byte(line, -2), 0)
+        self.assertEqual(compare.utf16_offset_to_byte(line, len(prefix)), len(prefix.encode("utf-8")))
+        self.assertEqual(compare.utf16_offset_to_byte(line, len(prefix) + 1), len(prefix.encode("utf-8")))
+        self.assertEqual(compare.utf16_offset_to_byte(line, len(prefix) + 3), len((prefix + "🦀 ").encode("utf-8")))
 
 
-class ExtractRustSymbolTests(unittest.TestCase):
-    def test_struct_tuple_struct_enum_trait_type_fn(self) -> None:
-        src = [
-            "pub struct Tenant {",
-            "    pub id: TenantID,",
-            "}",
-            "pub(crate) struct RoleID(TenantID, RoleName);",
-            "pub enum RoleError {",
-            "    InvalidInput(String),",
-            "}",
-            "pub trait RoleRepository: Send + Sync {",
-            "    fn save(&self, role: Role);",
-            "}",
-            "pub type TenantMap = HashMap<TenantID, Tenant>;",
-            "pub async fn provision(name: &str) -> impl Display {",
-            "    let local_val = 42;",
-            "}",
-        ]
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 0, 11),
-            {"name": "Tenant", "owner": "", "kind": "struct"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 0, 0),
-            {"name": "Tenant", "owner": "", "kind": "struct"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 3, 18),
-            {"name": "RoleID", "owner": "", "kind": "struct"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 4, 9),
-            {"name": "RoleError", "owner": "", "kind": "enum"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 5, 4),
-            {"name": "InvalidInput", "owner": "RoleError", "kind": "variant"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 7, 10),
-            {"name": "RoleRepository", "owner": "", "kind": "trait"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 8, 7),
-            {"name": "save", "owner": "RoleRepository", "kind": "method"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 10, 9),
-            {"name": "TenantMap", "owner": "", "kind": "type"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 11, 13),
-            {"name": "provision", "owner": "", "kind": "fn"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 12, 8),
-            {"name": "local_val", "owner": "", "kind": "local"},
-        )
-
-    def test_impl_methods_generics_multiline_and_single_line(self) -> None:
-        src = [
-            "/* comment with impl Fake { */",
-            "impl<'a, T: Clone>",
-            "    fmt::Display",
-            "    for crate::tenant::TenantError<'a, T>",
-            "where",
-            "    T: for<'b> From<&'b str>,",
-            "{",
-            "    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {",
-            "        let s = \"impl NotOwner { fn nope() }\";",
-            "        Ok(())",
-            "    }",
-            "}",
-            "impl SingleLine { pub fn ping(&self) {} }",
-            "mod inner { pub fn helper() {} }",
-        ]
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 7, 7),
-            {"name": "fmt", "owner": "TenantError", "kind": "method"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 12, 25),
-            {"name": "ping", "owner": "SingleLine", "kind": "method"},
-        )
-        self.assertEqual(
-            compare.extract_rust_symbol_at_line(src, 13, 19),
-            {"name": "helper", "owner": "", "kind": "fn"},
-        )
-
-
-class CompareAndEvaluateTests(unittest.TestCase):
+class EndpointPrecisionTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.root = Path("/tmp/arclint_rust_unit_repo").resolve()
+        self.queries, self.declarations, self.root, _, self.reader = build_synthetic_suite()
+        self.decl_index = compare.build_decl_index(self.declarations)
         self.role_file = (self.root / "src/role/role.rs").resolve()
         self.other_file = (self.root / "src/role/role_id.rs").resolve()
-        self.ext_std_vec = Path("/tmp/rustlib/src/rust/library/alloc/src/vec/mod.rs").resolve()
-        self.ext_std_str = Path("/tmp/rustlib/src/rust/library/core/src/str/mod.rs").resolve()
+        self.ext_str = Path("/tmp/rustlib/src/rust/library/core/src/str/mod.rs").resolve()
+        self.ext_string = Path("/tmp/rustlib/src/rust/library/alloc/src/string.rs").resolve()
+        self.ext_slice = Path("/tmp/rustlib/src/rust/library/core/src/slice/mod.rs").resolve()
+        self.ext_atomic = Path("/tmp/rustlib/src/rust/library/core/src/sync/atomic.rs").resolve()
+        self.ext_vec = Path("/tmp/rustlib/src/rust/library/alloc/src/vec/mod.rs").resolve()
         self.ext_serde = Path("/tmp/.cargo/registry/src/index/serde-1.0.210/src/de/mod.rs").resolve()
-        self.files = {
-            self.role_file: (
-                "pub struct Role {\n"
-                "    pub id: RoleID,\n"
-                "}\n"
-                "pub enum RoleError {\n"
-                "    DuplicateMember(String),\n"
-                "}\n"
-                "impl Role {\n"
-                "    pub fn assign_user(&mut self) {\n"
-                "        let local_name = \"ok\";\n"
-                "    }\n"
-                "}\n"
-            ),
-            self.other_file: "pub struct RoleID(u64);\n",
-            self.ext_std_vec: (
-                "pub struct Vec<T> { _p: T }\n"
-                "impl<T> Vec<T> {\n"
-                "    pub fn push(&mut self, v: T) {}\n"
-                "}\n"
-            ),
-            self.ext_std_str: (
-                "impl str {\n"
-                "    pub fn trim(&self) -> &str { self }\n"
-                "}\n"
-            ),
-            self.ext_serde: (
-                "pub trait Deserialize {\n"
-                "    fn deserialize();\n"
-                "}\n"
-            ),
-        }
 
-    def read_file(self, path: Path) -> str:
-        resolved = path.resolve()
-        if resolved not in self.files:
-            raise FileNotFoundError(str(resolved))
-        return self.files[resolved]
-
-    def _query(
-        self,
-        kind: str,
-        resolution: str,
-        *,
-        file: str = "",
-        package: str = "",
-        owner: str = "",
-        name: str = "",
-        reason: str = "",
-    ) -> dict:
-        return {
-            "File": "src/role/role.rs",
-            "Line": 7,
-            "Character": 10,
-            "Method": "textDocument/typeDefinition" if kind == "receiver" else "textDocument/definition",
-            "Kind": kind,
-            "Expected": {
-                "Resolution": resolution,
-                "File": file,
-                "Package": package,
-                "Owner": owner,
-                "Name": name,
-                "Reason": reason,
-            },
-        }
-
-    def test_declared_matches_and_mismatches(self) -> None:
-        # LocationLink on method
-        q_method = self._query("call", "declared", file="src/role/role.rs", owner="Role", name="assign_user")
-        loc_method = [{"targetUri": self.role_file.as_uri(), "targetSelectionRange": {"start": {"line": 7, "character": 11}}}]
-        self.assertTrue(compare.compare_query(q_method, loc_method, self.root, self.read_file)["agreed"])
-
-        # Location (non-link) on tuple struct
-        q_holds = self._query("holds", "declared", file="src/role/role_id.rs", name="RoleID")
-        loc_holds = {"uri": self.other_file.as_uri(), "range": {"start": {"line": 0, "character": 11}}}
-        self.assertTrue(compare.compare_query(q_holds, loc_holds, self.root, self.read_file)["agreed"])
-
-        # Enum variant constructor maps to enclosing enum
-        q_variant = self._query("call", "declared", file="src/role/role.rs", name="RoleError")
-        loc_variant = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 4, "character": 4}}}]
-        self.assertTrue(compare.compare_query(q_variant, loc_variant, self.root, self.read_file)["agreed"])
-
-        # Wrong file, wrong owner, wrong name, missing locations, outside root
-        q_wrong_file = self._query("holds", "declared", file="src/role/role.rs", name="RoleID")
-        self.assertFalse(compare.compare_query(q_wrong_file, loc_holds, self.root, self.read_file)["agreed"])
-
-        q_wrong_owner = self._query("call", "declared", file="src/role/role.rs", owner="Other", name="assign_user")
-        self.assertFalse(compare.compare_query(q_wrong_owner, loc_method, self.root, self.read_file)["agreed"])
-
-        q_wrong_name = self._query("call", "declared", file="src/role/role.rs", owner="Role", name="other_fn")
-        self.assertFalse(compare.compare_query(q_wrong_name, loc_method, self.root, self.read_file)["agreed"])
-
-        self.assertFalse(compare.compare_query(q_method, [], self.root, self.read_file)["agreed"])
-
-        loc_outside = [{"uri": self.ext_std_vec.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
-        q_ext_target = self._query("holds", "declared", file="src/role/role.rs", name="Vec")
-        self.assertFalse(compare.compare_query(q_ext_target, loc_outside, self.root, self.read_file)["agreed"])
-
-    def test_external_matches_and_mismatches(self) -> None:
-        q_vec_push = self._query("call", "external", package="std", owner="Vec", name="push")
-        loc_vec_push = [{"uri": self.ext_std_vec.as_uri(), "range": {"start": {"line": 2, "character": 11}}}]
-        self.assertTrue(compare.compare_query(q_vec_push, loc_vec_push, self.root, self.read_file)["agreed"])
-
-        # Stdlib deref: String::trim resolves to impl str { fn trim }
-        q_str_trim = self._query("call", "external", package="std", owner="String", name="trim")
-        loc_str_trim = [{"uri": self.ext_std_str.as_uri(), "range": {"start": {"line": 1, "character": 11}}}]
-        self.assertTrue(compare.compare_query(q_str_trim, loc_str_trim, self.root, self.read_file)["agreed"])
-
-        # Cargo registry crate
-        q_serde = self._query("call", "external", package="serde", owner="Deserialize", name="deserialize")
-        loc_serde = [{"uri": self.ext_serde.as_uri(), "range": {"start": {"line": 1, "character": 7}}}]
-        self.assertTrue(compare.compare_query(q_serde, loc_serde, self.root, self.read_file)["agreed"])
-
-        # Mismatches: wrong package, wrong name, wrong crate owner, inside root, empty
-        q_bad_pkg = self._query("call", "external", package="tokio", owner="Deserialize", name="deserialize")
-        self.assertFalse(compare.compare_query(q_bad_pkg, loc_serde, self.root, self.read_file)["agreed"])
-
-        q_bad_owner = self._query("call", "external", package="serde", owner="Serialize", name="deserialize")
-        self.assertFalse(compare.compare_query(q_bad_owner, loc_serde, self.root, self.read_file)["agreed"])
-
-        q_bad_name = self._query("call", "external", package="std", owner="Vec", name="pop")
-        self.assertFalse(compare.compare_query(q_bad_name, loc_vec_push, self.root, self.read_file)["agreed"])
-
-        loc_inside = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
-        q_inside = self._query("holds", "external", package="std", name="Role")
-        self.assertFalse(compare.compare_query(q_inside, loc_inside, self.root, self.read_file)["agreed"])
-        self.assertFalse(compare.compare_query(q_vec_push, [], self.root, self.read_file)["agreed"])
-
-    def test_local_and_undetermined(self) -> None:
-        q_local_slice = self._query("receiver", "local", name="[u8]")
-        loc_local = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 8, "character": 12}}}]
-        res_local = compare.compare_query(q_local_slice, loc_local, self.root, self.read_file)
-        self.assertTrue(res_local["agreed"])
-
-        q_local_ident = self._query("receiver", "local", name="local_name")
-        self.assertTrue(compare.compare_query(q_local_ident, loc_local, self.root, self.read_file)["agreed"])
-
-        q_local_wrong_ident = self._query("receiver", "local", name="other_name")
-        self.assertFalse(compare.compare_query(q_local_wrong_ident, loc_local, self.root, self.read_file)["agreed"])
-        self.assertFalse(compare.compare_query(q_local_slice, [], self.root, self.read_file)["agreed"])
-
-        # Undetermined never counts as agreed even when locations are supplied
-        q_undet = self._query("call", "undetermined", reason="untracked closure")
-        res_undet = compare.compare_query(q_undet, loc_local, self.root, self.read_file)
-        self.assertEqual(res_undet["status"], "undetermined")
-        self.assertFalse(res_undet["agreed"])
-        self.assertEqual(res_undet["reason"], "untracked closure")
-
-    def test_evaluate_queries_summary(self) -> None:
-        queries = [
-            self._query("call", "declared", file="src/role/role.rs", owner="Role", name="assign_user"),
-            self._query("call", "external", package="std", owner="Vec", name="push"),
-            self._query("receiver", "local", name="[u8]"),
-            self._query("call", "undetermined", reason="dynamic call"),
-            self._query("holds", "declared", file="src/role/role.rs", name="Missing"),
-        ]
-        called_indices: list[int] = []
-
-        def fake_lsp(q: dict) -> list[dict]:
-            idx = queries.index(q)
-            called_indices.append(idx)
-            if idx == 0:
-                return [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 7, "character": 11}}}]
-            if idx == 1:
-                return [{"uri": self.ext_std_vec.as_uri(), "range": {"start": {"line": 2, "character": 11}}}]
-            if idx == 2:
-                return [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 8, "character": 12}}}]
-            return []
-
-        report = compare.evaluate_queries(queries, self.root, fake_lsp, read_file=self.read_file)
-        # Undetermined query (index 3) must not invoke LSP.
-        self.assertEqual(called_indices, [0, 1, 2, 4])
-        self.assertEqual(report["counts"]["total"], 5)
-        self.assertEqual(report["counts"]["checked"], 4)
-        self.assertEqual(report["counts"]["agreed"], 3)
-        self.assertEqual(report["counts"]["disagreed"], 1)
-        self.assertEqual(report["counts"]["local"], 1)
-        self.assertEqual(report["counts"]["local_agreed"], 1)
-        self.assertEqual(report["counts"]["undetermined"], 1)
-        self.assertEqual(report["undetermined_reasons"], {"dynamic call": 1})
-        self.assertEqual(len(report["disagreements"]), 1)
-        self.assertEqual(report["disagreements"][0]["query"]["Expected"]["Name"], "Missing")
-
-
-class NegativeControlsTests(unittest.TestCase):
-    def test_synthetic_negative_controls_reject_all_four(self) -> None:
-        result = compare.run_negative_controls()
-        self.assertEqual(result["rejected"], 4)
-        self.assertEqual(
-            result["categories"],
-            ["declared_target", "external_target", "declared_receiver", "field_holds"],
+    def test_declared_disambiguation_enum_and_owner(self) -> None:
+        # Unambiguous method matches by line & owner.
+        q_method = self.queries[0]
+        loc_method = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 13, "character": 11}}}]
+        self.assertTrue(
+            compare.compare_query(q_method, loc_method, self.root, self.reader, self.decl_index)["agreed"]
         )
-        self.assertEqual(result["report"]["counts"]["disagreed"], 4)
-        self.assertEqual(result["report"]["counts"].get("agreed", 0), 0)
 
-    def test_cli_negative_flag(self) -> None:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            rc = compare.main(["--negative"])
-        self.assertEqual(rc, 0)
-        self.assertIn('"rejected": 4', buf.getvalue())
-
-    def test_missing_category_fails_loudly(self) -> None:
-        queries, root, query_fn, read_file = compare._build_synthetic_negative_suite()
-        incomplete = [q for q in queries if q["Kind"] != "holds"]
-        with self.assertRaises(ValueError):
-            compare.run_negative_controls(incomplete, root, query_fn, read_file=read_file)
-
-    def test_unrejected_corruption_fails_loudly(self) -> None:
-        queries, root, query_fn, read_file = compare._build_synthetic_negative_suite()
-        fake_report = {
-            "root": str(root),
-            "counts": {"total": 4, "checked": 4, "agreed": 1, "disagreed": 3},
-            "undetermined_reasons": {},
-            "disagreements": [],
+        # Enum variant constructor within enum span agrees.
+        q_enum = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "declared", "File": "src/role/role.rs", "Package": "", "Owner": "", "Name": "RoleError", "Reason": ""},
         }
-        with mock.patch.object(compare, "evaluate_queries", return_value=fake_report):
-            with self.assertRaises(RuntimeError):
-                compare.run_negative_controls(queries, root, query_fn, read_file=read_file)
+        loc_variant = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 4, "character": 4}}}]
+        self.assertTrue(
+            compare.compare_query(q_enum, loc_variant, self.root, self.reader, self.decl_index)["agreed"]
+        )
 
-    def test_missing_rust_analyzer_binary_fails_loudly(self) -> None:
-        with self.assertRaises(compare.RustAnalyzerError):
-            compare.RustAnalyzerLSP(Path("/tmp"), binary="__nonexistent_rust_analyzer_binary__")
+        # Same-named `a::hit` vs `b::hit` in the same file is marked ambiguous (not agreed).
+        q_hit = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "declared", "File": "src/role/role.rs", "Package": "", "Owner": "", "Name": "hit", "Reason": ""},
+        }
+        loc_b_hit = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 10, "character": 11}}}]
+        res_hit = compare.compare_query(q_hit, loc_b_hit, self.root, self.reader, self.decl_index)
+        self.assertFalse(res_hit["agreed"])
+        self.assertEqual(res_hit["status"], "ambiguous")
+
+    def test_external_owner_and_deref_rules(self) -> None:
+        # String::trim resolves to `impl str { fn trim }` -> allowed stdlib deref.
+        q_trim = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std", "Owner": "String", "Name": "trim", "Reason": ""},
+        }
+        loc_trim = [{"uri": self.ext_str.as_uri(), "range": {"start": {"line": 1, "character": 11}}}]
+        self.assertTrue(compare.compare_query(q_trim, loc_trim, self.root, self.reader)["agreed"])
+
+        # String::new MUST NOT satisfy expected std Vec::new.
+        q_vec_new = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std", "Owner": "Vec", "Name": "new", "Reason": ""},
+        }
+        loc_string_new = [{"uri": self.ext_string.as_uri(), "range": {"start": {"line": 2, "character": 11}}}]
+        self.assertFalse(compare.compare_query(q_vec_new, loc_string_new, self.root, self.reader)["agreed"])
+
+        # Third-party crate match.
+        q_serde = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "serde", "Owner": "Deserialize", "Name": "deserialize", "Reason": ""},
+        }
+        loc_serde = [{"uri": self.ext_serde.as_uri(), "range": {"start": {"line": 1, "character": 7}}}]
+        self.assertTrue(compare.compare_query(q_serde, loc_serde, self.root, self.reader)["agreed"])
+
+    def test_local_rejects_file_level_fn(self) -> None:
+        q_local_ok = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "local", "File": "", "Package": "", "Owner": "", "Name": "local_name", "Reason": ""},
+        }
+        loc_local = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 14, "character": 12}}}]
+        self.assertTrue(
+            compare.compare_query(q_local_ok, loc_local, self.root, self.reader, self.decl_index)["agreed"]
+        )
+
+        # File-level `pub fn run()` must NOT count as local `run`.
+        q_local_run = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "local", "File": "", "Package": "", "Owner": "", "Name": "run", "Reason": ""},
+        }
+        loc_fn_run = [{"uri": self.role_file.as_uri(), "range": {"start": {"line": 18, "character": 7}}}]
+        self.assertFalse(
+            compare.compare_query(q_local_run, loc_fn_run, self.root, self.reader, self.decl_index)["agreed"]
+        )
+
+    def test_slice_deref_and_stdlib_type_alias(self) -> None:
+        # Vec::iter / Vec::contains resolve through `impl<T> [T]` in core/slice.
+        for name, line in (("iter", 1), ("contains", 2)):
+            q = {
+                "File": "src/role/role.rs", "Line": 14, "Character": 8,
+                "Method": "textDocument/definition", "Kind": "call",
+                "Expected": {"Resolution": "external", "File": "", "Package": "std", "Owner": "Vec", "Name": name, "Reason": ""},
+            }
+            loc = [{"uri": self.ext_slice.as_uri(), "range": {"start": {"line": line, "character": 17}}}]
+            self.assertTrue(compare.compare_query(q, loc, self.root, self.reader)["agreed"])
+
+        # Literal same-file stdlib type alias resolves to `struct Atomic` as agreed;
+        # macro-generated `AtomicU64` is classified as lsp_unsupported rather than agreed.
+        loc_atomic = [{"uri": self.ext_atomic.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
+        q_direct = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std::sync::atomic", "Owner": "", "Name": "DirectAlias", "Reason": ""},
+        }
+        self.assertTrue(compare.compare_query(q_direct, loc_atomic, self.root, self.reader)["agreed"])
+
+        q_atomic = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std::sync::atomic", "Owner": "", "Name": "AtomicU64", "Reason": ""},
+        }
+        res_atomic = compare.compare_query(q_atomic, loc_atomic, self.root, self.reader)
+        self.assertFalse(res_atomic["agreed"])
+        self.assertEqual(res_atomic["status"], "lsp_unsupported")
+
+        q_wrong_alias = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std::sync::atomic", "Owner": "", "Name": "NotAnAlias", "Reason": ""},
+        }
+        res_wrong = compare.compare_query(q_wrong_alias, loc_atomic, self.root, self.reader)
+        self.assertEqual(res_wrong["status"], "disagreed")
+
+        # Adversarial probes: macro-generated aliases never count as agreed, and unrelated/ignored/two-armWrong targets stay rejected.
+        probe_path = Path("/tmp/rustlib/src/rust/library/core/src/probe_alias.rs").resolve()
+        probe_text = (
+            "pub struct Original<T> { _v: T }\n"
+            "pub struct Wrong;\n"
+            "macro_rules! alias {\n"
+            "    (select, $n:ident) => {\n"
+            "        pub type $n = Original<u64>;\n"
+            "    };\n"
+            "    ($n:ident, $ignored:ident) => {\n"
+            "        pub type $n = Original<u64>;\n"
+            "    };\n"
+            "    (other, $n:ident) => {\n"
+            "        pub type $n = Wrong;\n"
+            "    };\n"
+            "}\n"
+            "alias!(Actual, Wrong);\n"
+            "alias!(select, Selected);\n"
+        )
+        probe_reader = lambda p: probe_text if p.resolve() == probe_path else self.reader(p)
+        loc_orig = [{"uri": probe_path.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
+        loc_wrong = [{"uri": probe_path.as_uri(), "range": {"start": {"line": 1, "character": 11}}}]
+        for name, loc in (("Actual", loc_orig), ("Selected", loc_orig), ("Wrong", loc_orig), ("Selected", loc_wrong)):
+            q_probe = {
+                "File": "src/role/role.rs", "Line": 14, "Character": 8,
+                "Method": "textDocument/typeDefinition", "Kind": "receiver",
+                "Expected": {"Resolution": "external", "File": "", "Package": "core", "Owner": "", "Name": name, "Reason": ""},
+            }
+            res_probe = compare.compare_query(q_probe, loc, self.root, probe_reader)
+            self.assertFalse(res_probe["agreed"], msg=f"probe {name} at {loc} unexpectedly agreed: {res_probe}")
+        q_wrong_plain = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "core", "Owner": "", "Name": "NotInMacro", "Reason": ""},
+        }
+        self.assertEqual(compare.compare_query(q_wrong_plain, loc_orig, self.root, probe_reader)["status"], "disagreed")
+
+    def test_lsp_unsupported_classification_and_strict_mismatches(self) -> None:
+        # Builtin, unit, slice, and tuple types with empty [] classify as lsp_unsupported.
+        for res_kind, name in (("local", "()"), ("external", "bool"), ("local", "[u8]"), ("local", "(Role, RoleID)")):
+            q_builtin = {
+                "File": "src/role/role.rs", "Line": 14, "Character": 8,
+                "Method": "textDocument/definition", "Kind": "return_type",
+                "Expected": {"Resolution": res_kind, "File": "", "Package": "", "Owner": "", "Name": name, "Reason": ""},
+            }
+            outcome = compare.compare_query(q_builtin, [], self.root, self.reader)
+            self.assertEqual(outcome["status"], "lsp_unsupported")
+            self.assertFalse(outcome["agreed"])
+
+        # Expected builtin type that actually resolves to a wrong struct stays disagreed.
+        q_wrong_loc = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "", "Owner": "", "Name": "bool", "Reason": ""},
+        }
+        loc_atomic = [{"uri": self.ext_atomic.as_uri(), "range": {"start": {"line": 0, "character": 11}}}]
+        self.assertEqual(compare.compare_query(q_wrong_loc, loc_atomic, self.root, self.reader)["status"], "disagreed")
+
+        # Stdlib macro_rules! method with matching name -> lsp_unsupported; wrong name -> disagreed.
+        q_macro_ok = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std::sync::atomic", "Owner": "AtomicU64", "Name": "new", "Reason": ""},
+        }
+        loc_macro = [{"uri": self.ext_atomic.as_uri(), "range": {"start": {"line": 6, "character": 25}}}]
+        self.assertEqual(compare.compare_query(q_macro_ok, loc_macro, self.root, self.reader)["status"], "lsp_unsupported")
+
+        q_macro_bad = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 8,
+            "Method": "textDocument/definition", "Kind": "call",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std::sync::atomic", "Owner": "AtomicU64", "Name": "load", "Reason": ""},
+        }
+        self.assertEqual(compare.compare_query(q_macro_bad, loc_macro, self.root, self.reader)["status"], "disagreed")
+
+        # Call-expression receiver `build()` returning [] -> lsp_unsupported; plain variable -> disagreed.
+        q_call_recv = {
+            "File": "src/role/role.rs", "Line": 15, "Character": 22,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "external", "File": "", "Package": "std", "Owner": "", "Name": "Result", "Reason": ""},
+        }
+        self.assertEqual(compare.compare_query(q_call_recv, [], self.root, self.reader)["status"], "lsp_unsupported")
+
+        q_var_recv = {
+            "File": "src/role/role.rs", "Line": 14, "Character": 12,
+            "Method": "textDocument/typeDefinition", "Kind": "receiver",
+            "Expected": {"Resolution": "declared", "File": "src/role/role.rs", "Package": "", "Owner": "", "Name": "Role", "Reason": ""},
+        }
+        self.assertEqual(compare.compare_query(q_var_recv, [], self.root, self.reader)["status"], "disagreed")
+
+
+class NegativeAndEmptyExportTests(unittest.TestCase):
+    def test_negative_controls_verify_baseline_and_reject_corruptions(self) -> None:
+        queries, decls, root, query_fn, reader = build_synthetic_suite()
+        result = compare.run_negative_controls(
+            queries, root=root, query_fn=query_fn, read_file=reader, declarations=decls
+        )
+        self.assertEqual(result["rejected"], 4)
+        self.assertEqual(result["baseline"]["counts"]["agreed"], 4)
+
+        # If uncorrupted baseline disagrees (e.g. broken LSP), run_negative_controls must fail loudly.
+        with self.assertRaises(RuntimeError):
+            compare.run_negative_controls(
+                queries, root=root, query_fn=lambda _: [], read_file=reader, declarations=decls
+            )
+
+    def test_zero_queries_and_all_undetermined_fail_loudly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "empty.queries.json"
+            p.write_text(json.dumps({"Root": tmp, "Queries": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compare._load_payload(p)
+
+            undet_path = Path(tmp) / "undet.queries.json"
+            undet_path.write_text(
+                json.dumps({
+                    "Root": tmp,
+                    "Queries": [{
+                        "File": "src/lib.rs", "Line": 0, "Character": 0,
+                        "Method": "textDocument/definition", "Kind": "call",
+                        "Expected": {"Resolution": "undetermined", "Reason": "opaque"},
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            fake_lsp = mock.MagicMock()
+            with mock.patch.object(compare, "RustAnalyzerLSP", return_value=fake_lsp):
+                with self.assertRaises(ValueError):
+                    compare.main([tmp, "--queries", str(undet_path)])
+
+            unsupp_path = Path(tmp) / "unsupported_only.queries.json"
+            unsupp_path.write_text(
+                json.dumps({
+                    "Root": tmp,
+                    "Queries": [{
+                        "File": "src/lib.rs", "Line": 0, "Character": 0,
+                        "Method": "textDocument/definition", "Kind": "return_type",
+                        "Expected": {"Resolution": "external", "File": "", "Package": "", "Owner": "", "Name": "bool", "Reason": ""},
+                    }],
+                }),
+                encoding="utf-8",
+            )
+            fake_lsp.query.return_value = []
+            with mock.patch.object(compare, "RustAnalyzerLSP", return_value=fake_lsp):
+                with self.assertRaises(ValueError):
+                    compare.main([tmp, "--queries", str(unsupp_path)])
 
 
 if __name__ == "__main__":

@@ -31,35 +31,38 @@ python3 tools/rustoracle/compare.py docs/examples/rs \
 
 The driver invokes `TestExportRustOracle` (build tag `rustoracle`) to export
 every `call` Target (`textDocument/definition`), non-zero `receiver`
-(`textDocument/typeDefinition`), and field `holds` (`textDocument/definition`)
-reference into `<output>.queries.json` (including `undetermined` entries, so
-nothing is dropped from the denominator). It then opens each `.rs` file once in
-`rust-analyzer`, waits for initialization, and checks every resolved query:
+(`textDocument/typeDefinition`), field/return `Type` (`textDocument/definition`),
+and field `holds` (`textDocument/definition`) reference along with exported
+`Declarations` into `<output>.queries.json` (including `undetermined` entries,
+so nothing is dropped from the denominator). It then opens each `.rs` file once
+in `rust-analyzer`, waits for initialization, and checks every resolved query:
 
 - `declared`: LSP target file inside the repository matches `Expected.File`,
-  and the extracted Rust declaration symbol name (plus `Expected.Owner` when
-  set) agrees.
+  and the exported `Declarations` match the LSP target span and owner/name
+  unambiguously.
 - `external`: LSP target resolves outside the repository (or in the Rust
-  sysroot / Cargo registry) and matches the expected symbol and crate/package.
-- `local`: accounted without counting as a mismatch when resolving to a local
-  definition inside the repository.
+  sysroot / Cargo registry) and matches the expected symbol, owner (or known
+  stdlib `Deref` target), and crate/package.
+- `local`: LSP target resolves to a local binding inside the repository, never
+  a file-level item declaration.
 - `undetermined`: counted by `Expected.Reason` and never counted as agreement.
+- `lsp_unsupported`: resolved ArcLint queries whose LSP request hits a known
+  `rust-analyzer` limit (empty definitions for built-in primitives, units,
+  slices, tuples, or call-expression receivers, plus stdlib `macro_rules!`
+  generated methods and type aliases). Recorded in `counts.lsp_unsupported`
+  and the `lsp_unsupported` list, never counted as `agreed` or genuine
+  `disagreements`.
 
-Disagreements, absent definitions, or a missing/failing `rust-analyzer` binary
-exit non-zero and record full details in the JSON output. Use `--queries` to
-evaluate an already-exported `.queries.json` file against `rust-analyzer`.
+Disagreements, ambiguous matches, zero-comparison exports, absent definitions,
+or a missing/failing `rust-analyzer` binary exit non-zero and record full details
+in the JSON output. Use `--queries` to evaluate an already-exported
+`.queries.json` file against `rust-analyzer`.
 
 ## Negative control self-test (`--negative`)
 
-Verify that corrupting one query of each kind (`declared` target, `external`
-target, `declared` receiver, and field `holds`) causes `evaluate_queries` to
-reject all 4:
-
-```sh
-python3 tools/rustoracle/compare.py --negative
-```
-
-You can also run `--negative` against a real repository and `rust-analyzer`:
+Verify that `rust-analyzer` agrees on 4 baseline samples (`declared` target,
+`external` target, `declared` receiver, and field `holds`), then corrupts one of
+each and verifies `evaluate_queries` rejects all 4:
 
 ```sh
 python3 tools/rustoracle/compare.py docs/examples/rs --negative

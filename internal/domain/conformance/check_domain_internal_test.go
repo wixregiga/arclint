@@ -3,6 +3,7 @@ package conformance
 import (
 	"testing"
 
+	"github.com/wixregiga/arclint/internal/domain/rule"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
@@ -127,39 +128,42 @@ func TestIsCollection(t *testing.T) {
 func TestIsConstructor(t *testing.T) {
 	cases := []struct {
 		name string
+		lang rule.Language
 		decl Declaration
 		want bool
 	}{
-		{"constructor", Declaration{Kind: "method", Owner: "Money", Name: "constructor"}, true},
-		{"__init__", Declaration{Kind: "method", Owner: "Money", Name: "__init__"}, true},
-		{"static from", Declaration{Kind: "method", Owner: "Money", Name: "fromCents", Results: []string{"Money"}}, true},
-		{"rust new Self", Declaration{Kind: "method", Owner: "Money", Name: "new", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust try_from", Declaration{Kind: "method", Owner: "Money", Name: "try_from", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust try_new", Declaration{Kind: "method", Owner: "Money", Name: "try_new", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust try_parse", Declaration{Kind: "method", Owner: "Money", Name: "try_parse", Results: []string{"Result<Money, Error>"}}, true},
-		{"rust try_parse_str", Declaration{Kind: "method", Owner: "Money", Name: "try_parse_str", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust tryFrom", Declaration{Kind: "method", Owner: "Money", Name: "tryFrom", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust TryNew", Declaration{Kind: "method", Owner: "Money", Name: "TryNew", Results: []string{"Result<Self, Error>"}}, true},
-		{"rust try_add rejected", Declaration{Kind: "method", Owner: "Money", Name: "try_add", Results: []string{"Result<Self, Error>"}}, false},
-		{"rust tryAdd rejected", Declaration{Kind: "method", Owner: "Money", Name: "tryAdd", Results: []string{"Result<Self, Error>"}}, false},
-		{"rust bare try rejected", Declaration{Kind: "method", Owner: "Money", Name: "try", Results: []string{"Result<Self, Error>"}}, false},
-		{"rust trying rejected", Declaration{Kind: "method", Owner: "Money", Name: "trying", Results: []string{"Result<Self, Error>"}}, false},
-		{"rust tryfrom lowercase rejected", Declaration{Kind: "method", Owner: "Money", Name: "tryfrom", Results: []string{"Result<Self, Error>"}}, false},
-		{"rust new Vec<Self>", Declaration{Kind: "method", Owner: "Money", Name: "new_list", Results: []string{"Vec<Self>"}}, false},
-		{"classmethod parse", Declaration{Kind: "method", Owner: "Money", Name: "parse", Results: []string{"\"Money\""}}, true},
-		{"Clone", Declaration{Kind: "method", Owner: "Money", Name: "Clone", Results: []string{"Money"}}, false},
-		{"from without result", Declaration{Kind: "method", Owner: "Money", Name: "fromCents"}, false},
-		{"another type's method", Declaration{Kind: "method", Owner: "Wallet", Name: "create", Results: []string{"Money"}}, false},
-		{"New", Declaration{Kind: "func", Name: "New", Results: []string{"Money", "error"}}, true},
-		{"NewMoney", Declaration{Kind: "func", Name: "NewMoney", Results: []string{"*Money", "error"}}, true},
-		{"FromCents", Declaration{Kind: "func", Name: "FromCents", Results: []string{"Money"}}, true},
-		{"Load", Declaration{Kind: "func", Name: "Load", Results: []string{"Money"}}, true},
-		{"Sorted returns a slice", Declaration{Kind: "func", Name: "Sorted", Results: []string{"[]Money"}}, false},
-		{"unrelated func", Declaration{Kind: "func", Name: "Total", Results: []string{"int"}}, false},
-		{"a type", Declaration{Kind: "struct", Name: "Money"}, false},
+		{"constructor", rule.LanguageTypeScript, Declaration{Kind: "method", Owner: "Money", Name: "constructor"}, true},
+		{"__init__", rule.LanguagePython, Declaration{Kind: "method", Owner: "Money", Name: "__init__"}, true},
+		{"static from", rule.LanguageTypeScript, Declaration{Kind: "method", Owner: "Money", Name: "fromCents", Results: []string{"Money"}}, true},
+		{"ts new Self rejected", rule.LanguageTypeScript, Declaration{Kind: "method", Owner: "Money", Name: "new", Results: []string{"Self"}}, false},
+		{"rust new Self", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "new", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust try_from", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try_from", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust try_new", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try_new", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust try_parse", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try_parse", Results: []string{"Result<Money, Error>"}}, true},
+		{"rust try_parse_str", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try_parse_str", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust tryFrom", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "tryFrom", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust TryNew", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "TryNew", Results: []string{"Result<Self, Error>"}}, true},
+		{"rust try_add rejected", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try_add", Results: []string{"Result<Self, Error>"}}, false},
+		{"rust tryAdd rejected", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "tryAdd", Results: []string{"Result<Self, Error>"}}, false},
+		{"rust bare try rejected", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "try", Results: []string{"Result<Self, Error>"}}, false},
+		{"rust trying rejected", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "trying", Results: []string{"Result<Self, Error>"}}, false},
+		{"rust tryfrom lowercase rejected", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "tryfrom", Results: []string{"Result<Self, Error>"}}, false},
+		{"rust new Vec<Self>", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "new_list", Results: []string{"Vec<Self>"}}, false},
+		{"rust err-only Result rejected", rule.LanguageRust, Declaration{Kind: "func", Name: "validate", Results: []string{"Result<(), Money>"}}, false},
+		{"classmethod parse", rule.LanguagePython, Declaration{Kind: "method", Owner: "Money", Name: "parse", Results: []string{"\"Money\""}}, true},
+		{"Clone", rule.LanguageRust, Declaration{Kind: "method", Owner: "Money", Name: "Clone", Results: []string{"Money"}}, false},
+		{"from without result", rule.LanguageTypeScript, Declaration{Kind: "method", Owner: "Money", Name: "fromCents"}, false},
+		{"another type's method", rule.LanguageTypeScript, Declaration{Kind: "method", Owner: "Wallet", Name: "create", Results: []string{"Money"}}, false},
+		{"New", rule.LanguageGo, Declaration{Kind: "func", Name: "New", Results: []string{"Money", "error"}}, true},
+		{"NewMoney", rule.LanguageGo, Declaration{Kind: "func", Name: "NewMoney", Results: []string{"*Money", "error"}}, true},
+		{"FromCents", rule.LanguageGo, Declaration{Kind: "func", Name: "FromCents", Results: []string{"Money"}}, true},
+		{"Load", rule.LanguageGo, Declaration{Kind: "func", Name: "Load", Results: []string{"Money"}}, true},
+		{"Sorted returns a slice", rule.LanguageGo, Declaration{Kind: "func", Name: "Sorted", Results: []string{"[]Money"}}, false},
+		{"unrelated func", rule.LanguageGo, Declaration{Kind: "func", Name: "Total", Results: []string{"int"}}, false},
+		{"a type", rule.LanguageGo, Declaration{Kind: "struct", Name: "Money"}, false},
 	}
 	for _, tc := range cases {
-		if got := isConstructor(tc.decl, "Money"); got != tc.want {
+		if got := isConstructor(tc.decl, "Money", tc.lang); got != tc.want {
 			t.Errorf("%s: isConstructor = %v, want %v", tc.name, got, tc.want)
 		}
 	}

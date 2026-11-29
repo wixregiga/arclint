@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/wixregiga/arclint/internal/domain/conformance"
@@ -79,6 +80,11 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 			out[rel] = facts
 			continue
 		}
+		if res.cfgTestOnlyFiles[rel] {
+			applyCfgTestOnlyFacts(&facts, decls, rel, wantDecls, wantCalls)
+			out[rel] = facts
+			continue
+		}
 		facts.Imports = classifyAll(res, rel, parsed[rel])
 		if df := decls[rel]; df != nil {
 			if wantDecls {
@@ -97,6 +103,21 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 		resolveFacts(res, parsed, decls, out, wantFields, wantResolved)
 	}
 	return out, nil
+}
+
+func applyCfgTestOnlyFacts(facts *conformance.LanguageFacts, decls map[string]*fileDeclFacts, rel string, wantDecls, wantCalls bool) {
+	df := decls[rel]
+	if df == nil {
+		return
+	}
+	if wantDecls {
+		facts.DeclarationsAvailable = true
+		facts.DeclaredTests = df.tests
+	}
+	if wantCalls {
+		facts.CallsAvailable = true
+	}
+	delete(decls, rel)
 }
 
 func requestedFlags(requested []rule.Fact) (wantDecls, wantCalls, wantResolved, wantFields bool) {
@@ -141,25 +162,74 @@ func classifyAll(res *resolver, rel string, pf parsedFile) []conformance.Import 
 		return allRaw[i].kind < allRaw[j].kind
 	})
 
-	seen := make(map[importDedupKey]bool, len(allRaw))
-	var out []conformance.Import
+	type classifiedImport struct {
+		raw rawImport
+		imp conformance.Import
+	}
+	classified := make([]classifiedImport, 0, len(allRaw))
+	var explicit []conformance.Import
 	for _, raw := range allRaw {
-		imp, ok := res.classify(rel, raw)
-		if !ok {
+		for _, imp := range res.classifyAllForRaw(rel, raw) {
+			classified = append(classified, classifiedImport{raw: raw, imp: imp})
+			if raw.kind != rawQualified {
+				explicit = append(explicit, imp)
+			}
+		}
+	}
+
+	seen := make(map[importDedupKey]bool, len(classified))
+	var out []conformance.Import
+	for _, entry := range classified {
+		if entry.raw.kind == rawQualified && entry.raw.fromUseAlias && isCoveredByExplicit(entry.imp, entry.raw, explicit) {
 			continue
 		}
 		k := importDedupKey{
-			line:       imp.Line,
-			class:      imp.Class,
-			path:       imp.Path,
-			targetDir:  imp.TargetDir,
-			targetFile: imp.TargetFile,
+			line:       entry.imp.Line,
+			class:      entry.imp.Class,
+			path:       entry.imp.Path,
+			targetDir:  entry.imp.TargetDir,
+			targetFile: entry.imp.TargetFile,
 		}
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		out = append(out, imp)
+		out = append(out, entry.imp)
 	}
 	return out
+}
+
+func isCoveredByExplicit(imp conformance.Import, raw rawImport, explicit []conformance.Import) bool {
+	for _, ex := range explicit {
+		if ex.Class != imp.Class {
+			continue
+		}
+		switch imp.Class {
+		case conformance.ImportInternal:
+			if imp.TargetFile != "" || imp.TargetDir != "" {
+				if ex.TargetFile == imp.TargetFile && ex.TargetDir == imp.TargetDir {
+					return true
+				}
+			} else if ex.Path == imp.Path {
+				return true
+			}
+		case conformance.ImportExternal, conformance.ImportUnknown:
+			if ex.Path == imp.Path {
+				return true
+			}
+		case conformance.ImportStdlib:
+			if ex.Path == imp.Path {
+				return true
+			}
+			if strings.Contains(ex.Path, "::") && strings.HasPrefix(imp.Path, ex.Path+"::") {
+				suffix := strings.TrimPrefix(imp.Path, ex.Path+"::")
+				if !strings.Contains(suffix, "::") && imp.Path == raw.path {
+					return true
+				}
+			}
+		case conformance.ImportCgo:
+			return false
+		}
+	}
+	return false
 }

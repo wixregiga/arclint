@@ -49,7 +49,7 @@ arclint patterns
 ```
 
 ```
-arclint/hexagonal@0.1.0-beta.3  embedded            10 rule(s)  1 extension(s)  coverage [go, ts, py, rs]  fd4f548d3c8b
+arclint/hexagonal@0.1.0-beta.3  embedded            10 rule(s)  1 extension(s)  coverage [go, ts, py, rs]  d3dc733b9b09
 arclint/vertical@0.1.0          embedded, vendored  16 rule(s)  5 extension(s)  coverage [go]              ddf0767e51f9
 acme/layers@1.0.0               authored             1 rule(s)  0 extension(s)  coverage [go]              3fb2cbda1af6
 ```
@@ -93,7 +93,7 @@ Four additional rules guard the core and overall graph:
 
 **Sources and conventions.** The inside/outside split and actor-direction rule come from Alistair Cockburn's *"The Hexagonal (Ports & Adapters) Architecture"* (2005, `https://alistair.cockburn.us/hexagonal-architecture/`): *"code pertaining to the inside part should not leak into the outside part"*, where primary/driving (`inbound`) actors trigger the application and secondary/driven (`outbound`) actors are triggered by the application. Keeping `composition` outermost as the startup configurator follows Composition Root (Robert C. Martin, *Clean Architecture*; Juan Manuel Garrido de Paz, *"Ports and Adapters Pattern"*). Splitting the inside into `domain` and `application` and placing Aggregate Repository interfaces in `domain` (so both Domain Services and Application use cases can depend on them while `outbound` implements them) comes from Domain-Driven Design (Eric Evans, *DDD Reference*, 2015, pp. 10, 17; Vaughn Vernon, *IDDD*, 2013), so the core agrees with ArcLint's built-in `domain_isolation` and `repository/*` rules. The `shared` zone and the language-specific checks (`core/performs-no-io`, `domain/no-wire-format`, `core/concept-named-files`, and test exclusions) are ArcLint enforcement conventions.
 
-Every rule except `core/concept-named-files` skips test files (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`, `*.spec.tsx`, `test_*.py`, `*_test.py`, `*_test.rs`, `tests/**`), because tests wire fakes and adapters across zones; inline `#[cfg(test)]` modules are omitted from production Rust facts. `arclint init --pattern hexagonal` drafts bindings for a Go layout; bound missing folders pass as empty, and `arclint context --dependencies --format json` shows each zone's matched files.
+Every rule except `core/concept-named-files` skips test files (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`, `*.spec.tsx`, `test_*.py`, `*_test.py`, `*_test.rs`, `tests/**/*.rs`), because tests wire fakes and adapters across zones; inline `#[cfg(test)]` modules are omitted from production Rust facts. `arclint init --pattern hexagonal` drafts bindings for a Go layout; bound missing folders pass as empty, and `arclint context --dependencies --format json` shows each zone's matched files.
 
 #### Opting in to application packages and framework exceptions
 

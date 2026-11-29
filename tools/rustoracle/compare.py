@@ -2,8 +2,8 @@
 """Compare ArcLint Rust facts with rust-analyzer LSP definitions.
 
 Uses only the Python standard library. Repositories are never edited.
-Absent definitions, server errors, or mismatched endpoints never count as
-agreement.
+Absent definitions, server errors, ambiguous matches, or mismatched
+endpoints never count as agreement.
 """
 from __future__ import annotations
 
@@ -45,18 +45,44 @@ RUST_EXTERNAL_PATH_MARKERS = RUST_STD_PATH_MARKERS + (
 )
 
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-DECL_PATTERNS = (
-    ("struct", re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("enum", re.compile(r"\benum\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("trait", re.compile(r"\btrait\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("type", re.compile(r"\btype\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("fn", re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("const", re.compile(r"\bconst\s+(?!fn\b|unsafe\b|extern\b)([A-Za-z_][A-Za-z0-9_]*)\s*:")),
-    ("static", re.compile(r"\bstatic\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")),
-    ("mod", re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)")),
-    ("macro", re.compile(r"\bmacro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)")),
+ITEM_DECL_RE = re.compile(
+    r"\b(?:struct|enum|trait|type|fn|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"|\bconst\s+(?!fn\b|unsafe\b|extern\b)([A-Za-z_][A-Za-z0-9_]*)\s*:"
+    r"|\bstatic\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:"
 )
-BLOCK_HEADER_RE = re.compile(r"\b(impl|trait|enum|struct|mod|fn)\b")
+ITEM_KINDS = ("struct", "enum", "trait", "type", "fn", "const", "static", "mod")
+IMPL_FOR_RE = re.compile(
+    r"\bimpl\b(?:<[^>{}]*>)?\s+(?:.*?\bfor\b\s+)?(\[[A-Za-z_][A-Za-z0-9_]*\]|[A-Za-z_][A-Za-z0-9_:]*)"
+)
+TRAIT_HDR_RE = re.compile(r"\btrait\s+([A-Za-z_][A-Za-z0-9_]*)")
+MACRO_RULES_HDR_RE = re.compile(r"\bmacro_rules!\s+([A-Za-z_][A-Za-z0-9_]*)")
+STD_DEREF_OWNERS = {
+    "String": frozenset({"str"}),
+    "Vec": frozenset({"[T]", "slice"}),
+}
+RUST_PRIMITIVE_TYPES = frozenset(
+    {
+        "()",
+        "bool",
+        "char",
+        "str",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "i128",
+        "isize",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "u128",
+        "usize",
+        "f32",
+        "f64",
+    }
+)
+RECEIVER_TYPE_DECL_KINDS = frozenset({"struct", "enum", "interface", "type"})
 
 
 class RustAnalyzerError(RuntimeError):
@@ -152,8 +178,7 @@ class RustAnalyzerLSP:
                 if length <= 0:
                     continue
                 payload = self._read_exact(self.proc.stdout, length)
-                msg = json.loads(payload.decode("utf-8"))
-                self._handle_message(msg)
+                self._handle_message(json.loads(payload.decode("utf-8")))
         except Exception as exc:
             self.responses.put(exc)
             with self._state_cond:
@@ -174,21 +199,14 @@ class RustAnalyzerLSP:
             method = msg["method"]
             params = msg.get("params") or {}
             if method == "workspace/configuration":
-                items = params.get("items", [])
-                result: Any = [{} for _ in items]
+                result: Any = [{} for _ in params.get("items", [])]
             elif method == "workspace/workspaceFolders":
                 result = [{"uri": self.root.as_uri(), "name": self.root.name}]
-            elif method in (
-                "window/workDoneProgress/create",
-                "client/registerCapability",
-                "client/unregisterCapability",
-            ):
+            else:
                 if method == "window/workDoneProgress/create" and "token" in params:
                     with self._state_cond:
                         self._seen_progress = True
                         self._state_cond.notify_all()
-                result = None
-            else:
                 result = None
             self._write({"jsonrpc": "2.0", "id": msg["id"], "result": result})
             return
@@ -276,12 +294,9 @@ class RustAnalyzerLSP:
                 if self._seen_server_status:
                     if self._server_quiescent and not self._active_progress:
                         return
-                elif self._seen_progress and not self._active_progress and now >= grace_until:
+                elif not self._active_progress and now >= grace_until:
                     return
-                elif not self._seen_progress and now >= grace_until:
-                    return
-                wait_for = min(0.25, max(0.05, deadline - now))
-                self._state_cond.wait(timeout=wait_for)
+                self._state_cond.wait(timeout=min(0.25, max(0.05, deadline - now)))
 
     def query(self, path: Path, method: str, line: int, character: int) -> list[dict[str, Any]]:
         uri = self.open_file(path)
@@ -294,14 +309,11 @@ class RustAnalyzerLSP:
     def close(self) -> None:
         try:
             if self.proc.poll() is None:
-                try:
-                    self.request("shutdown", None)
-                except Exception:
-                    pass
-                try:
-                    self.send("exit", None)
-                except Exception:
-                    pass
+                for op in (("shutdown", None), ("exit", None)):
+                    try:
+                        (self.request if op[0] == "shutdown" else self.send)(op[0], op[1])
+                    except Exception:
+                        pass
                 try:
                     self.proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
@@ -313,8 +325,6 @@ class RustAnalyzerLSP:
 
 
 def normalize_lsp_locations(result: Any) -> list[dict[str, Any]]:
-    if result is None:
-        return []
     if isinstance(result, dict):
         return [result]
     if isinstance(result, list):
@@ -337,252 +347,6 @@ def utf16_offset_to_byte(line_text: str, utf16_col: int) -> int:
         if units == utf16_col:
             break
     return byte_pos
-
-
-def _strip_comments_and_strings(lines: list[str]) -> list[str]:
-    """Return lines with comments and string/char literals replaced by spaces."""
-    out: list[str] = []
-    block_depth = 0
-    in_string = False
-    escape = False
-    for line in lines:
-        chars = list(line)
-        i = 0
-        n = len(chars)
-        while i < n:
-            ch = chars[i]
-            nxt = chars[i + 1] if i + 1 < n else ""
-            if block_depth > 0:
-                if ch == "/" and nxt == "*":
-                    block_depth += 1
-                    chars[i] = " "
-                    chars[i + 1] = " "
-                    i += 2
-                    continue
-                if ch == "*" and nxt == "/":
-                    block_depth -= 1
-                    chars[i] = " "
-                    chars[i + 1] = " "
-                    i += 2
-                    continue
-                chars[i] = " "
-                i += 1
-                continue
-            if in_string:
-                chars[i] = " "
-                if escape:
-                    escape = False
-                elif ch == "\\":
-                    escape = True
-                elif ch == '"':
-                    in_string = False
-                i += 1
-                continue
-            if ch == "/" and nxt == "/":
-                for j in range(i, n):
-                    chars[j] = " "
-                break
-            if ch == "/" and nxt == "*":
-                block_depth += 1
-                chars[i] = " "
-                chars[i + 1] = " "
-                i += 2
-                continue
-            if ch == '"':
-                in_string = True
-                chars[i] = " "
-                i += 1
-                continue
-            i += 1
-        out.append("".join(chars))
-    return out
-
-
-def _strip_leading_angles(text: str) -> str:
-    text = text.lstrip()
-    if not text.startswith("<"):
-        return text
-    depth = 0
-    for idx, ch in enumerate(text):
-        if ch == "<":
-            depth += 1
-        elif ch == ">":
-            depth -= 1
-            if depth == 0:
-                return text[idx + 1:].lstrip()
-    return text
-
-
-def _strip_where_clause(text: str) -> str:
-    depth_angle = 0
-    depth_paren = 0
-    depth_bracket = 0
-    for m in re.finditer(r"[<>()\[\]]|\bwhere\b", text):
-        tok = m.group()
-        if tok == "<":
-            depth_angle += 1
-        elif tok == ">":
-            depth_angle = max(0, depth_angle - 1)
-        elif tok == "(":
-            depth_paren += 1
-        elif tok == ")":
-            depth_paren = max(0, depth_paren - 1)
-        elif tok == "[":
-            depth_bracket += 1
-        elif tok == "]":
-            depth_bracket = max(0, depth_bracket - 1)
-        elif tok == "where" and depth_angle == 0 and depth_paren == 0 and depth_bracket == 0:
-            return text[:m.start()].strip()
-    return text.strip()
-
-
-def _extract_base_type_ident(type_expr: str) -> str:
-    cleaned = _strip_where_clause(type_expr)
-    # Strip trailing generic arguments at top level.
-    if "<" in cleaned:
-        buf = []
-        depth = 0
-        for ch in cleaned:
-            if ch == "<":
-                depth += 1
-            elif ch == ">":
-                depth = max(0, depth - 1)
-            elif depth == 0:
-                buf.append(ch)
-        cleaned = "".join(buf)
-    cleaned = cleaned.strip()
-    if "::" in cleaned:
-        cleaned = cleaned.rsplit("::", 1)[-1].strip()
-    m = IDENT_RE.search(cleaned)
-    return m.group() if m else ""
-
-
-def _parse_block_owner(header: str) -> tuple[str, str]:
-    """Return (block_kind, owner_name) for an enclosing Rust block header."""
-    cleaned = re.sub(r"#\[[^\]]*\]", " ", header)
-    m_kw = BLOCK_HEADER_RE.search(cleaned)
-    if not m_kw:
-        return "", ""
-    kw = m_kw.group(1)
-    tail = cleaned[m_kw.end():].strip()
-    if kw == "impl":
-        body = _strip_where_clause(_strip_leading_angles(tail))
-        # Find top-level `for` separating trait from implementing type.
-        depth_angle = 0
-        depth_paren = 0
-        for m in re.finditer(r"[<>()]|\bfor\b", body):
-            tok = m.group()
-            if tok == "<":
-                depth_angle += 1
-            elif tok == ">":
-                depth_angle = max(0, depth_angle - 1)
-            elif tok == "(":
-                depth_paren += 1
-            elif tok == ")":
-                depth_paren = max(0, depth_paren - 1)
-            elif tok == "for" and depth_angle == 0 and depth_paren == 0:
-                return "impl", _extract_base_type_ident(body[m.end():])
-        return "impl", _extract_base_type_ident(body)
-    if kw in ("trait", "enum", "struct"):
-        m = IDENT_RE.search(tail)
-        return kw, (m.group() if m else "")
-    return kw, ""
-
-
-def _find_enclosing_block(clean_lines: list[str], line_idx: int, char_col: int) -> tuple[str, str]:
-    """Scan backwards from (line_idx, char_col) to locate the enclosing block owner."""
-    depth = 0
-    open_pos: tuple[int, int] | None = None
-    for row in range(line_idx, -1, -1):
-        segment = clean_lines[row][:char_col] if row == line_idx else clean_lines[row]
-        for col in range(len(segment) - 1, -1, -1):
-            ch = segment[col]
-            if ch == "}":
-                depth += 1
-            elif ch == "{":
-                if depth == 0:
-                    open_pos = (row, col)
-                    break
-                depth -= 1
-        if open_pos is not None:
-            break
-    if open_pos is None:
-        return "", ""
-
-    open_row, open_col = open_pos
-    parts: list[str] = []
-    start_row = max(0, open_row - 12)
-    for row in range(open_row, start_row - 1, -1):
-        text = clean_lines[row][:open_col] if row == open_row else clean_lines[row]
-        stop_idx = -1
-        for sep in (";", "}", "{"):
-            idx = text.rfind(sep)
-            if idx > stop_idx:
-                stop_idx = idx
-        if stop_idx >= 0:
-            parts.append(text[stop_idx + 1:])
-            break
-        parts.append(text)
-    header = " ".join(reversed(parts)).strip()
-    return _parse_block_owner(header)
-
-
-def extract_rust_symbol_at_line(
-    lines: list[str] | str,
-    line_idx: int,
-    utf16_col: int = 0,
-) -> dict[str, str]:
-    """Extract declared or local Rust symbol {name, owner, kind} at a 0-based position."""
-    if isinstance(lines, str):
-        lines = lines.splitlines()
-    if line_idx < 0 or line_idx >= len(lines):
-        return {"name": "", "owner": "", "kind": ""}
-
-    line = lines[line_idx]
-    byte_col = utf16_offset_to_byte(line, utf16_col)
-    char_col = len(line.encode("utf-8")[:byte_col].decode("utf-8"))
-    clean_lines = _strip_comments_and_strings(lines)
-    clean_line = clean_lines[line_idx]
-
-    token = ""
-    for m in IDENT_RE.finditer(line):
-        if m.start() <= char_col < m.end():
-            token = m.group()
-            break
-
-    decls: list[tuple[int, int, str, str]] = []
-    for kind, pattern in DECL_PATTERNS:
-        for m in pattern.finditer(clean_line):
-            decls.append((m.start(), m.end(1), kind, m.group(1)))
-    decls.sort(key=lambda item: (item[0], item[1]))
-
-    # Prefer a declaration whose keyword/name spans char_col (handling both
-    # selection ranges on the identifier and ranges starting on `pub`/`fn`).
-    chosen: tuple[int, int, str, str] | None = None
-    for decl_start, name_end, kind, name in decls:
-        if char_col < name_end:
-            # Ensure we do not cross a `{` or `;` boundary from earlier items on the line.
-            between = clean_line[min(char_col, decl_start):decl_start]
-            if "{" not in between and ";" not in between:
-                chosen = (decl_start, name_end, kind, name)
-                break
-
-    if chosen is not None:
-        decl_start, _, kind, name = chosen
-        block_kind, block_owner = _find_enclosing_block(clean_lines, line_idx, decl_start)
-        if kind == "fn" and block_kind in ("impl", "trait") and block_owner:
-            return {"name": name, "owner": block_owner, "kind": "method"}
-        return {"name": name, "owner": "", "kind": kind}
-
-    if not token:
-        return {"name": "", "owner": "", "kind": ""}
-
-    block_kind, block_owner = _find_enclosing_block(clean_lines, line_idx, char_col)
-    if block_kind == "enum" and block_owner:
-        return {"name": token, "owner": block_owner, "kind": "variant"}
-    if block_kind == "struct" and block_owner:
-        return {"name": token, "owner": block_owner, "kind": "field"}
-    return {"name": token, "owner": "", "kind": "local"}
 
 
 def uri_to_path(uri: str) -> Path:
@@ -617,18 +381,206 @@ def external_package_matches(expected_pkg: str, target_path: Path) -> bool:
     posix = target_path.as_posix().lower()
     parts_norm = [part.replace("-", "_").lower() for part in target_path.parts]
     if root_pkg == "std":
-        if any(marker in posix for marker in RUST_STD_PATH_MARKERS):
-            return True
-        return any(part in RUST_STD_ROOTS for part in parts_norm)
+        return any(marker in posix for marker in RUST_STD_PATH_MARKERS) or any(
+            part in RUST_STD_ROOTS for part in parts_norm
+        )
     if root_pkg in ("core", "alloc", "proc_macro"):
         return f"/library/{root_pkg}/" in posix or root_pkg in parts_norm
     for part in parts_norm:
-        if part == root_pkg:
-            return True
-        # Match Cargo registry directories such as `serde_json_1.0.0` (normalized `-` -> `_`).
-        if part.startswith(root_pkg + "_") and len(part) > len(root_pkg) + 1 and part[len(root_pkg) + 1].isdigit():
+        if part == root_pkg or (
+            part.startswith(root_pkg + "_")
+            and len(part) > len(root_pkg) + 1
+            and part[len(root_pkg) + 1].isdigit()
+        ):
             return True
     return target_path.stem.replace("-", "_").lower() == root_pkg
+
+
+def build_decl_index(declarations: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]] | None:
+    if declarations is None:
+        return None
+    by_file: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    for d in declarations:
+        rel = d.get("File", "")
+        if rel:
+            by_file[Path(rel).as_posix()].append(d)
+    return dict(by_file)
+
+
+def _extract_source_symbol(lines: list[str], line_idx: int, utf16_col: int) -> dict[str, str]:
+    """Extract {name, owner, kind} at a 0-based position from external or fallback source."""
+    if line_idx < 0 or line_idx >= len(lines):
+        return {"name": "", "owner": "", "kind": ""}
+    line = lines[line_idx]
+    byte_col = utf16_offset_to_byte(line, utf16_col)
+    char_col = len(line.encode("utf-8")[:byte_col].decode("utf-8"))
+
+    token = ""
+    for m in IDENT_RE.finditer(line):
+        if m.start() <= char_col < m.end():
+            token = m.group()
+            break
+
+    header = " ".join(lines[max(0, line_idx - 12):line_idx + 1])
+    decl_match = ITEM_DECL_RE.search(line)
+    if decl_match:
+        idx = decl_match.lastindex or 1
+        name = decl_match.group(idx)
+        kind = _keyword_kind(line[decl_match.start():])
+        if kind == "fn":
+            owner = _scan_upward_owner(lines, line_idx, decl_match.start())
+            if owner:
+                return {"name": name, "owner": owner, "kind": "method"}
+        return {"name": name, "owner": "", "kind": kind}
+
+    if not token:
+        return {"name": "", "owner": "", "kind": ""}
+    owner = _scan_upward_owner(lines, line_idx, char_col, block_kinds=("enum", "struct"))
+    if owner == "enum":
+        return {"name": token, "owner": _header_name(header, r"\benum\s+([A-Za-z_]\w*)"), "kind": "variant"}
+    return {"name": token, "owner": "", "kind": "local"}
+
+
+def _keyword_kind(fragment: str) -> str:
+    for kw in ITEM_KINDS:
+        if re.match(rf"\b{kw}\b", fragment):
+            return kw
+    return ""
+
+
+def _header_name(text: str, pattern: str) -> str:
+    m = re.findall(pattern, text)
+    return m[-1] if m else ""
+
+
+def _strip_line_comments_and_strings(line: str) -> str:
+    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+    if "//" in line:
+        line = line.split("//", 1)[0]
+    return line
+
+
+def _iter_enclosing_headers(lines: list[str], line_idx: int, max_col: int):
+    closed = 0
+    for row in range(line_idx, -1, -1):
+        raw = lines[row][:max_col] if row == line_idx else lines[row]
+        text = _strip_line_comments_and_strings(raw)
+        for ch in reversed(text):
+            if ch == "}":
+                closed += 1
+            elif ch == "{":
+                if closed > 0:
+                    closed -= 1
+                else:
+                    yield " ".join(
+                        _strip_line_comments_and_strings(line)
+                        for line in lines[max(0, row - 6) : row + 1]
+                    )
+
+
+def _scan_upward_owner(
+    lines: list[str],
+    line_idx: int,
+    max_col: int,
+    block_kinds: tuple[str, ...] = ("impl", "trait"),
+) -> str:
+    for hdr in _iter_enclosing_headers(lines, line_idx, max_col):
+        if "enum" in block_kinds and re.search(r"\benum\s+[A-Za-z_]\w*", hdr):
+            return "enum"
+        if "impl" in block_kinds:
+            m = list(IMPL_FOR_RE.finditer(hdr))
+            if m:
+                owner = m[-1].group(1)
+                return owner if owner.startswith("[") else owner.rsplit("::", 1)[-1]
+        if "trait" in block_kinds:
+            m = list(TRAIT_HDR_RE.finditer(hdr))
+            if m:
+                return m[-1].group(1)
+        return ""
+    return ""
+
+
+def _is_in_macro_rules(lines: list[str], line_idx: int, max_col: int) -> bool:
+    return any(
+        MACRO_RULES_HDR_RE.search(hdr)
+        for hdr in _iter_enclosing_headers(lines, line_idx, max_col)
+    )
+
+
+def _is_builtin_or_structural_type(expected: dict[str, Any]) -> bool:
+    if expected.get("Owner"):
+        return False
+    name = expected.get("Name", "")
+    if name in RUST_PRIMITIVE_TYPES:
+        return True
+    return (name.startswith("[") and name.endswith("]")) or (
+        name.startswith("(") and name.endswith(")")
+    )
+
+
+def _is_call_callee_site(lines: list[str], line_idx: int, utf16_col: int) -> bool:
+    if not (0 <= line_idx < len(lines)):
+        return False
+    line = lines[line_idx]
+    byte_off = utf16_offset_to_byte(line, utf16_col)
+    tail = line.encode("utf-8")[byte_off:].decode("utf-8", errors="ignore")
+    m = IDENT_RE.match(tail)
+    if not m:
+        return False
+    after = tail[m.end() :].lstrip()
+    return after.startswith("(") or after.startswith("::<")
+
+
+def _is_std_target(expected_pkg: str, target_path: Path) -> bool:
+    if expected_pkg:
+        pkg_root = expected_pkg.split("::", 1)[0].replace("-", "_").lower()
+        return pkg_root in RUST_STD_ROOTS and external_package_matches(expected_pkg, target_path)
+    posix = target_path.as_posix().lower()
+    return any(marker in posix for marker in RUST_STD_PATH_MARKERS)
+
+
+def _balanced_delim_slice(text: str, open_idx: int) -> str:
+    pairs = {"{": "}", "(": ")", "[": "]"}
+    open_ch = text[open_idx]
+    close_ch = pairs.get(open_ch)
+    if not close_ch:
+        return ""
+    depth = 0
+    for idx in range(open_idx, len(text)):
+        ch = text[idx]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : idx]
+    return ""
+
+
+def _matches_std_macro_alias(lines: list[str], expected_name: str, struct_name: str) -> bool:
+    stripped_lines = [_strip_line_comments_and_strings(line) for line in lines]
+    tpl_re = re.compile(
+        rf"\btype\s+\$[A-Za-z_][A-Za-z0-9_]*\b[^;\n]*=\s*{re.escape(struct_name)}\b"
+    )
+    macro_names: list[str] = []
+    for row, line in enumerate(stripped_lines):
+        if not tpl_re.search(line):
+            continue
+        for hdr in _iter_enclosing_headers(lines, row, len(lines[row])):
+            m = MACRO_RULES_HDR_RE.search(hdr)
+            if m and m.group(1) not in macro_names:
+                macro_names.append(m.group(1))
+    if not macro_names:
+        return False
+    stripped = "\n".join(stripped_lines)
+    name_re = re.compile(rf"\b{re.escape(expected_name)}\b")
+    for macro_name in macro_names:
+        inv_re = re.compile(rf"\b{re.escape(macro_name)}!\s*([\{{\(\[])")
+        for m in inv_re.finditer(stripped):
+            body = _balanced_delim_slice(stripped, m.start(1))
+            if name_re.search(body):
+                return True
+    return False
 
 
 def _default_read_file(path: Path) -> str:
@@ -640,26 +592,77 @@ def _declared_matches(
     expected: dict[str, Any],
     target_path: Path,
     root: Path,
-    symbol: dict[str, str],
-) -> bool:
+    decl_index: dict[str, list[dict[str, Any]]] | None,
+    lines: list[str],
+    line_idx: int,
+    char_col: int,
+) -> tuple[bool, str]:
     rel_file = expected.get("File", "")
     if not rel_file:
-        return False
+        return False, "missing expected File"
     expected_path = (root / rel_file).resolve()
     if is_external_location(target_path, root) or target_path != expected_path:
-        return False
+        return False, "declared file mismatch"
     expected_name = expected.get("Name", "")
     expected_owner = expected.get("Owner", "")
     if not expected_name:
-        return False
+        return False, "missing expected Name"
+
+    if decl_index is not None:
+        file_decls = decl_index.get(Path(rel_file).as_posix(), [])
+        candidates = _matching_decls(file_decls, expected_owner, expected_name, query.get("Kind", ""))
+        if not candidates:
+            return False, "no exported declaration matches expectation"
+        matched = _match_decl_line(candidates, line_idx, query.get("Kind", ""))
+        if not matched:
+            return False, "LSP target line did not match any candidate declaration"
+        if len(candidates) > 1 and expected_owner == "":
+            # Multiple same-named declarations in one file cannot be disambiguated by
+            # conformance.Reference alone; report separately instead of assuming agreement.
+            return False, "ambiguous module declaration in file"
+        return True, ""
+
+    symbol = _extract_source_symbol(lines, line_idx, char_col)
     if expected_owner:
-        return symbol["name"] == expected_name and symbol["owner"] == expected_owner
-    if symbol["name"] == expected_name and symbol["owner"] == "":
-        return True
-    if symbol["kind"] == "variant" and symbol["owner"] == expected_name:
-        return True
-    if query.get("Kind") == "receiver" and symbol["owner"] == expected_name:
-        return True
+        ok = symbol["name"] == expected_name and symbol["owner"] == expected_owner
+    else:
+        ok = (
+            (symbol["name"] == expected_name and symbol["owner"] == "")
+            or (symbol["kind"] == "variant" and symbol["owner"] == expected_name)
+            or (query.get("Kind") == "receiver" and symbol["owner"] == expected_name)
+        )
+    return ok, ("" if ok else "declared symbol mismatch")
+
+
+def _matching_decls(
+    file_decls: list[dict[str, Any]],
+    expected_owner: str,
+    expected_name: str,
+    query_kind: str,
+) -> list[dict[str, Any]]:
+    if expected_owner:
+        return [d for d in file_decls if d.get("Name") == expected_name and d.get("Owner") == expected_owner]
+    out: list[dict[str, Any]] = []
+    for d in file_decls:
+        if d.get("Name") == expected_name and d.get("Owner") == "":
+            out.append(d)
+        elif d.get("Kind") == "enum" and d.get("Name") == expected_name:
+            out.append(d)
+        elif query_kind == "receiver" and d.get("Kind") in RECEIVER_TYPE_DECL_KINDS and d.get("Name") == expected_name:
+            out.append(d)
+    return out
+
+
+def _match_decl_line(candidates: list[dict[str, Any]], line_idx: int, query_kind: str) -> bool:
+    for d in candidates:
+        start = int(d.get("Line", -1))
+        end = int(d.get("EndLine", start))
+        if start == line_idx:
+            return True
+        if d.get("Kind") == "enum" and start <= line_idx <= end:
+            return True
+        if query_kind == "receiver" and d.get("Kind") in RECEIVER_TYPE_DECL_KINDS and start <= line_idx <= end:
+            return True
     return False
 
 
@@ -667,44 +670,69 @@ def _external_matches(
     expected: dict[str, Any],
     target_path: Path,
     root: Path,
-    symbol: dict[str, str],
-) -> bool:
+    lines: list[str],
+    line_idx: int,
+    char_col: int,
+) -> tuple[bool, dict[str, str]]:
+    symbol = _extract_source_symbol(lines, line_idx, char_col)
     if not is_external_location(target_path, root):
-        return False
+        return False, symbol
     expected_pkg = expected.get("Package", "")
     expected_owner = expected.get("Owner", "")
     expected_name = expected.get("Name", "")
-    if not expected_name:
-        return False
-    if expected_pkg and not external_package_matches(expected_pkg, target_path):
-        return False
+    if not expected_name or not external_package_matches(expected_pkg, target_path):
+        return False, symbol
     name_ok = symbol["name"] == expected_name or (
         expected_owner == "" and symbol["kind"] == "variant" and symbol["owner"] == expected_name
     )
+    if (
+        not name_ok
+        and expected_owner == ""
+        and symbol["kind"] == "struct"
+        and _is_std_target(expected_pkg, target_path)
+    ):
+        stripped = "\n".join(_strip_line_comments_and_strings(line) for line in lines)
+        direct_alias = re.search(
+            rf"\btype\s+{re.escape(expected_name)}\b[^;\n]*=\s*{re.escape(symbol['name'])}\b",
+            stripped,
+        )
+        if direct_alias:
+            name_ok = True
     if not name_ok:
-        return False
+        return False, symbol
     if not expected_owner:
-        return True
+        return True, symbol
     if symbol["owner"] == expected_owner:
-        return True
+        return True, symbol
     pkg_root = expected_pkg.split("::", 1)[0].replace("-", "_").lower()
-    return pkg_root in RUST_STD_ROOTS and external_package_matches(expected_pkg, target_path)
+    if pkg_root in RUST_STD_ROOTS and symbol["owner"] in STD_DEREF_OWNERS.get(expected_owner, ()):
+        return True, symbol
+    return False, symbol
 
 
 def _local_matches(
     expected: dict[str, Any],
     target_path: Path,
     root: Path,
-    symbol: dict[str, str],
-) -> bool:
-    if is_external_location(target_path, root):
-        return False
-    if not symbol["name"]:
-        return False
+    decl_index: dict[str, list[dict[str, Any]]] | None,
+    lines: list[str],
+    line_idx: int,
+    char_col: int,
+) -> tuple[bool, dict[str, str]]:
+    symbol = _extract_source_symbol(lines, line_idx, char_col)
+    if is_external_location(target_path, root) or not symbol["name"]:
+        return False, symbol
+    if symbol["kind"] != "local":
+        return False, symbol
+    if decl_index is not None:
+        rel = target_path.relative_to(root).as_posix()
+        for d in decl_index.get(rel, []):
+            if int(d.get("Line", -1)) == line_idx and d.get("Name") == symbol["name"]:
+                return False, symbol
     expected_name = expected.get("Name", "")
     if expected_name and IDENT_RE.fullmatch(expected_name):
-        return symbol["name"] == expected_name
-    return True
+        return symbol["name"] == expected_name, symbol
+    return True, symbol
 
 
 def compare_query(
@@ -712,6 +740,7 @@ def compare_query(
     locations: list[dict[str, Any]] | dict[str, Any] | None,
     root: Path,
     read_file: Callable[[Path], str] | None = None,
+    decl_index: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate one exported query against LSP locations returned by rust-analyzer."""
     root_resolved = root.resolve()
@@ -737,6 +766,31 @@ def compare_query(
 
     loc_list = normalize_lsp_locations(locations)
     if not loc_list:
+        if _is_builtin_or_structural_type(expected):
+            return {
+                "status": "lsp_unsupported",
+                "resolution": resolution,
+                "agreed": False,
+                "reason": "builtin or structural type has no LSP definition",
+                "actual": [],
+            }
+        if (
+            query.get("Kind") == "receiver"
+            and query.get("Method") == "textDocument/typeDefinition"
+            and query.get("File")
+        ):
+            try:
+                q_lines = reader(root_resolved / query["File"]).splitlines()
+                if _is_call_callee_site(q_lines, int(query["Line"]), int(query["Character"])):
+                    return {
+                        "status": "lsp_unsupported",
+                        "resolution": resolution,
+                        "agreed": False,
+                        "reason": "call-expression receiver has no LSP typeDefinition",
+                        "actual": [],
+                    }
+            except (OSError, ValueError, KeyError, UnicodeDecodeError):
+                pass
         return {
             "status": "disagreed",
             "resolution": resolution,
@@ -747,35 +801,70 @@ def compare_query(
 
     actual: list[dict[str, Any]] = []
     agreed = False
+    macro_generated_std = False
+    mismatch_reason = ""
     for loc in loc_list:
         try:
             uri, line_idx, char_col = location_target(loc)
             target_path = uri_to_path(uri)
-            text = reader(target_path)
-            lines = text.splitlines()
-            symbol = extract_rust_symbol_at_line(lines, line_idx, char_col)
-            actual.append(
-                {
-                    "file": str(target_path),
-                    "line": line_idx,
-                    "character": char_col,
-                    "symbol": symbol,
-                }
-            )
+            lines = reader(target_path).splitlines()
             if resolution == "declared":
-                agreed |= _declared_matches(query, expected, target_path, root_resolved, symbol)
+                ok, reason = _declared_matches(
+                    query, expected, target_path, root_resolved, decl_index, lines, line_idx, char_col
+                )
+                symbol = _extract_source_symbol(lines, line_idx, char_col)
+                if reason:
+                    mismatch_reason = reason
             elif resolution == "external":
-                agreed |= _external_matches(expected, target_path, root_resolved, symbol)
-            elif resolution == "local":
-                agreed |= _local_matches(expected, target_path, root_resolved, symbol)
+                ok, symbol = _external_matches(expected, target_path, root_resolved, lines, line_idx, char_col)
+                if (
+                    not ok
+                    and is_external_location(target_path, root_resolved)
+                    and _is_std_target(expected.get("Package", ""), target_path)
+                ):
+                    expected_name = expected.get("Name", "")
+                    is_macro_fn = (
+                        symbol.get("name") == expected_name
+                        and _is_in_macro_rules(
+                            lines,
+                            line_idx,
+                            utf16_offset_to_byte(lines[line_idx], char_col)
+                            if 0 <= line_idx < len(lines)
+                            else char_col,
+                        )
+                    )
+                    is_macro_alias = (
+                        not expected.get("Owner")
+                        and symbol.get("kind") == "struct"
+                        and _matches_std_macro_alias(lines, expected_name, symbol.get("name", ""))
+                    )
+                    if is_macro_fn or is_macro_alias:
+                        macro_generated_std = True
+            else:
+                ok, symbol = _local_matches(
+                    expected, target_path, root_resolved, decl_index, lines, line_idx, char_col
+                )
+            actual.append(
+                {"file": str(target_path), "line": line_idx, "character": char_col, "symbol": symbol}
+            )
+            agreed |= ok
         except (OSError, ValueError, KeyError, UnicodeDecodeError) as exc:
             actual.append({"error": str(exc)})
 
+    if agreed:
+        status = "agreed"
+    elif macro_generated_std:
+        status = "lsp_unsupported"
+        mismatch_reason = "stdlib macro-generated definition"
+    elif mismatch_reason == "ambiguous module declaration in file":
+        status = "ambiguous"
+    else:
+        status = "disagreed"
     return {
-        "status": "agreed" if agreed else "disagreed",
+        "status": status,
         "resolution": resolution,
         "agreed": agreed,
-        "reason": "" if agreed else f"{resolution} endpoint mismatch",
+        "reason": "" if agreed else (mismatch_reason or f"{resolution} endpoint mismatch"),
         "actual": actual,
     }
 
@@ -785,18 +874,21 @@ def evaluate_queries(
     root: Path,
     query_fn: Callable[[dict[str, Any]], list[dict[str, Any]] | dict[str, Any] | None],
     read_file: Callable[[Path], str] | None = None,
+    declarations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compare a sequence of exported queries using query_fn and summarize results."""
     root_resolved = root.resolve()
+    decl_index = build_decl_index(declarations)
     counts: collections.Counter[str] = collections.Counter()
     reasons: collections.Counter[str] = collections.Counter()
     disagreements: list[dict[str, Any]] = []
+    lsp_unsupported: list[dict[str, Any]] = []
 
     for query in queries:
         counts["total"] += 1
         expected = query.get("Expected") or {}
         if expected.get("Resolution") == "undetermined":
-            outcome = compare_query(query, [], root_resolved, read_file=read_file)
+            outcome = compare_query(query, [], root_resolved, read_file=read_file, decl_index=decl_index)
             counts["undetermined"] += 1
             reasons[outcome["reason"]] += 1
             continue
@@ -806,7 +898,7 @@ def evaluate_queries(
         if resolution in ("declared", "external", "local"):
             counts[resolution] += 1
         locations = query_fn(query)
-        outcome = compare_query(query, locations, root_resolved, read_file=read_file)
+        outcome = compare_query(query, locations, root_resolved, read_file=read_file, decl_index=decl_index)
         if outcome["agreed"]:
             counts["agreed"] += 1
             if resolution in ("declared", "external", "local"):
@@ -814,8 +906,20 @@ def evaluate_queries(
             kind = query.get("Kind", "")
             if kind:
                 counts[f"{kind}_agreed"] += 1
+        elif outcome["status"] == "lsp_unsupported":
+            counts["lsp_unsupported"] += 1
+            lsp_unsupported.append(
+                {
+                    "query": query,
+                    "resolution": outcome["resolution"],
+                    "reason": outcome["reason"],
+                    "actual": outcome["actual"],
+                }
+            )
         else:
             counts["disagreed"] += 1
+            if outcome["status"] == "ambiguous":
+                counts["ambiguous"] += 1
             disagreements.append(
                 {
                     "query": query,
@@ -829,126 +933,9 @@ def evaluate_queries(
         "root": str(root_resolved),
         "counts": dict(counts),
         "undetermined_reasons": dict(reasons),
+        "lsp_unsupported": lsp_unsupported,
         "disagreements": disagreements,
     }
-
-
-def _build_synthetic_negative_suite() -> tuple[
-    list[dict[str, Any]],
-    Path,
-    Callable[[dict[str, Any]], list[dict[str, Any]]],
-    Callable[[Path], str],
-]:
-    root = Path("/tmp/arclint_rust_negative_fixture").resolve()
-    declared_file = (root / "src/domain/order.rs").resolve()
-    external_file = Path("/tmp/rustlib/src/rust/library/alloc/src/vec/mod.rs").resolve()
-    files = {
-        declared_file: (
-            "pub struct OrderID(u64);\n"
-            "pub struct Order {\n"
-            "    pub id: OrderID,\n"
-            "}\n"
-            "impl Order {\n"
-            "    pub fn freeze(&self) {}\n"
-            "    pub fn run(&self) {\n"
-            "        self.freeze();\n"
-            "        let mut items: Vec<u64> = Vec::new();\n"
-            "        items.push(1);\n"
-            "    }\n"
-            "}\n"
-        ),
-        external_file: (
-            "pub struct Vec<T> {\n"
-            "    _p: T,\n"
-            "}\n"
-            "impl<T> Vec<T> {\n"
-            "    pub fn push(&mut self, value: T) {}\n"
-            "}\n"
-        ),
-    }
-
-    queries = [
-        {
-            "File": "src/domain/order.rs",
-            "Line": 7,
-            "Character": 13,
-            "Method": "textDocument/definition",
-            "Kind": "call",
-            "Expected": {
-                "Resolution": "declared",
-                "File": "src/domain/order.rs",
-                "Package": "",
-                "Owner": "Order",
-                "Name": "freeze",
-                "Reason": "",
-            },
-        },
-        {
-            "File": "src/domain/order.rs",
-            "Line": 9,
-            "Character": 14,
-            "Method": "textDocument/definition",
-            "Kind": "call",
-            "Expected": {
-                "Resolution": "external",
-                "File": "",
-                "Package": "std",
-                "Owner": "Vec",
-                "Name": "push",
-                "Reason": "",
-            },
-        },
-        {
-            "File": "src/domain/order.rs",
-            "Line": 7,
-            "Character": 8,
-            "Method": "textDocument/typeDefinition",
-            "Kind": "receiver",
-            "Expected": {
-                "Resolution": "declared",
-                "File": "src/domain/order.rs",
-                "Package": "",
-                "Owner": "",
-                "Name": "Order",
-                "Reason": "",
-            },
-        },
-        {
-            "File": "src/domain/order.rs",
-            "Line": 2,
-            "Character": 12,
-            "Method": "textDocument/definition",
-            "Kind": "holds",
-            "Expected": {
-                "Resolution": "declared",
-                "File": "src/domain/order.rs",
-                "Package": "",
-                "Owner": "",
-                "Name": "OrderID",
-                "Reason": "",
-            },
-        },
-    ]
-
-    def mock_query(q: dict[str, Any]) -> list[dict[str, Any]]:
-        key = (q["Kind"], q["Line"], q["Character"])
-        if key == ("call", 7, 13):
-            return [{"targetUri": declared_file.as_uri(), "targetSelectionRange": {"start": {"line": 5, "character": 11}}}]
-        if key == ("call", 9, 14):
-            return [{"targetUri": external_file.as_uri(), "targetSelectionRange": {"start": {"line": 4, "character": 11}}}]
-        if key == ("receiver", 7, 8):
-            return [{"targetUri": declared_file.as_uri(), "targetSelectionRange": {"start": {"line": 1, "character": 11}}}]
-        if key == ("holds", 2, 12):
-            return [{"targetUri": declared_file.as_uri(), "targetSelectionRange": {"start": {"line": 0, "character": 11}}}]
-        return []
-
-    def mock_reader(path: Path) -> str:
-        resolved = path.resolve()
-        if resolved not in files:
-            raise FileNotFoundError(str(resolved))
-        return files[resolved]
-
-    return queries, root, mock_query, mock_reader
 
 
 def _select_negative_samples(queries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -989,42 +976,51 @@ def _corrupt_query(category: str, query: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_negative_controls(
-    queries: list[dict[str, Any]] | None = None,
-    root: Path | None = None,
-    query_fn: Callable[[dict[str, Any]], list[dict[str, Any]] | dict[str, Any] | None] | None = None,
+    queries: list[dict[str, Any]],
+    root: Path,
+    query_fn: Callable[[dict[str, Any]], list[dict[str, Any]] | dict[str, Any] | None],
     read_file: Callable[[Path], str] | None = None,
+    declarations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Corrupt one query of each kind and verify evaluate_queries rejects all 4."""
-    synthetic = queries is None
-    if synthetic:
-        queries, root, query_fn, read_file = _build_synthetic_negative_suite()
-    elif root is None or query_fn is None:
-        raise ValueError("run_negative_controls requires root and query_fn with exported queries")
-
+    """Verify positive agreement on 4 sample queries, then corrupt them and verify rejection."""
     selected = _select_negative_samples(queries)
-    if synthetic:
-        baseline = evaluate_queries(list(selected.values()), root, query_fn, read_file=read_file)
-        if baseline["counts"].get("agreed", 0) != 4 or baseline["counts"].get("disagreed", 0) != 0:
-            raise RuntimeError(f"synthetic negative baseline unexpectedly failed: {baseline}")
+    baseline = evaluate_queries(
+        list(selected.values()), root, query_fn, read_file=read_file, declarations=declarations
+    )
+    if baseline["counts"].get("agreed", 0) != 4 or baseline["counts"].get("disagreed", 0) != 0:
+        raise RuntimeError(f"negative control baseline did not agree on all 4 samples: {baseline}")
 
     categories = ("declared_target", "external_target", "declared_receiver", "field_holds")
     corrupted = [_corrupt_query(cat, selected[cat]) for cat in categories]
-    report = evaluate_queries(corrupted, root, query_fn, read_file=read_file)
+    report = evaluate_queries(
+        corrupted, root, query_fn, read_file=read_file, declarations=declarations
+    )
     if report["counts"].get("disagreed", 0) != 4 or report["counts"].get("agreed", 0) != 0:
         raise RuntimeError(
             f"negative controls failed to reject all 4 corruptions: counts={report['counts']}"
         )
     return {
         "mode": "negative",
-        "synthetic": synthetic,
         "rejected": 4,
         "categories": list(categories),
+        "baseline": baseline,
         "report": report,
     }
 
 
-def export_rust_queries(root: Path, export_path: Path, go_tags: str = DEFAULT_GO_TAGS) -> list[dict[str, Any]]:
-    """Run TestExportRustOracle and return the exported query list."""
+def _load_payload(export_path: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
+    payload = json.loads(export_path.read_text(encoding="utf-8"))
+    queries = payload.get("Queries")
+    if not isinstance(queries, list) or not queries:
+        raise ValueError(f"{export_path} contains no exported Queries")
+    decls = payload.get("Declarations")
+    return list(queries), (list(decls) if isinstance(decls, list) else None)
+
+
+def export_rust_data(
+    root: Path, export_path: Path, go_tags: str = DEFAULT_GO_TAGS
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """Run TestExportRustOracle and return exported (Queries, Declarations)."""
     env = dict(
         os.environ,
         ARCLINT_RUST_ORACLE_ROOT=str(root),
@@ -1044,8 +1040,7 @@ def export_rust_queries(root: Path, export_path: Path, go_tags: str = DEFAULT_GO
         env=env,
         check=True,
     )
-    payload = json.loads(export_path.read_text(encoding="utf-8"))
-    return list(payload.get("Queries") or [])
+    return _load_payload(export_path)
 
 
 def _write_output(path: Path, content: str) -> None:
@@ -1053,43 +1048,33 @@ def _write_output(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _load_or_export_queries(args: argparse.Namespace, root: Path) -> list[dict[str, Any]]:
+def _load_or_export_data(
+    args: argparse.Namespace, root: Path
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
     if args.queries is not None:
-        payload = json.loads(args.queries.read_text(encoding="utf-8"))
-        return list(payload.get("Queries") or [])
+        return _load_payload(args.queries)
     if args.output is not None:
         export_path = args.output.with_suffix(".queries.json").resolve()
         export_path.parent.mkdir(parents=True, exist_ok=True)
-        return export_rust_queries(root, export_path, go_tags=args.go_tags)
+        return export_rust_data(root, export_path, go_tags=args.go_tags)
     with tempfile.TemporaryDirectory() as tmpdir:
         export_path = Path(tmpdir) / "rust-oracle.queries.json"
-        return export_rust_queries(root, export_path, go_tags=args.go_tags)
+        return export_rust_data(root, export_path, go_tags=args.go_tags)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", nargs="?", type=Path, help="Rust repository root")
+    parser.add_argument("root", type=Path, help="Rust repository root")
     parser.add_argument("--output", type=Path, help="Output JSON report path (writes <output>.queries.json)")
     parser.add_argument("--queries", type=Path, help="Pre-exported .queries.json path")
     parser.add_argument("--rust-analyzer", default="rust-analyzer", help="rust-analyzer binary path")
     parser.add_argument("--timeout", type=float, default=60.0, help="LSP request/indexing timeout in seconds")
     parser.add_argument("--go-tags", default=DEFAULT_GO_TAGS, help="Go build tags for TestExportRustOracle")
-    parser.add_argument("--negative", action="store_true", help="Verify negative controls reject 4 corrupted queries")
+    parser.add_argument("--negative", action="store_true", help="Verify negative controls against rust-analyzer")
     args = parser.parse_args(argv)
 
-    if args.negative and args.root is None and args.queries is None:
-        result = run_negative_controls()
-        rendered = json.dumps(result, indent=2) + "\n"
-        if args.output is not None:
-            _write_output(args.output, rendered)
-        print(json.dumps({"mode": "negative", "synthetic": True, "rejected": result["rejected"]}))
-        return 0
-
-    if args.root is None:
-        parser.error("root is required unless running --negative with synthetic sample queries")
-
     root = args.root.resolve()
-    queries = _load_or_export_queries(args, root)
+    queries, declarations = _load_or_export_data(args, root)
     lsp = RustAnalyzerLSP(root, binary=args.rust_analyzer, timeout=args.timeout)
     try:
         for q in queries:
@@ -1101,23 +1086,33 @@ def main(argv: list[str] | None = None) -> int:
             return lsp.query(root / q["File"], q["Method"], q["Line"], q["Character"])
 
         if args.negative:
-            result = run_negative_controls(queries=queries, root=root, query_fn=query_lsp)
+            result = run_negative_controls(
+                queries, root=root, query_fn=query_lsp, declarations=declarations
+            )
             rendered = json.dumps(result, indent=2) + "\n"
             if args.output is not None:
                 _write_output(args.output, rendered)
-            print(json.dumps({"mode": "negative", "synthetic": False, "rejected": result["rejected"]}))
+            print(json.dumps({"mode": "negative", "rejected": result["rejected"]}))
             return 0
 
-        report = evaluate_queries(queries, root, query_lsp)
+        report = evaluate_queries(queries, root, query_lsp, declarations=declarations)
     finally:
         lsp.close()
+
+    if report["counts"].get("checked", 0) == 0 or (
+        report["counts"].get("checked", 0) - report["counts"].get("lsp_unsupported", 0) == 0
+    ):
+        raise ValueError("no LSP-supported resolved queries were checked (0 comparisons)")
 
     rendered = json.dumps(report, indent=2) + "\n"
     if args.output is not None:
         _write_output(args.output, rendered)
     else:
         sys.stdout.write(rendered)
-    print(json.dumps({"root": str(root), **report["counts"]}), file=sys.stderr if args.output is None else sys.stdout)
+    print(
+        json.dumps({"root": str(root), **report["counts"]}),
+        file=sys.stderr if args.output is None else sys.stdout,
+    )
     return 1 if report["disagreements"] else 0
 
 

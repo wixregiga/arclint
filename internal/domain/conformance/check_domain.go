@@ -924,7 +924,7 @@ func (idx contractIndex) constructors(typeName string) []locDecl {
 			continue
 		}
 		for _, d := range f.decls {
-			if isConstructor(d, typeName) {
+			if isConstructor(d, typeName, f.lang) {
 				out = append(out, locDecl{file: f, decl: d})
 			}
 		}
@@ -963,7 +963,7 @@ func isTestFile(p string) bool {
 // with when it builds one.
 var constructorWords = []string{"create", "from", "of", "parse", "new", "build"}
 
-func isConstructor(d Declaration, typeName string) bool {
+func isConstructor(d Declaration, typeName string, lang rule.Language) bool {
 	switch d.Kind {
 	case declKindMethod:
 		if d.Owner != typeName {
@@ -972,9 +972,9 @@ func isConstructor(d Declaration, typeName string) bool {
 		if d.Name == classConstructor || d.Name == pyInit {
 			return true
 		}
-		return isConstructorMethodName(d.Name) && (returnsType(d.Results, typeName) || returnsType(d.Results, "Self"))
+		return isConstructorMethodName(d.Name) && (returnsType(d.Results, typeName, lang) || (lang == rule.LanguageRust && returnsType(d.Results, "Self", lang)))
 	case declKindFunc:
-		return returnsType(d.Results, typeName)
+		return returnsType(d.Results, typeName, lang)
 	}
 	return false
 }
@@ -998,13 +998,89 @@ func isConstructorMethodName(name string) bool {
 
 // returnsType reports a result carrying the type itself: the type
 // name as a whole token, in a result that is not a collection.
-func returnsType(results []string, typeName string) bool {
+func returnsType(results []string, typeName string, lang rule.Language) bool {
 	for _, r := range results {
+		if lang == rule.LanguageRust {
+			borrowed := false
+			for range 4 {
+				if strings.HasPrefix(strings.TrimSpace(r), "&") {
+					borrowed = true
+					break
+				}
+				inner, unwrapped := unwrapRustReturnWrapper(r)
+				if !unwrapped {
+					break
+				}
+				r = inner
+			}
+			// A Rust function returning a borrowed value or borrowed wrapper (&Self,
+			// &Option<Self>, Option<&Box<Self>>, Result<&Self, E>) receives an
+			// already-constructed value rather than constructing a new one.
+			if borrowed || strings.HasPrefix(strings.TrimSpace(r), "&") {
+				continue
+			}
+		}
 		if !isCollection(r) && mentionsType(r, "", typeName) {
 			return true
 		}
 	}
 	return false
+}
+
+// unwrapRustReturnWrapper extracts the inner produced type parameter of a Rust
+// Result<Ok, Err>, Option<T>, Box<T>, Arc<T>, or Rc<T> return type so error
+// variants do not match and borrowed inner types (&Self) are still detected.
+func unwrapRustReturnWrapper(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if strings.HasPrefix(t, "&") {
+		return "", false
+	}
+	lt := strings.IndexByte(t, '<')
+	if lt <= 0 || !strings.HasSuffix(t, ">") {
+		return "", false
+	}
+	toks := identifierTokens(t[:lt])
+	var head string
+	for i := len(toks) - 1; i >= 0; i-- {
+		if toks[i] != "." {
+			head = toks[i]
+			break
+		}
+	}
+	switch head {
+	case "Result", "Option", "Box", "Arc", "Rc":
+	default:
+		return "", false
+	}
+	inner := t[lt+1 : len(t)-1]
+	angle, paren, bracket := 0, 0, 0
+	for i, r := range inner {
+		switch r {
+		case '<':
+			angle++
+		case '>':
+			if angle > 0 {
+				angle--
+			}
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ',':
+			if angle == 0 && paren == 0 && bracket == 0 {
+				return strings.TrimSpace(inner[:i]), true
+			}
+		}
+	}
+	return strings.TrimSpace(inner), true
 }
 
 // collectionHeads are the generic collections of the supported
@@ -1135,7 +1211,7 @@ func (idx contractIndex) commands(agg vocab.Aggregate, owner string) []locDecl {
 			if d.Kind != declKindMethod || d.Owner != owner || !d.Exported {
 				continue
 			}
-			if isContractMethod(agg, d.Name, f.lang) || isConstructor(d, owner) {
+			if isContractMethod(agg, d.Name, f.lang) || isConstructor(d, owner, f.lang) {
 				continue
 			}
 			if !hasErrorResult(d.Results, f.lang) {
@@ -1180,8 +1256,10 @@ func hasErrorResult(results []string, lang rule.Language) bool {
 				return true
 			}
 		case rule.LanguageRust:
-			if strings.Contains(r, "Result") || strings.Contains(r, "Error") {
-				return true
+			for _, tok := range identifierTokens(r) {
+				if tok == "Result" || strings.HasSuffix(tok, "Error") {
+					return true
+				}
 			}
 		}
 	}
@@ -1453,7 +1531,7 @@ func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc cont
 					return nil, err
 				}
 				kind := "command"
-				if isConstructor(op.decl, root.decl.Name) {
+				if isConstructor(op.decl, root.decl.Name, op.file.lang) {
 					kind = "constructor"
 				}
 				v, err := newViolation(r, subject, op.file.path, op.decl.StartLine,
@@ -1767,7 +1845,7 @@ func checkReferencesByIdentity(r rule.Rule, subject rule.Subject, cc contextCode
 					continue
 				}
 				kind, verb := "command", "takes"
-				if isConstructor(op.decl, root.decl.Name) {
+				if isConstructor(op.decl, root.decl.Name, op.file.lang) {
 					kind = "constructor"
 				}
 				if result {

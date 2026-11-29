@@ -1,9 +1,10 @@
-//! In-memory UnitOfWork adapter.
+//! In-memory UnitOfWork demo adapter.
 
 use crate::provision_tenant::UnitOfWork;
 use crate::provisioning::{Provisioned, ProvisioningError};
 
-/// No-op [`UnitOfWork`] executing the work closure directly in memory.
+/// Demo [`UnitOfWork`] executing `work` directly without rollback across
+/// in-memory repositories (use a database-backed adapter for real atomicity).
 #[derive(Debug, Default, Clone)]
 pub struct InMemoryUnitOfWork;
 
