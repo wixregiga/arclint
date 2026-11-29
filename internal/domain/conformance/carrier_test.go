@@ -479,7 +479,7 @@ func TestCarriersSatisfactionFindsTheSatisfactionMethod(t *testing.T) {
 			"order/spec.go": parsed(rule.LanguageGo, "", decls),
 		})
 	}
-	for _, name := range []string{"SatisfiedBy", "satisfiedBy", "satisfied_by"} {
+	for _, name := range []string{"SatisfiedBy", "satisfiedBy", "satisfied_by", "is_satisfied_by"} {
 		c := build([]conformance.Declaration{
 			{Kind: "struct", Name: "HighValueOrder", Exported: true, StartLine: 10},
 			{Kind: "method", Name: name, Owner: "HighValueOrder", StartLine: 34},

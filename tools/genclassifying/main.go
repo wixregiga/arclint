@@ -4,7 +4,7 @@
 // clarification questions and distillation rules the domain-librarian
 // skill carries; and the code of the worked example under docs/examples,
 // quoted between ANCHOR markers from examples that pass arclint check,
-// the Go one also compiling and passing its tests. Nothing on the page is
+// the Go and Rust ones also compiling and passing their tests. Nothing on the page is
 // written twice: a change to the meta-model, the questions, or the
 // example changes the page, and a test fails until it is regenerated.
 package main

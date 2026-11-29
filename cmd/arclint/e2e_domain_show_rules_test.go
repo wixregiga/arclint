@@ -249,6 +249,89 @@ class Reservation:
         pass
 `,
 	}},
+	"rust": {runtime: "rs", language: "rust", files: map[string]string{
+		"Cargo.toml": `[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "lib.rs"
+`,
+		"lib.rs": `pub mod catalog;
+`,
+		"catalog/mod.rs": `pub mod product;
+pub mod reservation;
+`,
+		"catalog/product.rs": `pub type ProductID = String;
+
+pub struct Product {
+    id: ProductID,
+    name: String,
+    price: i64,
+}
+
+impl Product {
+    pub fn new(id: ProductID, name: String, price: i64) -> Result<Self, &'static str> {
+        let p = Self { id, name, price };
+        p.ensure_price_set()?;
+        Ok(p)
+    }
+
+    pub fn reprice(&mut self, price: i64) -> Result<(), &'static str> {
+        self.price = price;
+        self.ensure_price_set()
+    }
+
+    pub fn ensure_price_set(&self) -> Result<(), &'static str> {
+        if self.price <= 0 {
+            return Err("a Product always has a price");
+        }
+        Ok(())
+    }
+}
+
+pub struct Sku {
+    code: String,
+}
+
+impl Sku {
+    pub fn try_new(code: String) -> Result<Self, &'static str> {
+        if code.is_empty() {
+            return Err("a Sku is never empty");
+        }
+        Ok(Self { code })
+    }
+}
+
+pub type Colour = String;
+`,
+		"catalog/reservation.rs": `use std::collections::HashMap;
+
+use crate::catalog::product::ProductID;
+
+pub struct Reservation {
+    stock: HashMap<ProductID, i64>,
+}
+
+impl Reservation {
+    pub fn reserve(&self, id: &ProductID) -> Result<(), &'static str> {
+        self.assert_in_stock(id)
+    }
+
+    pub fn assert_in_stock(&self, id: &ProductID) -> Result<(), &'static str> {
+        if *self.stock.get(id).unwrap_or(&0) <= 0 {
+            return Err("out of stock");
+        }
+        Ok(())
+    }
+
+    pub fn assert_price_known(&self, _id: &ProductID) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+`,
+	}},
 }
 
 // shownRules is the rules document of a show in JSON.
@@ -291,7 +374,7 @@ func showRulesJSON(t *testing.T, root string, args ...string) shownRules {
 }
 
 // TestDomainShowReportsRuleEnforcement shows entries by bare name in
-// Go, TypeScript, and Python code and reads, for each recorded rule,
+// Go, TypeScript, Python, and Rust code and reads, for each recorded rule,
 // the declaration enforcing it and its status from the current check.
 func TestDomainShowReportsRuleEnforcement(t *testing.T) {
 	for lang, fixture := range showRulesFixtures {
@@ -299,7 +382,7 @@ func TestDomainShowReportsRuleEnforcement(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, "rules.arclint.yaml", "runtime: ["+fixture.runtime+"]\nzones:\n  catalog:\n    paths: [\"catalog/**\"]\n  pricing:\n    paths: [\"pricing/**\"]\n")
 			write(t, root, "domain.arclint.yaml", catalogDomain)
-			write(t, root, "pricing/discount.rs", "pub struct Discount { pub cents: i64 }\n")
+			write(t, root, "pricing/discount.rb", "class Discount\n  attr_reader :cents\nend\n")
 			for path, content := range fixture.files {
 				write(t, root, path, content)
 			}
@@ -339,7 +422,7 @@ func TestDomainShowReportsRuleEnforcement(t *testing.T) {
 			if len(discount.Rules.Checks) != 1 || discount.Rules.Checks[0].Status != "not_observable" ||
 				discount.Rules.Checks[0].Source != "" || discount.Rules.Checks[0].Expected != "" ||
 				len(discount.Rules.Checks[0].Reasons) == 0 || !strings.Contains(discount.Rules.Checks[0].Reasons[0], "in a language ArcLint analyzes here ("+fixture.language+")") {
-				t.Errorf("Discount's code is Rust, which ArcLint does not analyze: %+v", discount.Rules)
+				t.Errorf("Discount's code is Ruby, which ArcLint does not analyze: %+v", discount.Rules)
 			}
 
 			colour := showRulesJSON(t, root, "Colour")

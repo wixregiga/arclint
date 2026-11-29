@@ -1,7 +1,7 @@
 GO      ?= go
 VERSION := $(shell cat cmd/arclint/VERSION)
 BIN     ?= ./arclint
-GRAMMARS := grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python
+GRAMMARS := grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python grammar_subset_rust
 
 .DEFAULT_GOAL := check
 
@@ -154,6 +154,7 @@ CHECK_LEAK ?= _leak
 CHECK_VERIFY ?= _quick-verify
 CHECK_SCHEMA ?= lint-schema
 CHECK_WEB ?= _web-quick
+REQUIRE_CARGO ?= 0
 
 # Canonical local check: auto-fixes lint errors, runs fast tests and
 # arclint check, lints the committed schemas, and checks staged secrets.
@@ -169,7 +170,7 @@ check-ro:
 
 # CI gate: calls check but overrides steps to be CI-appropriate and full.
 ci:
-	$(MAKE) check CHECK_LINT=_lint-no-fix CHECK_VERIFY=_verify CHECK_LEAK=_leak-ci CHECK_WEB=_web-verify
+	$(MAKE) check CHECK_LINT=_lint-no-fix CHECK_VERIFY=_verify CHECK_LEAK=_leak-ci CHECK_WEB=_web-verify REQUIRE_CARGO=1
 
 # Build the same Linux amd64/arm64 archives and checksums as a beta release,
 # without publishing. Requires goreleaser (mise install / mise run release).
@@ -184,25 +185,40 @@ release:
 # Hiding targets from shell auto-completion is done by defining them via variables
 # or prefixing with an underscore.
 
-.PHONY: _quick-verify _verify _examples-go _skill-scripts _lint-no-fix _leak _leak-ci _leak-check _noop
+.PHONY: _quick-verify _verify _examples-go _examples-rs _skill-scripts _lint-no-fix _leak _leak-ci _leak-check _noop
 
 # The workflow's finish gate: fast tests and arclint check over the repository.
-_quick-verify: _examples-go _skill-scripts
+_quick-verify: _examples-go _examples-rs _skill-scripts
 	$(GO) vet ./...
 	$(GO) test -short ./...
 	$(GO) run -tags "$(GRAMMARS)" ./cmd/arclint check .
 
-_verify: vet test _examples-go _skill-scripts
+_verify: vet test _examples-go _examples-rs _skill-scripts
 	$(MAKE) build
 	$(BIN) check .
 	cd docs/examples/go && $(abspath $(BIN)) check .
 	cd docs/examples/ts && $(abspath $(BIN)) check .
+	cd docs/examples/rs && $(abspath $(BIN)) check .
 
 # The Go example the Classifying page quotes is its own module, outside
-# ./..., so it is vetted and tested here. Both examples pass arclint
-# check in _verify; the TypeScript one is parsed by arclint, not run.
+# ./..., so it is vetted and tested here. All three examples pass arclint
+# check in _verify; the Rust example tests offline via a temporary copy
+# when cargo is present so read-only checks stay non-mutating.
 _examples-go:
 	cd docs/examples/go && $(GO) vet ./... && $(GO) test ./...
+
+_examples-rs:
+	@if command -v cargo >/dev/null 2>&1; then \
+		tmp="$$(mktemp -d)"; \
+		trap 'rm -rf "$$tmp"' EXIT; \
+		cp -r docs/examples/rs "$$tmp/crate"; \
+		CARGO_TARGET_DIR="$$tmp/target" RUSTFLAGS="-D warnings" cargo test --manifest-path "$$tmp/crate/Cargo.toml" --offline; \
+	elif [ "$(REQUIRE_CARGO)" = "1" ]; then \
+		echo "error: _examples-rs requires cargo" >&2; \
+		exit 1; \
+	else \
+		echo "skipping _examples-rs: cargo not installed"; \
+	fi
 
 # The domain-sweep skill's script, tested against real git repositories it
 # creates in a temporary directory, and its lexers compared with go/scanner

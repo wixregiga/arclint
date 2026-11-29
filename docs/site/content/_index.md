@@ -6,7 +6,7 @@ template = "index.html"
 
 ArcLint evaluates Rules against Files, Folders, and Zones. It reports
 what it proved, what it suspects, and what it could not determine. Go,
-TypeScript, and Python repositories use the same static binary.
+TypeScript, Python, and Rust repositories use the same static binary.
 
 ```bash
 arclint init --languages go,ts

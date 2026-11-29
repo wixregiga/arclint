@@ -195,7 +195,7 @@ func TestHexagonalInitExtendsThePattern(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"extends:\n  - pattern: arclint/hexagonal@0.1.0-beta.2\n",
+		"extends:\n  - pattern: arclint/hexagonal@0.1.0-beta.3\n",
 		"      domain:", "      application:", "      inbound:",
 		"      outbound:", "      shared:", "      composition:",
 	} {
@@ -410,7 +410,7 @@ func TestHexagonalEffectCoreAndFileRoutes(t *testing.T) {
 `)
 	write(t, root, "rules.arclint.yaml", `runtime: [ts]
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: src/domain/**
       application: src/application/**
@@ -554,7 +554,7 @@ dependencies = ["sqlalchemy>=2"]
 `)
 	ruleset := `runtime: [py]
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: orders/domain/**
       application: orders/service_layer/**
@@ -729,7 +729,7 @@ func TestHexagonalContextZonesIsolateEachHexagon(t *testing.T) {
 domain:
   file: domain.arclint.yaml
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: "internal/*/domain/**"
       application: "internal/*/app/**"
@@ -796,5 +796,86 @@ func Place(id domain.OrderID) { _ = billing.Charge("i1") }
 	_, found := activeViolations(t, root)
 	if want := []string{"bounded_context/isolated internal/ordering/app/place.go"}; !slices.Equal(found, want) {
 		t.Errorf("context Zones: findings %v, want %v", found, want)
+	}
+}
+
+func TestHexagonalRustMatchesStdlibAndNames(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "Cargo.toml", `[package]
+name = "orders"
+version = "0.1.0"
+edition = "2021"
+`)
+	write(t, root, "rules.arclint.yaml", `runtime: [rs]
+scan:
+  exclude:
+    - "target/**"
+extends:
+  - pattern: arclint/hexagonal@0.1.0-beta.3
+    bind:
+      domain: src/domain/**
+      application: src/application/**
+      inbound: src/inbound/**
+      outbound: src/outbound/**
+      shared: src/shared/**
+      composition: src/main.rs
+`)
+	write(t, root, "src/lib.rs", `pub mod domain;
+pub mod application;
+pub mod inbound;
+pub mod outbound;
+pub mod shared;
+`)
+	write(t, root, "src/domain/mod.rs", "pub struct OrderId(pub String);\n")
+	write(t, root, "src/application/mod.rs", "use crate::domain::OrderId;\npub fn id(o: OrderId) -> OrderId { o }\n")
+	write(t, root, "src/domain/tests/fixture.rs", "use std::fs;\npub fn tmp() { let _ = fs::read_to_string(\"a\"); }\n")
+	write(t, root, "src/domain/order_test.rs", "use std::net::TcpStream;\npub fn dial() { let _ = std::any::type_name::<TcpStream>(); }\n")
+	write(t, root, "src/inbound/mod.rs", "use crate::application::id;\nuse crate::domain::OrderId;\npub fn call(o: OrderId) { let _ = id(o); }\n")
+	write(t, root, "src/outbound/mod.rs", "use crate::shared::log_it;\npub fn save() { log_it(); }\n")
+	write(t, root, "src/shared/mod.rs", "pub fn log_it() {}\n")
+	write(t, root, "src/main.rs", "fn main() {}\n")
+	if code, found := activeViolations(t, root); code != 0 || len(found) != 0 {
+		t.Fatalf("conforming Rust hexagonal service: exit %d, findings %v", code, found)
+	}
+
+	write(t, root, "src/domain/storage.rs", "use std::fs;\npub fn save() { let _ = fs::read_to_string(\"x\"); }\n")
+	write(t, root, "src/application/common.rs", "pub fn x() {}\n")
+	write(t, root, "src/domain/outbound_leak.rs", "use crate::outbound;\npub fn leak() { outbound::save(); }\n")
+	_, found := activeViolations(t, root)
+	want := []string{
+		"arclint/hexagonal:core/concept-named-files src/application/common.rs",
+		"arclint/hexagonal:core/performs-no-io src/domain/storage.rs",
+		"arclint/hexagonal:domain/depends-on-nothing-outside src/domain/outbound_leak.rs",
+	}
+	if !slices.Equal(found, want) {
+		t.Errorf("findings = %v, want %v", found, want)
+	}
+}
+
+func TestHexagonalRustTestsExclusionDoesNotSkipGo(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.com/orders\n\ngo 1.22\n")
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+extends:
+  - pattern: arclint/hexagonal@0.1.0-beta.3
+    bind:
+      domain: internal/domain/**
+      application: internal/application/**
+      inbound: internal/adapters/inbound/**
+      outbound: internal/adapters/outbound/**
+      shared: internal/shared/**
+      composition: cmd/**
+`)
+	write(t, root, "internal/domain/tests/core.go", `package tests
+
+import "os"
+
+func Read(k string) string { return os.Getenv(k) }
+`)
+	write(t, root, "cmd/app/main.go", "package main\nfunc main() {}\n")
+	_, found := activeViolations(t, root)
+	want := []string{"arclint/hexagonal:core/performs-no-io internal/domain/tests/core.go"}
+	if !slices.Equal(found, want) {
+		t.Errorf("findings = %v, want %v (Rust tests/**/*.rs exclusion must not skip Go files)", found, want)
 	}
 }

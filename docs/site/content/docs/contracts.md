@@ -102,6 +102,7 @@ check that each named test exists:
 | Go | a `func Test...(t *testing.T)` in a `_test.go` file, with no type parameters and no results, named as `go test` runs it, with `testing` under the name the file imports it by |
 | Python | a module-level `def test...`, or a `test...` method spelled `Class.test_name` |
 | TypeScript | its name written in the file, since a test is a call such as `test("...")` |
+| Rust | a `#[test]`, `#[rstest]`, `#[*::test]`, or `#[cfg_attr(test, test)]` function top-level or inside a `#[cfg(test)]` module (spelled with its module prefix, such as `tests::name`), or an integration test under `tests/` |
 
 A missing file, a renamed test, or a function that is not a test is a
 finding at the recorded entry. A test file that `scan.exclude` or a `testdata`
@@ -123,8 +124,8 @@ and an entity holds its identity (`entity/identity`). Names alone
 cannot decide these, so arclint resolves every call to the declaration it
 reaches, and every field to the declarations it holds.
 
-arclint resolves inside the binary, for Go, TypeScript, and Python alike.
-It runs no compiler (no `go`, `tsc`, or Python) and never touches the
+arclint resolves inside the binary, for Go, TypeScript, Python, and Rust alike.
+It runs no compiler (no `go`, `tsc`, Python, or `cargo`/`rustc`) and never touches the
 network; it reads the repository's own source and manifests, and, for a
 Go dependency, only the package clause of its vendored or module-cache
 copy.
@@ -141,6 +142,19 @@ copy.
 - **Python**: arclint follows imports, class bases, and annotations
   through the repository's modules; an unannotated value has no
   declared type.
+- **Rust**: arclint reads the tree-sitter AST and Cargo module tree
+  (`Cargo.toml`, `mod` declarations, `use` trees, `pub use` re-exports,
+  inline-module `use` scopes), following references, proven standard
+  library wrappers and collections (`Option`, `Result`, `Box`, `Rc`,
+  `Arc`, `Mutex`, `Vec`, `HashMap`, and peers), non-generic repository
+  `type` aliases, declared `type_parameters` trait bounds, and typed
+  local `let` bindings. Uninstantiated generic type aliases,
+  specialized/wrapper/reference/blanket impl ambiguity, competing
+  inherent and trait impls, block-local item declarations, methods not
+  explicitly declared in observed source (such as `#[derive]` or macro
+  output), and external member or call-return types remain
+  *undetermined* (explicitly written external field or return types are
+  recorded as *external*).
 
 Every reference ends as one of four answers: *declared* (a declaration
 in an observed file of the repository), *external* (the standard
@@ -166,15 +180,15 @@ A call belongs to the nearest named function or method around it. An
 anonymous function is part of the method that contains it, because it
 usually runs while that method runs: a Go function literal, a TypeScript
 arrow function, anonymous function expression, or method of an object
-literal, and a Python lambda. So a repository call inside a sort
-comparator or a deferred cleanup of an aggregate method counts as the
-aggregate calling the repository. A *named* function nested inside a
-method, a Python `def` or a TypeScript `function f()`, is its own
-function with no class, and its calls are not the method's. A decorator,
-a member's computed name, and a Python parameter default run when the
-class or function is defined, so their calls belong to the code around
-it; a TypeScript parameter default runs on every call and belongs to the
-method.
+literal, a Python lambda, and a Rust closure. So a repository call
+inside a sort comparator or a deferred cleanup of an aggregate method
+counts as the aggregate calling the repository. A *named* function
+nested inside a method, a Python `def`, a TypeScript `function f()`, or
+a Rust `fn` item, is its own function with no class or owner, and its
+calls are not the method's. A decorator, a member's computed name, and
+a Python parameter default run when the class or function is defined, so
+their calls belong to the code around it; a TypeScript parameter default
+runs on every call and belongs to the method.
 
 A field holds its type and the element types inside pointers, collections,
 and type arguments; a function type holds nothing. A generic type's own
@@ -247,7 +261,7 @@ of one context imports another only along a recorded relation
 allows (`context_relation/imports-follow-influence`).
 
 **An aggregate's code** is where its root is declared: the package in
-Go, the file in TypeScript and Python. The root is a type spelled with
+Go, its directory in Rust, the file in TypeScript and Python. The root is a type spelled with
 the aggregate's name (`aggregate/root-declared`); the root declares one
 method per recorded invariant key, `Ensure` followed by the key
 (`aggregate/invariants-enforced-by-root`); it declares no `set…` method
@@ -290,18 +304,22 @@ in the domain expert's words, through the domain-librarian skill, with
 the command that records it:
 `arclint domain define assertion <key> --owner <service> --on <operation> --statement "<the guarantee>"`.
 
-**A value object** with an invariant declares one constructor (`New`,
-`New<Name>`, `Parse<Name>`, `constructor`, or `__init__`) so a value
-that violates it never exists (`value_object/constructed-through-one-door`),
-and no `set…` method (`value_object/no-setters`).
+**A value object** with an invariant declares one constructor (a
+function of its module returning it such as `New`, `New<Name>`, or
+`Parse<Name>`, a `constructor` or `__init__`, or a factory method on
+the type named `create`, `from`, `of`, `parse`, `new`, or `build`,
+optionally prefixed with `try` or `try_`, such as `try_new` or
+`try_from`) so a value that violates it never exists
+(`value_object/constructed-through-one-door`), and no `set…` method
+(`value_object/no-setters`).
 
 **Events, services, specifications, repositories, factories, entities,
 and identities** are declared types spelled with the recorded name
 (`ubiquitous_language/terms-declared-in-code`, `domain_event/declared`,
 `domain_service/declared`, `repository/declared`, `factory/declared`);
-a specification carries `SatisfiedBy`, `satisfiedBy`, or `satisfied_by`
-(`specification/satisfaction-method`); an event has no setters
-(`domain_event/no-setters`).
+a specification carries `SatisfiedBy`, `satisfiedBy`, `satisfied_by`, or
+`is_satisfied_by` (`specification/satisfaction-method`); an event has no
+setters (`domain_event/no-setters`).
 
 In Go the package name completes a type name: in package `order`, `type
 ID` spells `OrderID`, and `type OrderID` is accepted as well.

@@ -503,3 +503,71 @@ func TestObservationsRefuseDishonestResolution(t *testing.T) {
 		})
 	}
 }
+
+func TestRustEntityIdentityAndAggregateBoundaries(t *testing.T) {
+	const orderRs, idRs, billingRs, repoRs = "src/ordering/order.rs", "src/ordering/id.rs", "src/billing/invoice.rs", "src/ordering/repo.rs"
+	knowledge := oneContext(t, vocab.BoundedContext{
+		Name: "ordering", Definition: "d", Line: 1,
+		Aggregates: []vocab.Aggregate{{
+			Name: "Order", Definition: "d", Identity: "OrderID", Line: 2, Repository: "OrderRepository",
+			Entities: []vocab.Entity{{Name: "OrderLine", Definition: "d", Identity: "LineID", Line: 3}},
+		}},
+		ValueObjects: []vocab.ValueObject{{Name: "OrderID", Definition: "d", Line: 4}, {Name: "LineID", Definition: "d", Line: 5}},
+		Services:     []vocab.DomainService{{Name: "PricingService", Definition: "d", Line: 6, Assertions: []vocab.Assertion{{Key: "non-negative", On: "price", Statement: "s", Line: 7}}}},
+	})
+	files := observed(orderRs, idRs, billingRs, repoRs)
+	facts := map[string]conformance.LanguageFacts{
+		idRs: {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true, FieldTypesAvailable: true,
+			Declarations: []conformance.Declaration{{Kind: "struct", Name: "OrderID", Exported: true, StartLine: 1}, {Kind: "struct", Name: "LineID", Exported: true, StartLine: 2}},
+		},
+		repoRs: {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true, FieldTypesAvailable: true,
+			Declarations: []conformance.Declaration{{Kind: "interface", Name: "OrderRepository", Exported: true, StartLine: 1}},
+		},
+		orderRs: {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true, FieldTypesAvailable: true,
+			CallsAvailable: true, ResolvedCallsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Order", Exported: true, StartLine: 1},
+				{Kind: "field", Name: "id", Owner: "Order", StartLine: 2, Holds: []conformance.Reference{declared(idRs, "", "OrderID")}, Type: declared(idRs, "", "OrderID")},
+				{Kind: "field", Name: "pricer", Owner: "Order", StartLine: 3, Holds: []conformance.Reference{declared(billingRs, "", "PricingService")}, Type: declared(billingRs, "", "PricingService")},
+				{Kind: "struct", Name: "OrderLine", Exported: true, StartLine: 6},
+				{Kind: "field", Name: "line_id", Owner: "OrderLine", StartLine: 7, Holds: []conformance.Reference{declared(idRs, "", "LineID")}, Type: declared(idRs, "", "LineID")},
+				{Kind: "method", Name: "place", Owner: "Order", Exported: true, StartLine: 10, Results: []string{"Result<(), Err>"}},
+			},
+			Calls: []conformance.Call{
+				{Callee: "save", Line: 11, Enclosing: "place", EnclosingOwner: "Order", Target: declared(repoRs, "OrderRepository", "save"), Receiver: declared(repoRs, "", "OrderRepository")},
+			},
+		},
+		billingRs: {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true, FieldTypesAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "PricingService", Exported: true, StartLine: 1},
+				{Kind: "struct", Name: "Invoice", Exported: true, StartLine: 4},
+				{Kind: "field", Name: "lines", Owner: "Invoice", StartLine: 5, Holds: []conformance.Reference{external("std", "", "Vec"), declared(orderRs, "", "OrderLine")}, Type: external("std", "", "Vec")},
+			},
+		},
+	}
+
+	// entity/identity passes (OrderID and LineID held via id.rs in same crate dir).
+	if a := runOne(t, builtInRule(t, "entity/identity"), nil, files, facts, knowledge); len(a.Violations()) != 0 {
+		t.Errorf("entity/identity violations: %v", messagesOf(a))
+	}
+	// aggregate/root-only-references flags Invoice.lines holding OrderLine.
+	if a := runOne(t, builtInRule(t, "aggregate/root-only-references"), nil, files, facts, knowledge); len(a.Violations()) != 1 {
+		t.Errorf("root-only-references = %v, want 1 violation on Invoice.lines", messagesOf(a))
+	}
+	// domain_service/not-held-by-aggregates flags Order.pricer holding PricingService.
+	if a := runOne(t, builtInRule(t, "domain_service/not-held-by-aggregates"), nil, files, facts, knowledge); len(a.Violations()) != 1 {
+		t.Errorf("service-not-held = %v, want 1 violation on Order.pricer", messagesOf(a))
+	}
+	// repository/not-called-from-aggregates flags Order.place calling OrderRepository.save.
+	if a := runOne(t, builtInRule(t, "repository/not-called-from-aggregates"), nil, files, facts, knowledge); len(a.Violations()) != 1 {
+		t.Errorf("repo-not-called = %v, want 1 violation on Order.place", messagesOf(a))
+	}
+}

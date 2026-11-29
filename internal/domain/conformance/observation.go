@@ -104,7 +104,7 @@ var declarationKinds = map[string]bool{
 // type parameters.
 var genericKinds = map[string]bool{
 	"struct": true, "interface": true, "type": true, "class": true,
-	"func": true, "method": true,
+	"enum": true, "func": true, "method": true,
 }
 
 // Declaration is one source declaration in the shared cross-language
@@ -322,6 +322,19 @@ type LanguageFacts struct {
 	// FieldTypesAvailable records whether every field declaration
 	// carries what it Holds, and whether it was requested.
 	FieldTypesAvailable bool
+	// DeclaredTests lists Rust #[test] functions including those inside
+	// #[cfg(test)] items, exposed strictly to verified_by checks.
+	DeclaredTests []DeclaredTest
+}
+
+// DeclaredTest is one Rust test function declared with #[test] (either
+// top-level or inside a #[cfg(test)] module), held apart from production
+// Declarations so only verified_by checks read it.
+type DeclaredTest struct {
+	Name      string
+	Module    string
+	StartLine int
+	Generic   bool
 }
 
 // Supports states whether a requested fact class is available.
@@ -558,6 +571,7 @@ func (o Observations) WithNamedTests(named map[string]LanguageFacts) (Observatio
 		}
 		f.Imports = append([]Import(nil), f.Imports...)
 		f.Declarations = copyDeclarations(f.Declarations, false)
+		f.DeclaredTests = append([]DeclaredTest(nil), f.DeclaredTests...)
 		copied[path] = f
 	}
 	o.named = copied
@@ -574,6 +588,7 @@ func (o Observations) NamedTest(path string) (LanguageFacts, bool) {
 	}
 	f.Imports = append([]Import(nil), f.Imports...)
 	f.Declarations = copyDeclarations(f.Declarations, false)
+	f.DeclaredTests = append([]DeclaredTest(nil), f.DeclaredTests...)
 	return f, true
 }
 
@@ -594,6 +609,7 @@ func copyLanguageFacts(f LanguageFacts) LanguageFacts {
 	f.Imports = append([]Import(nil), f.Imports...)
 	f.Declarations = copyDeclarations(f.Declarations, true)
 	f.Calls = append([]Call(nil), f.Calls...)
+	f.DeclaredTests = append([]DeclaredTest(nil), f.DeclaredTests...)
 	return f
 }
 

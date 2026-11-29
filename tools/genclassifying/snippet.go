@@ -11,14 +11,14 @@ import (
 
 // exampleRoots are the worked examples whose sources carry ANCHOR
 // markers, relative to the repository root.
-var exampleRoots = []string{"docs/examples/go", "docs/examples/ts"}
+var exampleRoots = []string{"docs/examples/go", "docs/examples/ts", "docs/examples/rs"}
 
 // skippedDirs are directories under an example that hold installed or
 // built output, never quoted source.
-var skippedDirs = map[string]bool{"node_modules": true, "dist": true}
+var skippedDirs = map[string]bool{"node_modules": true, "dist": true, "target": true}
 
-// marker matches one ANCHOR or ANCHOR_END line in a Go or TypeScript
-// comment (//) or a YAML comment (#).
+// marker matches one ANCHOR or ANCHOR_END line in a Go, TypeScript, or
+// Rust comment (//) or a YAML comment (#).
 var marker = regexp.MustCompile(`^\s*(?://|#) (ANCHOR|ANCHOR_END): ([a-z0-9-]+)\s*$`)
 
 // snippet is the text between one pair of markers, with the file it was
@@ -53,7 +53,7 @@ func readSnippets(repo fs.FS) (*snippets, error) {
 				return nil
 			}
 			switch path.Ext(p) {
-			case ".go", ".ts", ".yaml":
+			case ".go", ".ts", ".rs", ".yaml":
 			default:
 				return nil
 			}

@@ -403,7 +403,7 @@ func TestAggregateRootIsLocatedByDeclaration(t *testing.T) {
 			facts:       map[string]conformance.LanguageFacts{"src/tiers.ts": {Language: rule.LanguageTypeScript, DeclarationsAvailable: true, Declarations: []conformance.Declaration{{Kind: "class", Name: "Tier", StartLine: 3}}}},
 			wantAnchors: []string{"docs/model.arclint.yaml:2"},
 			wantMessage: "aggregate TicketTier of context ticket_catalog has no root: no type TicketTier is declared in the repository",
-			wantRemedy:  "declare the root type TicketTier (a struct in Go, a class in TypeScript or Python)",
+			wantRemedy:  "declare the root type TicketTier (a struct in Go, a struct or enum in Rust, a class in TypeScript or Python)",
 		},
 		{
 			name: "two structs with nothing to choose between",
@@ -755,7 +755,7 @@ func TestAnyFunctionReturningTheTypeIsADoor(t *testing.T) {
 	if len(vs) != 1 || vs[0].Message() != "value object Version records invariant semver and declares no constructor; a value that violates it can be built" {
 		t.Errorf("message = %v", vs)
 	}
-	if !strings.Contains(vs[0].Remediation(), "declare a constructor for Version (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build)") {
+	if !strings.Contains(vs[0].Remediation(), "declare a constructor for Version (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_))") {
 		t.Errorf("remediation = %q", vs[0].Remediation())
 	}
 }
@@ -822,7 +822,7 @@ func TestInvariantNeedsADoorToBeEnforcedAt(t *testing.T) {
 	r := builtInRule(t, "invariant/enforced-at-every-mutation")
 	a := runOne(t, r, nil, files, facts, knowledge)
 	vs := a.Violations()
-	if len(vs) != 1 || vs[0].Message() != "aggregate Capacity declares no constructor (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build), so invariant seat-budget is not enforced when a Capacity is built" {
+	if len(vs) != 1 || vs[0].Message() != "aggregate Capacity declares no constructor (a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_)), so invariant seat-budget is not enforced when a Capacity is built" {
 		t.Errorf("violations = %v", vs)
 	}
 }
@@ -1298,4 +1298,248 @@ func TestTermDeclaredTwiceIsAFinding(t *testing.T) {
 	if got := anchorsOf(a)[r.ID().Qualified()]; len(got) != 0 {
 		t.Errorf("the declaration beside the root is the model's: violations at %v", got)
 	}
+}
+
+func TestRustDDDConventionsAndRules(t *testing.T) {
+	knowledge := oneContext(t, vocab.BoundedContext{
+		Name: "ordering", Definition: "d", Line: 1,
+		Aggregates: []vocab.Aggregate{{
+			Name: "Order", Definition: "d", Identity: "OrderID", Line: 2,
+			Invariants: []vocab.Invariant{{Key: "lines-bounded", Statement: "Lines stay bounded.", Line: 3}},
+			Assertions: []vocab.Assertion{{Key: "valid-state", On: "place", Statement: "Order is placed valid.", Line: 4}},
+		}},
+		ValueObjects: []vocab.ValueObject{
+			{Name: "OrderID", Definition: "d", Line: 5},
+			{Name: "Currency", Definition: "d", Line: 6, Invariants: []vocab.Invariant{{Key: "known-code", Statement: "ISO currency.", Line: 7}}},
+		},
+		Specifications: []vocab.Specification{{Name: "RushEligible", Definition: "d", Line: 8}},
+	})
+	files := observed("src/ordering/order.rs", "src/ordering/currency.rs", "src/ordering/spec.rs")
+	facts := map[string]conformance.LanguageFacts{
+		"src/ordering/order.rs": {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true, CallsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "OrderID", Exported: true, StartLine: 1},
+				{Kind: "struct", Name: "Order", Exported: true, StartLine: 3},
+				{Kind: "method", Name: "new", Owner: "Order", Exported: true, StartLine: 5, Results: []string{"Result<Self, OrderError>"}},
+				{Kind: "method", Name: "place", Owner: "Order", Exported: true, StartLine: 10, Results: []string{"Result<(), OrderError>"}},
+				{Kind: "method", Name: "ensure_lines_bounded", Owner: "Order", StartLine: 15, Results: []string{"Result<(), OrderError>"}},
+				{Kind: "method", Name: "assert_valid_state", Owner: "Order", StartLine: 18, Results: []string{"Result<(), OrderError>"}},
+			},
+			Calls: []conformance.Call{
+				{Callee: "ensure_lines_bounded", Line: 7, Enclosing: "new", EnclosingOwner: "Order"},
+				{Callee: "ensure_lines_bounded", Line: 11, Enclosing: "place", EnclosingOwner: "Order"},
+				{Callee: "assert_valid_state", Line: 12, Enclosing: "place", EnclosingOwner: "Order"},
+			},
+		},
+		"src/ordering/currency.rs": {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "enum", Name: "Currency", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "parse", Owner: "Currency", Exported: true, StartLine: 5, Results: []string{"Result<Self, CurrencyError>"}},
+			},
+		},
+		"src/ordering/spec.rs": {
+			Language: rule.LanguageRust, Package: "ordering",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "RushEligible", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "is_satisfied_by", Owner: "RushEligible", Exported: true, StartLine: 3, Results: []string{"bool"}},
+			},
+		},
+	}
+	for _, ruleID := range []string{
+		"ubiquitous_language/terms-declared-in-code",
+		"aggregate/root-declared",
+		"aggregate/invariants-enforced-by-root",
+		"invariant/enforced-at-every-mutation",
+		"assertion/checked-by-its-operation",
+		"value_object/constructed-through-one-door",
+		"specification/satisfaction-method",
+	} {
+		r := builtInRule(t, ruleID)
+		a := runOne(t, r, nil, files, facts, knowledge)
+		if len(a.Violations()) != 0 {
+			t.Errorf("%s: unexpected Rust violations: %v", ruleID, messagesOf(a))
+		}
+	}
+}
+
+func TestRustFallibleTryConstructor(t *testing.T) {
+	knowledge := oneContext(t, vocab.BoundedContext{
+		Name: "money", Definition: "d", Line: 1,
+		ValueObjects: []vocab.ValueObject{{
+			Name: "Amount", Definition: "d", Line: 2,
+			Invariants: []vocab.Invariant{{Key: "non-negative", Statement: "Amount is not negative.", Line: 3}},
+		}},
+	})
+	files := observed("src/money/amount.rs")
+	facts := map[string]conformance.LanguageFacts{
+		"src/money/amount.rs": {
+			Language: rule.LanguageRust, Package: "money",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "try_from", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{"Result<Self, AmountError>"}},
+			},
+		},
+	}
+	r := builtInRule(t, "value_object/constructed-through-one-door")
+	if a := runOne(t, r, nil, files, facts, knowledge); len(a.Violations()) != 0 {
+		t.Errorf("try_from should satisfy constructor check, got violations: %v", messagesOf(a))
+	}
+
+	factsBad := map[string]conformance.LanguageFacts{
+		"src/money/amount.rs": {
+			Language: rule.LanguageRust, Package: "money",
+			DeclarationsAvailable: true,
+			Declarations: []conformance.Declaration{
+				{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+				{Kind: "method", Name: "try_add", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{"Result<Self, AmountError>"}},
+			},
+		},
+	}
+	a := runOne(t, r, nil, files, factsBad, knowledge)
+	if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "src/money/amount.rs:1" {
+		t.Errorf("try_add must not qualify as a constructor; violations = %v", got)
+	}
+}
+
+func TestConstructorAndCommandMatchingPrecision(t *testing.T) {
+	t.Run("typescript static new(): Self with unrelated type alias Self does not pass", func(t *testing.T) {
+		knowledge := oneContext(t, vocab.BoundedContext{
+			Name: "money", Definition: "d", Line: 1,
+			ValueObjects: []vocab.ValueObject{{
+				Name: "Amount", Definition: "d", Line: 2,
+				Invariants: []vocab.Invariant{{Key: "non-negative", Statement: "Amount is not negative.", Line: 3}},
+			}},
+		})
+		files := observed("src/amount.ts")
+		facts := map[string]conformance.LanguageFacts{
+			"src/amount.ts": {
+				Language: rule.LanguageTypeScript, DeclarationsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "type", Name: "Self", Exported: true, StartLine: 1},
+					{Kind: "class", Name: "Amount", Exported: true, StartLine: 2},
+					{Kind: "method", Name: "new", Owner: "Amount", Exported: true, StartLine: 3, Results: []string{"Self"}},
+				},
+			},
+		}
+		r := builtInRule(t, "value_object/constructed-through-one-door")
+		a := runOne(t, r, nil, files, facts, knowledge)
+		if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "src/amount.ts:2" {
+			t.Errorf("TypeScript Self must not match constructor check; violations = %v", got)
+		}
+	})
+
+	t.Run("rust Result error variant does not qualify as constructor", func(t *testing.T) {
+		knowledge := oneContext(t, vocab.BoundedContext{
+			Name: "money", Definition: "d", Line: 1,
+			ValueObjects: []vocab.ValueObject{{
+				Name: "Amount", Definition: "d", Line: 2,
+				Invariants: []vocab.Invariant{{Key: "non-negative", Statement: "Amount is not negative.", Line: 3}},
+			}},
+		})
+		files := observed("src/money/amount.rs")
+		factsBad := map[string]conformance.LanguageFacts{
+			"src/money/amount.rs": {
+				Language: rule.LanguageRust, Package: "money", DeclarationsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+					{Kind: "func", Name: "validate", Exported: true, StartLine: 4, Results: []string{"Result<(), Amount>"}},
+				},
+			},
+		}
+		r := builtInRule(t, "value_object/constructed-through-one-door")
+		a := runOne(t, r, nil, files, factsBad, knowledge)
+		if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "src/money/amount.rs:1" {
+			t.Errorf("Result<(), Amount> must not qualify as constructor; violations = %v", got)
+		}
+
+		factsGood := map[string]conformance.LanguageFacts{
+			"src/money/amount.rs": {
+				Language: rule.LanguageRust, Package: "money", DeclarationsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+					{Kind: "func", Name: "parse", Exported: true, StartLine: 4, Results: []string{"Result<Amount, AmountError>"}},
+				},
+			},
+		}
+		if a := runOne(t, r, nil, files, factsGood, knowledge); len(a.Violations()) != 0 {
+			t.Errorf("Result<Amount, AmountError> should satisfy constructor check; violations = %v", messagesOf(a))
+		}
+
+		for _, tc := range []struct {
+			name string
+			ret  string
+		}{
+			{name: "&Self", ret: "&Self"},
+			{name: "&Option<Self>", ret: "&Option<Self>"},
+			{name: "Option<&Box<Self>>", ret: "Option<&Box<Self>>"},
+			{name: "Result<&Option<Self>, AmountError>", ret: "Result<&Option<Self>, AmountError>"},
+			{name: "Result<&Self, AmountError>", ret: "Result<&Self, AmountError>"},
+			{name: "Option<&'a mut Self>", ret: "Option<&'a mut Self>"},
+		} {
+			factsBorrowed := map[string]conformance.LanguageFacts{
+				"src/money/amount.rs": {
+					Language: rule.LanguageRust, Package: "money", DeclarationsAvailable: true,
+					Declarations: []conformance.Declaration{
+						{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+						{Kind: "method", Name: "from_existing", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{tc.ret}},
+					},
+				},
+			}
+			a := runOne(t, r, nil, files, factsBorrowed, knowledge)
+			if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "src/money/amount.rs:1" {
+				t.Errorf("borrowed return %s must not qualify as constructor; violations = %v", tc.ret, got)
+			}
+		}
+
+		factsOptionGood := map[string]conformance.LanguageFacts{
+			"src/money/amount.rs": {
+				Language: rule.LanguageRust, Package: "money", DeclarationsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Amount", Exported: true, StartLine: 1},
+					{Kind: "method", Name: "from_raw", Owner: "Amount", Exported: true, StartLine: 4, Results: []string{"Option<Self>"}},
+				},
+			},
+		}
+		if a := runOne(t, r, nil, files, factsOptionGood, knowledge); len(a.Violations()) != 0 {
+			t.Errorf("Option<Self> should satisfy constructor check; violations = %v", messagesOf(a))
+		}
+	})
+
+	t.Run("rust query returning SearchResult is not treated as a command", func(t *testing.T) {
+		knowledge := oneContext(t, vocab.BoundedContext{
+			Name: "ordering", Definition: "d", Line: 1,
+			Aggregates: []vocab.Aggregate{{
+				Name: "Order", Definition: "d", Identity: "OrderID", Line: 2,
+				Invariants: []vocab.Invariant{{Key: "lines-bounded", Statement: "Order has lines.", Line: 3}},
+			}},
+			ValueObjects: []vocab.ValueObject{{Name: "OrderID", Definition: "d", Line: 4}},
+		})
+		files := observed("src/ordering/order.rs")
+		facts := map[string]conformance.LanguageFacts{
+			"src/ordering/order.rs": {
+				Language: rule.LanguageRust, Package: "ordering",
+				DeclarationsAvailable: true, CallsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "OrderID", Exported: true, StartLine: 1},
+					{Kind: "struct", Name: "Order", Exported: true, StartLine: 2},
+					{Kind: "method", Name: "new", Owner: "Order", Exported: true, StartLine: 3, Results: []string{"Result<Self, OrderError>"}},
+					{Kind: "method", Name: "status", Owner: "Order", Exported: true, StartLine: 6, Results: []string{"SearchResult"}},
+					{Kind: "method", Name: "ensure_lines_bounded", Owner: "Order", StartLine: 9, Results: []string{"Result<(), OrderError>"}},
+				},
+				Calls: []conformance.Call{
+					{Callee: "ensure_lines_bounded", Line: 4, Enclosing: "new", EnclosingOwner: "Order"},
+				},
+			},
+		}
+		r := builtInRule(t, "invariant/enforced-at-every-mutation")
+		if a := runOne(t, r, nil, files, facts, knowledge); len(a.Violations()) != 0 {
+			t.Errorf("SearchResult query must not be treated as a command; violations = %v", messagesOf(a))
+		}
+	})
 }

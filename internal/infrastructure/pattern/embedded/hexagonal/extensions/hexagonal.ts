@@ -1,13 +1,14 @@
 import { defineRule, s, type Ctx } from "arclint";
 
-type Language = "go" | "typescript" | "python";
+type Language = "go" | "typescript" | "python" | "rust";
 
-const separators: Record<Language, string> = { go: "/", typescript: "/", python: "." };
+const separators: Record<Language, string> = { go: "/", typescript: "/", python: ".", rust: "::" };
 
 function languageOf(path: string): Language | undefined {
   if (path.endsWith(".go")) return "go";
   if (path.endsWith(".ts") || path.endsWith(".tsx")) return "typescript";
   if (path.endsWith(".py")) return "python";
+  if (path.endsWith(".rs")) return "rust";
   return undefined;
 }
 
@@ -180,10 +181,12 @@ export default [
       go: s.array(s.string()).describe("Go standard-library package paths, such as os or net/http."),
       typescript: s.array(s.string()).describe("Node built-in module names, written without the node: prefix, such as fs or child_process."),
       python: s.array(s.string()).describe("Python standard-library modules, dotted as imported, such as subprocess or http.client."),
+      rust: s.array(s.string()).optional().describe("Rust standard-library modules, double-colon separated as imported, such as std::fs or std::net."),
       allow: s.object({
         go: s.array(s.string()).optional().describe("Allowed Go standard-library submodules under a forbidden prefix, such as net/url under net."),
         typescript: s.array(s.string()).optional().describe("Allowed Node built-in submodules under a forbidden prefix."),
         python: s.array(s.string()).optional().describe("Allowed Python submodules under a forbidden prefix."),
+        rust: s.array(s.string()).optional().describe("Allowed Rust standard-library submodules under a forbidden prefix."),
       }).optional().describe("Per-language submodules exempted from a broader forbidden module prefix."),
     }),
     check(ctx, params) {
@@ -191,6 +194,7 @@ export default [
         go: params.go as string[],
         typescript: params.typescript as string[],
         python: params.python as string[],
+        rust: (params.rust as string[] | undefined) ?? [],
       };
       const allow = (params.allow ?? {}) as Partial<Record<Language, string[]>>;
       for (const file of ctx.files()) {

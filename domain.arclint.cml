@@ -149,7 +149,7 @@ BoundedContext rule {
       def void ensureClosedSet();
     }
 
-    "A source language arclint recognizes and can analyze: go, typescript, or python. A repository ruleset states which Languages it runs under runtime, and a Pattern states which Languages it covers. Recognition does not promise that every Rule covers the Language."
+    "A source language arclint recognizes and analyzes: go, typescript, python, or rust. A repository ruleset states which Languages it runs under runtime, and a Pattern states which Languages it covers. Recognition does not promise that every Rule covers the Language."
     ValueObject Language
 
     "The exact spelling namespace/name@version by which a repository extends one published version of a Pattern. A Rule a Pattern distributes carries the PatternReference as its provenance, and two references with the same spelling resolve to the same Pattern version."
@@ -266,6 +266,8 @@ BoundedContext conformance {
       def void ensureBlankImportIsADependency();
       "DependencyImport distinguishes an unobserved target from an observed target that belongs to no declared Zone."
       def void ensureUnobservedIsNotUnzoned();
+      "DependencyImport counts a Rust path written directly to a crate, stdlib, or module without a use statement as a dependency, unless a local name hides it."
+      def void ensureQualifiedPathIsADependency() hint = "arclint.verified_by=internal/infrastructure/language/rust/rust_test.go:TestQualifiedPathRetainedAsDependency";
     }
 
     "The collected information supplied to a consumer, with one meaning regardless of how a Rule is evaluated. For a Rule, the available information is determined by its required fact classes, Scope, Exclusions, and the evidence its Constraint needs. Selected subjects and evidence locations are distinct: an incoming dependency may originate outside the selected code without granting access to that file. Facts have no independent identity; equal supplied information and access are interchangeable. Repository inspection requests its own fact classes without inventing a Rule; its information uses the same observation and dependency meanings."
@@ -290,6 +292,8 @@ BoundedContext conformance {
       def void ensureUnresolvedIsUndetermined();
       "Facts exposes a test file that scan.exclude leaves out only to the checks of the tests verified_by names, and only when the recording names it; no other Rule, Zone or context sees it."
       def void ensureExcludedTestsOnlyForTheirCheck();
+      "Facts exposes inline test declarations from a source file only to the checks of the tests verified_by names, never to production Rules, Zones, contexts, or extensions."
+      def void ensureInlineTestsOnlyForTheirCheck() hint = "arclint.verified_by=internal/domain/conformance/check_verifying_tests_test.go:TestRustInlineTestsIsolatedToVerifyingCheck";
     }
 
     "One suspected breach of a Rule, anchored at a file and line and carrying the PatternReference of the Pattern that distributed the Rule when one did. It has no lifecycle: every assessment derives its Violations fresh, and two Violations with the same values are the same finding."

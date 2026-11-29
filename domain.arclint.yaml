@@ -252,10 +252,10 @@ contexts:
             spelling is rejected at construction, never stored.
       Language:
         definition: >-
-          A source language arclint recognizes and can analyze: go, typescript,
-          or python. A repository ruleset states which Languages it runs under
-          runtime, and a Pattern states which Languages it covers. Recognition
-          does not promise that every Rule covers the Language.
+          A source language arclint recognizes and analyzes: go, typescript,
+          python, or rust. A repository ruleset states which Languages it runs
+          under runtime, and a Pattern states which Languages it covers.
+          Recognition does not promise that every Rule covers the Language.
       PatternReference:
         definition: >-
           The exact spelling namespace/name@version by which a repository
@@ -470,6 +470,13 @@ contexts:
           unobserved-is-not-unzoned: >-
             DependencyImport distinguishes an unobserved target from an observed
             target that belongs to no declared Zone.
+          qualified-path-is-a-dependency:
+            statement: >-
+              DependencyImport counts a Rust path written directly to a crate,
+              stdlib, or module without a use statement as a dependency, unless
+              a local name hides it.
+            verified_by:
+              - internal/infrastructure/language/rust/rust_test.go:TestQualifiedPathRetainedAsDependency
       Facts:
         definition: >-
           The collected information supplied to a consumer, with one meaning
@@ -519,6 +526,13 @@ contexts:
             Facts exposes a test file that scan.exclude leaves out only to the
             checks of the tests verified_by names, and only when the recording
             names it; no other Rule, Zone or context sees it.
+          inline-tests-only-for-their-check:
+            statement: >-
+              Facts exposes inline test declarations from a source file only to
+              the checks of the tests verified_by names, never to production
+              Rules, Zones, contexts, or extensions.
+            verified_by:
+              - internal/domain/conformance/check_verifying_tests_test.go:TestRustInlineTestsIsolatedToVerifyingCheck
       Violation:
         definition: >-
           One suspected breach of a Rule, anchored at a file and line and

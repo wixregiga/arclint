@@ -19,7 +19,7 @@ func NewInitCommand(initialize application.InitializeRepository, render Renderer
 		Name:  commandInit,
 		Short: "draft a starter " + rule.RulesetFileName + " for this repository",
 		Flags: []Flag{
-			{Name: "languages", Default: "go", Doc: "comma-separated runtime targets: go, ts, py", Complete: completeLanguages},
+			{Name: "languages", Default: "go", Doc: "comma-separated runtime targets: go, ts, py, rs", Complete: completeLanguages},
 			{Name: "pattern", Default: "bare", Doc: "starter ruleset: bare, or a Pattern to extend by reference or name (arclint patterns lists them)", Complete: completePatterns(initialize)},
 			{Name: domainFlag, Doc: "file the project writes its ubiquitous language in, YAML (.yaml, .yml) or CML (.cml), as a path from the repository root; written under domain.file, " + vocab.DefaultDomainRecordingPath + " included, because naming it is an explicit choice"},
 			{Name: "force", Bool: true, Doc: "overwrite an existing " + rule.RulesetFileName},

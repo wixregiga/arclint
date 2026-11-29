@@ -5,7 +5,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG GRAMMARS="grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python"
+ARG GRAMMARS="grammar_subset grammar_subset_typescript grammar_subset_tsx grammar_subset_python grammar_subset_rust"
 RUN CGO_ENABLED=0 go build -tags "$GRAMMARS" -trimpath \
     -ldflags "-s -w" -o /arclint ./cmd/arclint
 

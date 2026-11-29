@@ -19,7 +19,7 @@ builds:
     flags:
       - -trimpath
       # Keep in lockstep with Makefile GRAMMARS.
-      - -tags=grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_python
+      - -tags=grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_python,grammar_subset_rust
     ldflags:
       - -s -w
 

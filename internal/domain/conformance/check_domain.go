@@ -16,6 +16,7 @@ const (
 	declKindFunc      = "func"
 	declKindMethod    = "method"
 	declKindStruct    = "struct"
+	declKindEnum      = "enum"
 	declKindClass     = "class"
 	declKindType      = "type"
 	declKindInterface = "interface"
@@ -410,6 +411,8 @@ func carriesBehaviour(d locDecl) bool {
 	switch d.file.lang {
 	case rule.LanguageGo:
 		return d.decl.Kind == declKindStruct || d.decl.Kind == declKindType
+	case rule.LanguageRust:
+		return d.decl.Kind == declKindStruct || d.decl.Kind == declKindEnum || d.decl.Kind == declKindType
 	case rule.LanguageTypeScript, rule.LanguagePython:
 		return d.decl.Kind == declKindClass
 	default:
@@ -663,7 +666,7 @@ func methodCase(lang rule.Language) string {
 	switch lang {
 	case rule.LanguageTypeScript:
 		return "camelCase"
-	case rule.LanguagePython:
+	case rule.LanguagePython, rule.LanguageRust:
 		return "snake_case"
 	default:
 		return "PascalCase"
@@ -683,7 +686,7 @@ func methodNameFor(term string, lang rule.Language) (string, error) {
 // methodSpelled reports whether a declared method name spells a
 // recorded key in the method case of one language: the same words, in
 // the shape that language spells a method (PascalCase in Go, camelCase
-// in TypeScript, snake_case in Python). Initialisms keep their own
+// in TypeScript, snake_case in Python and Rust). Initialisms keep their own
 // capitals, so UniqueQualifiedID and UniqueQualifiedId both spell
 // unique-qualified-id in Go, while publishedFrozen spells nothing there.
 func methodSpelled(declared, key string, lang rule.Language) bool {
@@ -692,7 +695,7 @@ func methodSpelled(declared, key string, lang rule.Language) bool {
 	}
 	first := []rune(declared)[0]
 	switch lang {
-	case rule.LanguagePython:
+	case rule.LanguagePython, rule.LanguageRust:
 		return strings.ToLower(declared) == declared
 	case rule.LanguageTypeScript:
 		return unicode.IsLower(first) && !strings.ContainsAny(declared, "_-")
@@ -856,7 +859,7 @@ func (f fileFacts) spellsType(declared, term string) bool {
 
 func isTypeKind(kind string) bool {
 	switch kind {
-	case declKindStruct, declKindClass, declKindType, declKindInterface:
+	case declKindStruct, declKindEnum, declKindClass, declKindType, declKindInterface:
 		return true
 	}
 	return false
@@ -921,7 +924,7 @@ func (idx contractIndex) constructors(typeName string) []locDecl {
 			continue
 		}
 		for _, d := range f.decls {
-			if isConstructor(d, typeName) {
+			if isConstructor(d, typeName, f.lang) {
 				out = append(out, locDecl{file: f, decl: d})
 			}
 		}
@@ -947,7 +950,10 @@ func isTestFile(p string) bool {
 		strings.HasSuffix(base, ".test.tsx"), strings.HasSuffix(base, ".spec.tsx"),
 		strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".spec.js"),
 		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
-		strings.HasSuffix(base, "_test.py"), base == "conftest.py":
+		strings.HasSuffix(base, "_test.py"), base == "conftest.py",
+		strings.HasSuffix(base, "_test.rs"),
+		strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".rs"),
+		strings.HasSuffix(p, ".rs") && (strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")):
 		return true
 	}
 	return false
@@ -957,7 +963,7 @@ func isTestFile(p string) bool {
 // with when it builds one.
 var constructorWords = []string{"create", "from", "of", "parse", "new", "build"}
 
-func isConstructor(d Declaration, typeName string) bool {
+func isConstructor(d Declaration, typeName string, lang rule.Language) bool {
 	switch d.Kind {
 	case declKindMethod:
 		if d.Owner != typeName {
@@ -966,22 +972,115 @@ func isConstructor(d Declaration, typeName string) bool {
 		if d.Name == classConstructor || d.Name == pyInit {
 			return true
 		}
-		return startsWithWord(d.Name, constructorWords...) && returnsType(d.Results, typeName)
+		return isConstructorMethodName(d.Name) && (returnsType(d.Results, typeName, lang) || (lang == rule.LanguageRust && returnsType(d.Results, "Self", lang)))
 	case declKindFunc:
-		return returnsType(d.Results, typeName)
+		return returnsType(d.Results, typeName, lang)
 	}
 	return false
 }
 
+// isConstructorMethodName reports whether a factory method name is a
+// constructor word, or an optional try / try_ / Try prefix followed by a
+// constructor word (such as Rust's try_from, try_new, or try_parse).
+func isConstructorMethodName(name string) bool {
+	if startsWithWord(name, constructorWords...) {
+		return true
+	}
+	if len(name) <= 3 || !strings.EqualFold(name[:3], "try") {
+		return false
+	}
+	if name[3] == '_' {
+		return startsWithWord(name[4:], constructorWords...)
+	}
+	next := []rune(name[3:])[0]
+	return unicode.IsUpper(next) && startsWithWord(name[3:], constructorWords...)
+}
+
 // returnsType reports a result carrying the type itself: the type
 // name as a whole token, in a result that is not a collection.
-func returnsType(results []string, typeName string) bool {
+func returnsType(results []string, typeName string, lang rule.Language) bool {
 	for _, r := range results {
+		if lang == rule.LanguageRust {
+			borrowed := false
+			for range 4 {
+				if strings.HasPrefix(strings.TrimSpace(r), "&") {
+					borrowed = true
+					break
+				}
+				inner, unwrapped := unwrapRustReturnWrapper(r)
+				if !unwrapped {
+					break
+				}
+				r = inner
+			}
+			// A Rust function returning a borrowed value or borrowed wrapper (&Self,
+			// &Option<Self>, Option<&Box<Self>>, Result<&Self, E>) receives an
+			// already-constructed value rather than constructing a new one.
+			if borrowed || strings.HasPrefix(strings.TrimSpace(r), "&") {
+				continue
+			}
+		}
 		if !isCollection(r) && mentionsType(r, "", typeName) {
 			return true
 		}
 	}
 	return false
+}
+
+// unwrapRustReturnWrapper extracts the inner produced type parameter of a Rust
+// Result<Ok, Err>, Option<T>, Box<T>, Arc<T>, or Rc<T> return type so error
+// variants do not match and borrowed inner types (&Self) are still detected.
+func unwrapRustReturnWrapper(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if strings.HasPrefix(t, "&") {
+		return "", false
+	}
+	lt := strings.IndexByte(t, '<')
+	if lt <= 0 || !strings.HasSuffix(t, ">") {
+		return "", false
+	}
+	toks := identifierTokens(t[:lt])
+	var head string
+	for i := len(toks) - 1; i >= 0; i-- {
+		if toks[i] != "." {
+			head = toks[i]
+			break
+		}
+	}
+	switch head {
+	case "Result", "Option", "Box", "Arc", "Rc":
+	default:
+		return "", false
+	}
+	inner := t[lt+1 : len(t)-1]
+	angle, paren, bracket := 0, 0, 0
+	for i, r := range inner {
+		switch r {
+		case '<':
+			angle++
+		case '>':
+			if angle > 0 {
+				angle--
+			}
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ',':
+			if angle == 0 && paren == 0 && bracket == 0 {
+				return strings.TrimSpace(inner[:i]), true
+			}
+		}
+	}
+	return strings.TrimSpace(inner), true
 }
 
 // collectionHeads are the generic collections of the supported
@@ -993,6 +1092,8 @@ var collectionHeads = map[string]bool{
 	"list": true, "dict": true, "set": true, "tuple": true, "frozenset": true,
 	"List": true, "Dict": true, "Tuple": true, "FrozenSet": true, "Sequence": true, "Mapping": true,
 	"Collection": true, "Deque": true, "deque": true,
+	"Vec": true, "VecDeque": true, "LinkedList": true, "BinaryHeap": true,
+	"HashMap": true, "BTreeMap": true, "HashSet": true, "BTreeSet": true,
 }
 
 // isCollection reports a result text that is a slice, a sized array, a
@@ -1000,18 +1101,35 @@ var collectionHeads = map[string]bool{
 // languages.
 func isCollection(text string) bool {
 	t := strings.TrimSpace(text)
+	for strings.HasPrefix(t, "&") {
+		t = strings.TrimSpace(strings.TrimPrefix(t, "&"))
+		if strings.HasPrefix(t, "'") {
+			if i := strings.IndexAny(t, " \t"); i >= 0 {
+				t = strings.TrimSpace(t[i+1:])
+			} else {
+				return false
+			}
+		}
+		if strings.HasPrefix(t, "mut") && (len(t) == 3 || unicode.IsSpace(rune(t[3])) || t[3] == '[') {
+			t = strings.TrimSpace(t[3:])
+		}
+	}
 	if strings.HasPrefix(t, "[") || strings.HasPrefix(t, "map[") || strings.HasPrefix(t, "...") || strings.HasSuffix(t, "[]") {
 		return true
 	}
-	toks := identifierTokens(t)
-	if len(toks) == 0 {
+	idx := strings.IndexAny(t, "<[")
+	if idx < 0 {
 		return false
 	}
-	head := toks[0]
-	if head == "readonly" && len(toks) > 1 {
-		head = toks[1]
+	toks := identifierTokens(t[:idx])
+	var head string
+	for i := len(toks) - 1; i >= 0; i-- {
+		if toks[i] != "." {
+			head = toks[i]
+			break
+		}
 	}
-	return collectionHeads[head] && (strings.Contains(t, "<") || strings.Contains(t, "["))
+	return head != "" && collectionHeads[head]
 }
 
 // mentionsType reports whether a type text names a type as a whole
@@ -1093,7 +1211,7 @@ func (idx contractIndex) commands(agg vocab.Aggregate, owner string) []locDecl {
 			if d.Kind != declKindMethod || d.Owner != owner || !d.Exported {
 				continue
 			}
-			if isContractMethod(agg, d.Name, f.lang) || isConstructor(d, owner) {
+			if isContractMethod(agg, d.Name, f.lang) || isConstructor(d, owner, f.lang) {
 				continue
 			}
 			if !hasErrorResult(d.Results, f.lang) {
@@ -1136,6 +1254,12 @@ func hasErrorResult(results []string, lang rule.Language) bool {
 		case rule.LanguagePython:
 			if strings.Contains(r, "Exception") || strings.Contains(r, "Error") {
 				return true
+			}
+		case rule.LanguageRust:
+			for _, tok := range identifierTokens(r) {
+				if tok == "Result" || strings.HasSuffix(tok, "Error") {
+					return true
+				}
 			}
 		}
 	}
@@ -1307,7 +1431,7 @@ func checkModelImportsNothingOutside(r rule.Rule, subject rule.Subject, cc conte
 }
 
 // constructorShapes says what a finding accepts as a constructor.
-const constructorShapes = "a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build"
+const constructorShapes = "a function returning it, constructor or __init__, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try/try_)"
 
 func checkValueObjectConstructor(r rule.Rule, subject rule.Subject, cc contextCode, _ domainCode) ([]Violation, error) {
 	var vs []Violation
@@ -1407,7 +1531,7 @@ func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc cont
 					return nil, err
 				}
 				kind := "command"
-				if isConstructor(op.decl, root.decl.Name) {
+				if isConstructor(op.decl, root.decl.Name, op.file.lang) {
 					kind = "constructor"
 				}
 				v, err := newViolation(r, subject, op.file.path, op.decl.StartLine,
@@ -1562,7 +1686,7 @@ func checkSpecificationSatisfaction(r rule.Rule, subject rule.Subject, cc contex
 	for _, s := range cc.ctx.Specifications {
 		loc := cc.terms[s.Name]
 		more, err := cc.locationViolations(r, subject, "specification", s.Name, s.Line, loc, "type",
-			fmt.Sprintf("declare a type %s carrying SatisfiedBy, satisfiedBy, or satisfied_by", s.Name))
+			fmt.Sprintf("declare a type %s carrying SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by", s.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -1576,7 +1700,7 @@ func checkSpecificationSatisfaction(r rule.Rule, subject rule.Subject, cc contex
 		}
 		v, err := newViolation(r, subject, decl.file.path, decl.decl.StartLine,
 			fmt.Sprintf("specification %s declares no satisfaction method", s.Name),
-			fmt.Sprintf("declare SatisfiedBy, satisfiedBy, or satisfied_by on %s", decl.decl.Name))
+			fmt.Sprintf("declare SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by on %s", decl.decl.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -1598,7 +1722,7 @@ func hasSatisfaction(idx contractIndex, typeName string) bool {
 // satisfaction method in any published language.
 func isSatisfaction(name string) bool {
 	switch name {
-	case "SatisfiedBy", "satisfiedBy", "satisfied_by":
+	case "SatisfiedBy", "satisfiedBy", "satisfied_by", "is_satisfied_by":
 		return true
 	}
 	return false
@@ -1642,7 +1766,7 @@ func checkAggregateRootDeclared(r rule.Rule, subject rule.Subject, cc contextCod
 		}
 		v, err := newViolation(r, subject, file, line,
 			fmt.Sprintf("aggregate %s of context %s has no root: no type %s is declared in %s", agg.Name, cc.ctx.Name, agg.Name, cc.searched()),
-			fmt.Sprintf("declare the root type %s (a struct in Go, a class in TypeScript or Python)", agg.Name))
+			fmt.Sprintf("declare the root type %s (a struct in Go, a struct or enum in Rust, a class in TypeScript or Python)", agg.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -1721,7 +1845,7 @@ func checkReferencesByIdentity(r rule.Rule, subject rule.Subject, cc contextCode
 					continue
 				}
 				kind, verb := "command", "takes"
-				if isConstructor(op.decl, root.decl.Name) {
+				if isConstructor(op.decl, root.decl.Name, op.file.lang) {
 					kind = "constructor"
 				}
 				if result {
@@ -1868,7 +1992,7 @@ func checkRepositoryDeclared(r rule.Rule, subject rule.Subject, cc contextCode, 
 // abstractions as classes.
 func repositoryKind(kind string, lang rule.Language) bool {
 	switch lang {
-	case rule.LanguageGo:
+	case rule.LanguageGo, rule.LanguageRust:
 		return kind == declKindInterface
 	case rule.LanguageTypeScript:
 		return kind == declKindInterface || kind == declKindClass

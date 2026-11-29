@@ -91,6 +91,8 @@ func (code domainCode) judgeVerifyingTest(r rule.Rule, subject rule.Subject, rec
 		return judgeDeclaredTest(t, file, missing, goTestDeclared, "func "+t.Name+"(t *testing.T)")
 	case rule.LanguagePython:
 		return judgeDeclaredTest(t, file, missing, pythonTestDeclared, pythonTestSpelling(t.Name))
+	case rule.LanguageRust:
+		return judgeDeclaredTest(t, file, missing, rustTestDeclared, rustTestSpelling(t.Name))
 	case rule.LanguageTypeScript:
 		content, err := file.read()
 		if err != nil {
@@ -102,8 +104,8 @@ func (code domainCode) judgeVerifyingTest(r rule.Rule, subject rule.Subject, rec
 		return judged(missing(fmt.Sprintf("verified_by names %s, but the name %q is not written in %s", t, t.Name, t.Path),
 			fmt.Sprintf("name the test as its test() or it() call in %s spells it, or remove %s from verified_by", t.Path, t)))
 	default:
-		return judged(finding(fmt.Sprintf("verified_by names %s, which is not a Go, Python or TypeScript file", t),
-			"name a test in a .go, .py, .ts or .tsx file"))
+		return judged(finding(fmt.Sprintf("verified_by names %s, which is not a Go, Python, Rust or TypeScript file", t),
+			"name a test in a .go, .py, .rs, .ts or .tsx file"))
 	}
 }
 
@@ -131,6 +133,7 @@ func (code domainCode) testFileOf(t vocab.VerifyingTest) (file testFile, gap str
 			return testFile{}, fmt.Sprintf("%s: the file is outside this rule's scope", t), true
 		}
 		facts, _ := code.facts.FactsFor(t.Path)
+		facts.DeclaredTests = code.facts.declaredTestsFor(t.Path)
 		return testFile{facts: facts, read: func() (string, error) { return code.facts.Read(t.Path) }}, "", true
 	}
 	if facts, present, readable := code.facts.namedTest(t.Path); present {
@@ -282,6 +285,49 @@ func pythonTestSpelling(name string) string {
 		return fmt.Sprintf("def %s(self) in class %s", method, class)
 	}
 	return "def " + name + "()"
+}
+
+func splitRustTestName(name string) (modPath, fnName string) {
+	if i := strings.LastIndex(name, "::"); i >= 0 {
+		return name[:i], name[i+2:]
+	}
+	return "", name
+}
+
+// rustTestDeclared finds a Rust test declared with #[test] (top-level or
+// inside an inline #[cfg(test)] module such as tests::name).
+func rustTestDeclared(t vocab.VerifyingTest, facts LanguageFacts) (Declaration, bool, string) {
+	modPath, fnName := splitRustTestName(t.Name)
+	for _, dt := range facts.DeclaredTests {
+		if dt.Module == modPath && dt.Name == fnName {
+			if dt.Generic {
+				return Declaration{}, false, fmt.Sprintf("fn %s declares type parameters, and cargo test refuses a generic test", dt.Name)
+			}
+			return Declaration{Kind: declKindFunc, Name: dt.Name, StartLine: dt.StartLine, Generic: dt.Generic}, true, ""
+		}
+	}
+	if modPath == "" {
+		for _, dt := range facts.DeclaredTests {
+			if dt.Name == fnName && dt.Module != "" {
+				return Declaration{}, false, fmt.Sprintf("%s is inside mod %s; name it %s::%s", fnName, dt.Module, dt.Module, fnName)
+			}
+		}
+	}
+	for _, d := range facts.Declarations {
+		if d.Kind == declKindFunc && d.Owner == "" && d.Name == fnName {
+			return Declaration{}, false, fmt.Sprintf("fn %s is not annotated with #[test]", fnName)
+		}
+	}
+	return Declaration{}, false, ""
+}
+
+// rustTestSpelling is the declaration a remedy asks for.
+func rustTestSpelling(name string) string {
+	modPath, fnName := splitRustTestName(name)
+	if modPath != "" {
+		return fmt.Sprintf("#[test] fn %s() inside mod %s", fnName, modPath)
+	}
+	return fmt.Sprintf("#[test] fn %s()", fnName)
 }
 
 // NamedTestsToRead lists the files the recording names under

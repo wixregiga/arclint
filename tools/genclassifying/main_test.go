@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
@@ -91,6 +92,9 @@ func TestScanRefusesOneAnchorInTwoFilesOfAnExample(t *testing.T) {
 	if err := s.scan("docs/examples/ts", "docs/examples/ts/a.ts", src); err != nil {
 		t.Fatalf("the same anchor in another example is its own region: %v", err)
 	}
+	if err := s.scan("docs/examples/rs", "docs/examples/rs/a.rs", src); err != nil {
+		t.Fatalf("the same anchor in the Rust example is its own region: %v", err)
+	}
 }
 
 func TestDedentKeepsRelativeIndentation(t *testing.T) {
@@ -134,5 +138,28 @@ func TestSentenceCase(t *testing.T) {
 		if got := sentenceCase(in); got != want {
 			t.Errorf("sentenceCase(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestReadExampleDomainRejectsRustModelDrift(t *testing.T) {
+	goData, err := os.ReadFile(repoRoot + "/" + exampleDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsData, err := os.ReadFile(repoRoot + "/" + rsExample + domainFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drifted := strings.Replace(string(rsData), "TenantProvisioningService", "DriftedService", 1)
+	if drifted == string(rsData) {
+		t.Fatal("failed to construct drifted Rust domain fixture")
+	}
+	fakeRepo := fstest.MapFS{
+		exampleDomain:          {Data: goData},
+		tsExample + domainFile: {Data: goData},
+		rsExample + domainFile: {Data: []byte(drifted)},
+	}
+	if _, err := readExampleDomain(fakeRepo); err == nil {
+		t.Fatal("readExampleDomain accepted drifted Rust domain model")
 	}
 }

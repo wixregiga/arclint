@@ -3,7 +3,7 @@
 # Adopt from rules.arclint.yaml:
 #
 #   extends:
-#     - pattern: arclint/hexagonal@0.1.0-beta.2
+#     - pattern: arclint/hexagonal@0.1.0-beta.3
 #       bind:
 #         domain: internal/domain/**
 #         ...
@@ -13,8 +13,8 @@
 pattern:
   namespace: arclint
   name: hexagonal
-  version: 0.1.0-beta.2
-  coverage: [go, ts, py]
+  version: 0.1.0-beta.3
+  coverage: [go, ts, py, rs]
   documentation: |
     Ports and adapters around an isolated core (domain and application).
     The core imports no other zone, no third-party package, no I/O, and
@@ -47,7 +47,7 @@ rules:
     rationale: "Domain imports no other zone and no third-party package."
     on: domain
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       internal: []
@@ -57,7 +57,7 @@ rules:
     rationale: "Application imports only the domain; external capabilities enter through ports."
     on: application
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       internal: [domain]
@@ -67,7 +67,7 @@ rules:
     rationale: "Application uses no third-party package; opt in by replacing this rule."
     on: application
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       external: forbid
@@ -76,13 +76,14 @@ rules:
     rationale: "Core performs no I/O; move files, processes, networks, and databases behind a port."
     on: [domain, application]
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Test fixtures may use I/O."
     uses: hexagonal/forbidden-modules
     with:
       go: [crypto/tls, database/sql, io/ioutil, log/syslog, net, os, plugin, syscall]
       typescript: [child_process, cluster, dgram, dns, fs, http, http2, https, net, os, process, readline, sqlite, tls, tty, worker_threads]
       python: [dbm, fcntl, fileinput, ftplib, glob, http.client, http.server, imaplib, multiprocessing, os, pathlib, poplib, shelve, shutil, smtplib, socket, socketserver, sqlite3, ssl, subprocess, syslog, tempfile, urllib.request, wsgiref, xmlrpc]
+      rust: [std::env, std::fs, std::io, std::net, std::os, std::path, std::process, std::thread]
       allow:
         go: [net/mail, net/netip, net/url]
 
@@ -90,7 +91,7 @@ rules:
     rationale: "Domain values carry no wire format; map payloads and rows in an adapter."
     on: domain
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests may encode values to compare them."
     uses: hexagonal/wire-format
     with:
@@ -127,12 +128,18 @@ rules:
         - "**/helpers.py"
         - "**/common.py"
         - "**/misc.py"
+        - "**/util.rs"
+        - "**/utils.rs"
+        - "**/helper.rs"
+        - "**/helpers.rs"
+        - "**/common.rs"
+        - "**/misc.rs"
 
   inbound/calls-the-application:
     rationale: "Inbound adapters import application, domain, and shared, never outbound or composition."
     on: inbound
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       internal: [application, domain, shared]
@@ -142,7 +149,7 @@ rules:
     rationale: "Outbound adapters import application, domain, and shared, never inbound or composition."
     on: outbound
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       internal: [application, domain, shared]
@@ -152,7 +159,7 @@ rules:
     rationale: "Shared code imports no other zone."
     on: shared
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     imports:
       internal: []
@@ -161,6 +168,6 @@ rules:
   dependencies/acyclic:
     rationale: "Zone dependencies contain no import cycle."
     exclude:
-      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py"]
+      paths: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/tests/**/*.rs"]
       reason: "Tests wire fakes and adapters across zones."
     acyclic: {}

@@ -421,7 +421,7 @@ Which language targets produce Language Facts.
 
 - where: top-level `runtime:`
 
-A list of `go`, `ts`, and/or `py`. `arclint init --languages` drafts
+A list of `go`, `ts`, `py`, and/or `rs`. `arclint init --languages` drafts
 this block from the languages you select.
 
 ```yaml

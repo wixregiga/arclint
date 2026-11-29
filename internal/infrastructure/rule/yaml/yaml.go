@@ -1481,9 +1481,10 @@ var runtimeTargetLanguages = map[string]rule.Language{
 	"go": rule.LanguageGo,
 	"ts": rule.LanguageTypeScript,
 	"py": rule.LanguagePython,
+	"rs": rule.LanguageRust,
 }
 
-func runtimeTargets() []string { return []string{"go", "ts", "py"} }
+func runtimeTargets() []string { return []string{"go", "ts", "py", "rs"} }
 
 // translateTargets resolves a list of runtime targets to Languages,
 // rejecting unknown spellings and repeats; where names the key the

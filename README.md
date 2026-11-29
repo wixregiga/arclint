@@ -145,8 +145,8 @@ scope. When no Rationale is supplied, none is invented.
 
 Or adopt a pattern by reference and bind its zones to your tree. Two
 are built in: `arclint/hexagonal`, ports and adapters for Go,
-TypeScript (Effect v4 opts in), and Python, and `arclint/vertical`, feature
-slices for Go. `arclint patterns install vertical` writes this for
+TypeScript (Effect v4 opts in), Python, and Rust, and `arclint/vertical`,
+feature slices for Go. `arclint patterns install vertical` writes this for
 you; its rules load under its namespace, and you override them in
 place:
 
@@ -193,8 +193,12 @@ the toolchain (embedded `go list std` table, module-path ownership,
 replace directives, go.work), TypeScript follows its manifests and the
 `paths` and `baseUrl` aliases of the `tsconfig.json` or `jsconfig.json`
 that owns each file, chosen the way the TypeScript editor chooses it,
-Python follows its manifests, and each shipped language adapter embeds
-a generated stdlib table, an obligation the ruleset itself enforces.
+Python follows its manifests, Rust follows `Cargo.toml` workspaces and
+crates (`mod`, `use`, `pub use`, `extern crate`, unshadowed
+root-qualified inline paths, and the built-in standard crate roots
+`std`, `core`, `alloc`, `proc_macro`, and `test`), and Go, TypeScript,
+and Python embed generated stdlib tables, an obligation the ruleset
+itself enforces for Go.
 
 ## Authoring rules
 
@@ -268,9 +272,9 @@ Extensions see exactly the subjects the rule's scope selects;
 findings outside that scope are rejected. The capability surface is
 one interface for every language: `ctx.files`, `ctx.read`,
 `ctx.imports`, and `ctx.facts`, with the same normalized shapes for Go,
-TypeScript, and Python. Declarations use a closed cross-language
+TypeScript, Python, and Rust. Declarations use a closed cross-language
 vocabulary: go/parser exact for Go, pinned tree-sitter grammars for
-TypeScript and Python (embedded per the Makefile's grammar-subset
+TypeScript, Python, and Rust (embedded per the Makefile's grammar-subset
 tags), deterministic everywhere. Extension evidence is treated as heuristic:
 findings gate as suspected violations, and absence of findings is
 undetermined, never proof of conformance.
@@ -378,7 +382,7 @@ patterns install    extend rules.arclint.yaml with one pattern; vendors it first
 patterns vendor     copy one pattern under .arclint/patterns/<namespace>/<name>/ with its manifest
 patterns export     publish one pattern into a registry tree on disk (--dir)
 sdk init            write arclint.d.ts + tsconfig.json for extension authors
-init                draft a starter rules.arclint.yaml (--pattern bare|<reference> --languages go,ts,py --force)
+init                draft a starter rules.arclint.yaml (--pattern bare|<reference> --languages go,ts,py,rs --force)
 completion <shell>  shell completion with live rule ids and zone names (bash|zsh|fish|powershell)
 ```
 

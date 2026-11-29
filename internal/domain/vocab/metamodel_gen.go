@@ -206,7 +206,7 @@ func ddd() MetaModel {
 			},
 			{
 				Name:       "declarations",
-				Definition: "The per-file declaration view: kind, name, owner, exported, lines, and the syntactic signature of functions and methods. Go emits struct, interface, type, func, method, field, const, and var; TypeScript emits class, interface, type, enum, func, method, field, const, and var; Python emits class, method, and func only.",
+				Definition: "The per-file declaration view: kind, name, owner, exported, lines, and the syntactic signature of functions and methods. Go emits struct, interface, type, func, method, field, const, and var; TypeScript emits class, interface, type, enum, func, method, field, const, and var; Python emits class, method, and func only; Rust emits struct, enum, interface, type, func, method, field, const, and var.",
 				Languages:  Languages{All: true},
 			},
 			{
@@ -858,7 +858,7 @@ func ddd() MetaModel {
 				Invariants: []BlockInvariant{
 					{
 						ID:        "value_object/constructed-through-one-door",
-						Statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build; the invariant is enforced there, so a value that violates it never exists.",
+						Statement: "A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try or try_); the invariant is enforced there, so a value that violates it never exists.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "12", Section: "Value Objects"},
 							{Work: "evans2015", Page: "18", Section: "Factories"},
@@ -943,7 +943,7 @@ func ddd() MetaModel {
 					Section: SectionInvariants,
 					Note:    "A map from key to statement, or to the statement and verified_by when tests verify it, recorded under the aggregate or value object that owns it; the owner is the nesting, never a reference.",
 					Properties: []Property{
-						{Name: "key", Required: true, Definition: "The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python."},
+						{Name: "key", Required: true, Definition: "The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python and Rust."},
 						{Name: "statement", Required: true, Definition: "The rule in the ubiquitous language, as a domain expert would state it."},
 						{
 							Name: "verified_by", Required: false, Definition: "The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name, as in internal/order/order_test.go:TestLinesFrozen. The check reads that each test exists, not what it proves.",
@@ -1006,7 +1006,7 @@ func ddd() MetaModel {
 							Facts:       []string{"file_tree", "declarations", "calls"},
 							Languages:   Languages{All: true},
 							Severity:    severityError,
-							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws is not seen"},
+							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws, or a Rust &mut self method returning (), is not seen"},
 						},
 					},
 					{
@@ -1023,7 +1023,7 @@ func ddd() MetaModel {
 					},
 					{
 						ID:        "invariant/verifying-tests-declared",
-						Statement: "Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof.",
+						Statement: "Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "22", Section: "Assertions"},
 						},
@@ -1144,7 +1144,7 @@ func ddd() MetaModel {
 					},
 					{
 						ID:        "assertion/verifying-tests-declared",
-						Statement: "Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in TypeScript, the name written in the file. Existence is checked, not proof.",
+						Statement: "Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "22", Section: "Assertions"},
 						},
@@ -1195,7 +1195,7 @@ func ddd() MetaModel {
 				Invariants: []BlockInvariant{
 					{
 						ID:        "specification/satisfaction-method",
-						Statement: "A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, or satisfied_by).",
+						Statement: "A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by).",
 						Sources: []Citation{
 							{Work: "evans-fowler-1997", Page: "2"},
 						},
@@ -1254,7 +1254,7 @@ func ddd() MetaModel {
 				},
 				Records: Recording{
 					Section: SectionAggregates,
-					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, the file in TypeScript and Python.",
+					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, its directory in Rust, the file in TypeScript and Python.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The aggregate's name, which is the name of its root entity and of the root's type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "What the aggregate is and what changes together inside it."},
@@ -1325,7 +1325,7 @@ func ddd() MetaModel {
 					},
 					{
 						ID:        "aggregate/root-declared",
-						Statement: "The root is one declared type spelled with the aggregate's name in the language's type case, found in the context's code; a type that can carry behaviour (a struct or named type in Go, a class in TypeScript and Python) is the root ahead of an interface or alias of the same name, two such declarations with nothing to choose between them are a finding, and none is a finding at the recording.",
+						Statement: "The root is one declared type spelled with the aggregate's name in the language's type case, found in the context's code; a type that can carry behaviour (a struct or named type in Go, a struct, enum, or named type in Rust, a class in TypeScript and Python) is the root ahead of an interface or alias of the same name, two such declarations with nothing to choose between them are a finding, and none is a finding at the recording.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "16", Section: "Aggregates"},
 							{Work: "evans2015", Page: "4", Section: "Ubiquitous Language"},

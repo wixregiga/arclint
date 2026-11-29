@@ -49,9 +49,9 @@ arclint patterns
 ```
 
 ```
-arclint/hexagonal@0.1.0-beta.2  embedded            10 rule(s)  1 extension(s)  coverage [go, ts, py]  21ff05a03039
-arclint/vertical@0.1.0          embedded, vendored  16 rule(s)  5 extension(s)  coverage [go]          ddf0767e51f9
-acme/layers@1.0.0               authored             1 rule(s)  0 extension(s)  coverage [go]          3fb2cbda1af6
+arclint/hexagonal@0.1.0-beta.3  embedded            10 rule(s)  1 extension(s)  coverage [go, ts, py, rs]  d3dc733b9b09
+arclint/vertical@0.1.0          embedded, vendored  16 rule(s)  5 extension(s)  coverage [go]              ddf0767e51f9
+acme/layers@1.0.0               authored             1 rule(s)  0 extension(s)  coverage [go]              3fb2cbda1af6
 ```
 
 The second column says where a Pattern resolves from and what the
@@ -73,7 +73,7 @@ is fetched.
 
 ### arclint/hexagonal
 
-Ports and adapters around an isolated core (domain and application), for Go, TypeScript, and Python. Inbound (driving) adapters call the application, outbound (driven) adapters implement ports, shared serves adapters, and composition sits outermost to wire everything together.
+Ports and adapters around an isolated core (domain and application), for Go, TypeScript, Python, and Rust. Inbound (driving) adapters call the application, outbound (driven) adapters implement ports, shared serves adapters, and composition sits outermost to wire everything together.
 
 | Zone | Holds | Boundary (rule) |
 |---|---|---|
@@ -86,14 +86,14 @@ Ports and adapters around an isolated core (domain and application), for Go, Typ
 
 Four additional rules guard the core and overall graph:
 
-- `core/performs-no-io` (`hexagonal/forbidden-modules`): `domain` and `application` import no standard-library module for files, processes, networks, or databases. Lists are per language and cover submodules (`os` forbids `os/exec`; TypeScript's `node:` prefix is stripped). Go's `net/url`, `net/netip`, `net/mail`, and `io` stay allowed; globals such as `fetch` are not imports and are not judged.
-- `domain/no-wire-format` (`hexagonal/wire-format`): `domain` imports no standard-library encoder and declares no Go struct field tag such as `json:"id"`.
-- `core/concept-named-files`: no `domain` or `application` file is named `util`, `utils`, `helper`, `helpers`, `common`, or `misc` (`.go`, `.ts`, `.tsx`, `.py`).
+- `core/performs-no-io` (`hexagonal/forbidden-modules`): `domain` and `application` import no standard-library module for files, processes, networks, or databases. Lists are per language and cover submodules (`os` forbids `os/exec`; TypeScript's `node:` prefix is stripped; Rust forbids `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::path`, `std::process`, and `std::thread` along with their `::` submodules). Go's `net/url`, `net/netip`, `net/mail`, and `io` stay allowed; globals such as `fetch` are not imports and are not judged.
+- `domain/no-wire-format` (`hexagonal/wire-format`): `domain` imports no standard-library encoder and declares no Go struct field tag such as `json:"id"`. Rust has no standard-library wire encoder, and third-party serializers such as `serde` are already refused in `domain` by `domain/depends-on-nothing-outside`.
+- `core/concept-named-files`: no `domain` or `application` file is named `util`, `utils`, `helper`, `helpers`, `common`, or `misc` (`.go`, `.ts`, `.tsx`, `.py`, `.rs`).
 - `dependencies/acyclic`: no import cycle among the six zones.
 
 **Sources and conventions.** The inside/outside split and actor-direction rule come from Alistair Cockburn's *"The Hexagonal (Ports & Adapters) Architecture"* (2005, `https://alistair.cockburn.us/hexagonal-architecture/`): *"code pertaining to the inside part should not leak into the outside part"*, where primary/driving (`inbound`) actors trigger the application and secondary/driven (`outbound`) actors are triggered by the application. Keeping `composition` outermost as the startup configurator follows Composition Root (Robert C. Martin, *Clean Architecture*; Juan Manuel Garrido de Paz, *"Ports and Adapters Pattern"*). Splitting the inside into `domain` and `application` and placing Aggregate Repository interfaces in `domain` (so both Domain Services and Application use cases can depend on them while `outbound` implements them) comes from Domain-Driven Design (Eric Evans, *DDD Reference*, 2015, pp. 10, 17; Vaughn Vernon, *IDDD*, 2013), so the core agrees with ArcLint's built-in `domain_isolation` and `repository/*` rules. The `shared` zone and the language-specific checks (`core/performs-no-io`, `domain/no-wire-format`, `core/concept-named-files`, and test exclusions) are ArcLint enforcement conventions.
 
-Every rule except `core/concept-named-files` skips test files (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`, `*.spec.tsx`, `test_*.py`, `*_test.py`), because tests wire fakes and adapters across zones. `arclint init --pattern hexagonal` drafts bindings for a Go layout; bound missing folders pass as empty, and `arclint context --dependencies --format json` shows each zone's matched files.
+Every rule except `core/concept-named-files` skips test files (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`, `*.spec.tsx`, `test_*.py`, `*_test.py`, `*_test.rs`, `tests/**/*.rs`), because tests wire fakes and adapters across zones; inline `#[cfg(test)]` modules are omitted from production Rust facts. `arclint init --pattern hexagonal` drafts bindings for a Go layout; bound missing folders pass as empty, and `arclint context --dependencies --format json` shows each zone's matched files.
 
 #### Opting in to application packages and framework exceptions
 
@@ -102,7 +102,7 @@ To let `application` use specific third-party packages (such as Effect v4's root
 ```yaml
 runtime: [ts]
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: src/domain/**
       application: src/application/**
@@ -143,7 +143,7 @@ Bind one hexagon per context with a wildcard and declare a Zone named for each c
 
 ```yaml
 extends:
-  - pattern: arclint/hexagonal@0.1.0-beta.2
+  - pattern: arclint/hexagonal@0.1.0-beta.3
     bind:
       domain: "internal/*/domain/**"
       application: "internal/*/app/**"
