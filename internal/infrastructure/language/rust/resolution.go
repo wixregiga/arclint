@@ -11,6 +11,7 @@ import (
 
 const (
 	stdPkgName      = "std"
+	kwSelfType      = "Self"
 	unitTypeText    = "()"
 	typeOptionName  = "Option"
 	typeResultName  = "Result"
@@ -126,8 +127,35 @@ type methodTarget struct {
 	name     string
 	declIdx  int
 	fnNode   *gotreesitter.Node
+	specArgs []specArg
 	traitRef conformance.Reference
 	traitKey *typeKey
+}
+
+type specArgKind uint8
+
+const (
+	specArgUnknown specArgKind = iota
+	specArgUnconstrainedParam
+	specArgBoundedParam
+	specArgDeclared
+	specArgExternal
+)
+
+type specMatchState uint8
+
+const (
+	specMismatch specMatchState = iota
+	specMatch
+	specUnknown
+)
+
+type specArg struct {
+	kind     specArgKind
+	tk       typeKey
+	pkg      string
+	name     string
+	typeArgs []specArg
 }
 
 type traitScopeState uint8
@@ -156,13 +184,16 @@ type fileResolveCtx struct {
 }
 
 type valType struct {
-	ref       conformance.Reference
-	sym       *resolvedSymbol
-	typeNode  *gotreesitter.Node // original syntax node when available
-	nodeFile  string             // file where typeNode lives
-	nodeMod   string
-	nodeSelf  *resolvedSymbol // enclosing Self type for typeNode (e.g., -> Result<Self, E>)
-	nodeScope *varScope       // lexical block scope for block-local `use` bindings
+	ref          conformance.Reference
+	sym          *resolvedSymbol
+	typeNode     *gotreesitter.Node // original syntax node when available
+	nodeFile     string             // file where typeNode lives
+	nodeMod      string
+	nodeSelf     *resolvedSymbol    // enclosing Self type for typeNode (e.g., -> Result<Self, E>)
+	nodeSelfNode *gotreesitter.Node // enclosing impl self_node when Self carries specialization args
+	nodeSelfFile string
+	nodeSelfMod  string
+	nodeScope    *varScope // lexical block scope for block-local `use` bindings
 }
 
 type boundTarget struct {
@@ -174,7 +205,7 @@ type resIndex struct {
 	res              *resolver
 	files            map[string]*fileResolveCtx
 	structFields     map[typeKey]map[string]fieldTarget
-	inherentMethods  map[typeKey]map[string]methodTarget
+	inherentMethods  map[typeKey]map[string][]methodTarget
 	traitMethods     map[typeKey]map[string]methodTarget
 	traitImpls       map[typeKey]map[string][]methodTarget
 	traitSupers      map[typeKey][]typeKey
@@ -207,7 +238,7 @@ func buildResIndex(res *resolver, parsed map[string]parsedFile, decls map[string
 		res:              res,
 		files:            make(map[string]*fileResolveCtx, len(decls)),
 		structFields:     map[typeKey]map[string]fieldTarget{},
-		inherentMethods:  map[typeKey]map[string]methodTarget{},
+		inherentMethods:  map[typeKey]map[string][]methodTarget{},
 		traitMethods:     map[typeKey]map[string]methodTarget{},
 		traitImpls:       map[typeKey]map[string][]methodTarget{},
 		traitSupers:      map[typeKey][]typeKey{},
@@ -364,28 +395,30 @@ func (idx *resIndex) indexImpls(fc *fileResolveCtx) {
 		}
 		fc.implOwners[implIdx] = selfSym
 		okKey := selfSym.key()
+		specArgs := idx.extractImplSpecArgs(fc, imp)
 		if imp.traitNode == nil {
-			idx.indexInherentImpl(fc, okKey, selfSym, imp)
+			idx.indexInherentImpl(fc, okKey, selfSym, imp, specArgs)
 			continue
 		}
-		idx.indexTraitImpl(fc, okKey, selfSym, imp, bounds)
+		idx.indexTraitImpl(fc, okKey, selfSym, imp, bounds, specArgs)
 	}
 }
 
-func (idx *resIndex) indexInherentImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta) {
+func (idx *resIndex) indexInherentImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta, specArgs []specArg) {
 	if idx.inherentMethods[okKey] == nil {
-		idx.inherentMethods[okKey] = map[string]methodTarget{}
+		idx.inherentMethods[okKey] = map[string][]methodTarget{}
 	}
 	for _, mIdx := range imp.methodIdxs {
 		d := fc.df.decls[mIdx]
 		m := fc.df.declMetas[mIdx]
-		idx.inherentMethods[okKey][d.Name] = methodTarget{
+		idx.inherentMethods[okKey][d.Name] = append(idx.inherentMethods[okKey][d.Name], methodTarget{
 			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
-		}
+			specArgs: specArgs,
+		})
 	}
 }
 
-func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta, bounds map[string][]boundTarget) {
+func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *resolvedSymbol, imp implMeta, bounds map[string][]boundTarget, specArgs []specArg) {
 	traitRef, traitSym := idx.resolveNamedTypeNode(fc, imp.modPath, imp.traitNode, selfSym, bounds)
 	var traitKey *typeKey
 	if traitRef.Resolution == conformance.ResolutionDeclared && traitSym != nil {
@@ -402,7 +435,7 @@ func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *
 		overridden[d.Name] = true
 		idx.traitImpls[okKey][d.Name] = append(idx.traitImpls[okKey][d.Name], methodTarget{
 			file: fc.file, owner: selfSym.name, ownerSym: *selfSym, name: d.Name, declIdx: mIdx, fnNode: m.node,
-			traitRef: traitRef, traitKey: traitKey,
+			specArgs: specArgs, traitRef: traitRef, traitKey: traitKey,
 		})
 	}
 	if traitKey == nil {
@@ -414,10 +447,79 @@ func (idx *resIndex) indexTraitImpl(fc *fileResolveCtx, okKey typeKey, selfSym *
 		}
 		def := tmt
 		def.ownerSym = *selfSym
+		def.specArgs = specArgs
 		def.traitRef = traitRef
 		def.traitKey = traitKey
 		idx.traitImpls[okKey][mName] = append(idx.traitImpls[okKey][mName], def)
 	}
+}
+
+func (idx *resIndex) extractImplSpecArgs(fc *fileResolveCtx, imp implMeta) []specArg {
+	if fc == nil || imp.selfNode == nil || fc.pf.lang == nil {
+		return nil
+	}
+	paramBounds := implTypeParamBounds(imp.typeParams, imp.whereNode, fc.pf.lang, fc.pf.src)
+	tn := unwrapParenTypeNode(imp.selfNode, fc.pf.lang)
+	if tn == nil || tn.Type(fc.pf.lang) != nodeGenericType {
+		return nil
+	}
+	args := idx.extractNodeSpecArgs(fc, imp.modPath, nil, nil, tn, paramBounds)
+	return markRepeatedParams(args)
+}
+
+func unwrapParenTypeNode(tn *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+	for tn != nil && tn.Type(lang) == nodeParenType {
+		next := tn.ChildByFieldName(nodeType, lang)
+		if next == nil && tn.NamedChildCount() > 0 {
+			next = tn.NamedChild(tn.NamedChildCount() - 1)
+		}
+		tn = next
+	}
+	return tn
+}
+
+func implTypeParamBounds(typeParams, whereNode *gotreesitter.Node, lang *gotreesitter.Language, src []byte) map[string]bool {
+	out := map[string]bool{}
+	if lang == nil {
+		return out
+	}
+	if typeParams != nil {
+		for i := 0; i < typeParams.NamedChildCount(); i++ {
+			param, boundsNode := declaredTypeParam(typeParams.NamedChild(i), lang, src)
+			if param == "" {
+				continue
+			}
+			out[param] = out[param] || hasNonLifetimeBound(boundsNode, lang)
+		}
+	}
+	if whereNode != nil {
+		for i := 0; i < whereNode.NamedChildCount(); i++ {
+			wp := whereNode.NamedChild(i)
+			if wp.Type(lang) != "where_predicate" {
+				continue
+			}
+			param := baseTypeIdent(wp.ChildByFieldName("left", lang), lang, src)
+			if param == "" {
+				continue
+			}
+			if _, ok := out[param]; ok && hasNonLifetimeBound(wp.ChildByFieldName("bounds", lang), lang) {
+				out[param] = true
+			}
+		}
+	}
+	return out
+}
+
+func hasNonLifetimeBound(boundsNode *gotreesitter.Node, lang *gotreesitter.Language) bool {
+	if boundsNode == nil {
+		return false
+	}
+	for i := 0; i < boundsNode.NamedChildCount(); i++ {
+		if boundsNode.NamedChild(i).Type(lang) != nodeLifetime {
+			return true
+		}
+	}
+	return false
 }
 
 func (idx *resIndex) resolveFileFieldTypes(fc *fileResolveCtx) {
@@ -804,7 +906,7 @@ func (idx *resIndex) lookupSegsInScope(fc *fileResolveCtx, modPath string, segs 
 }
 
 func lookupSingleSegment(name string, selfSym *resolvedSymbol, bounds map[string][]boundTarget) (conformance.Reference, *resolvedSymbol, bool) {
-	if name == "Self" {
+	if name == kwSelfType {
 		if selfSym != nil {
 			sCopy := *selfSym
 			return declaredRef(sCopy.file, "", sCopy.name), &sCopy, true
@@ -1201,9 +1303,29 @@ func (idx *resIndex) resolveFileCalls(fc *fileResolveCtx) {
 
 func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, selfSym *resolvedSymbol, bounds map[string][]boundTarget) *varScope {
 	scope := newVarScope(nil)
+	var selfNode *gotreesitter.Node
+	var selfFile, selfMod string
+	if meta.implBlockIdx >= 0 && meta.implBlockIdx < len(fc.df.impls) {
+		imp := fc.df.impls[meta.implBlockIdx]
+		if imp.selfNode != nil {
+			selfNode = imp.selfNode
+			selfFile = fc.file
+			selfMod = imp.modPath
+		}
+	}
 	if selfSym != nil {
 		sCopy := *selfSym
-		scope.set(kwSelf, valType{ref: declaredRef(sCopy.file, "", sCopy.name), sym: &sCopy, nodeFile: sCopy.file, nodeMod: sCopy.modPath})
+		selfVT := valType{
+			ref: declaredRef(sCopy.file, "", sCopy.name), sym: &sCopy,
+			nodeFile: sCopy.file, nodeMod: sCopy.modPath, nodeSelf: &sCopy,
+			nodeSelfNode: selfNode, nodeSelfFile: selfFile, nodeSelfMod: selfMod,
+		}
+		if selfNode != nil {
+			selfVT.typeNode = selfNode
+			selfVT.nodeFile = selfFile
+			selfVT.nodeMod = selfMod
+		}
+		scope.set(kwSelf, selfVT)
 	}
 	paramsNode := meta.fnNode.ChildByFieldName("parameters", fc.pf.lang)
 	if paramsNode == nil {
@@ -1221,7 +1343,10 @@ func (idx *resIndex) buildFunctionScope(fc *fileResolveCtx, meta callNodeMeta, s
 		}
 		ref, sym := idx.resolveTypeNode(fc, meta.modPath, tn, selfSym, bounds)
 		bctx := patternBindCtx{fc: fc, modPath: meta.modPath, selfSym: selfSym, bounds: bounds}
-		idx.bindPatternType(bctx, pat, valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: meta.modPath, nodeSelf: selfSym}, scope)
+		idx.bindPatternType(bctx, pat, valType{
+			ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: meta.modPath,
+			nodeSelf: selfSym, nodeSelfNode: selfNode, nodeSelfFile: selfFile, nodeSelfMod: selfMod,
+		}, scope)
 	}
 	return scope
 }
@@ -1353,7 +1478,11 @@ func unwrapTupleStructPayload(idx *resIndex, fc *fileResolveCtx, pat *gotreesitt
 		return unknown
 	}
 	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, vt.nodeScope)
-	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf, nodeScope: vt.nodeScope}
+	return valType{
+		ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod,
+		nodeSelf: vt.nodeSelf, nodeSelfNode: vt.nodeSelfNode, nodeSelfFile: vt.nodeSelfFile, nodeSelfMod: vt.nodeSelfMod,
+		nodeScope: vt.nodeScope,
+	}
 }
 
 func tupleStructPayloadArgIndex(baseName, ctor string) int {
@@ -1395,6 +1524,9 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		if tn := n.ChildByFieldName(nodeType, lang); tn != nil {
 			ref, sym := idx.resolveTypeNodeInScope(fc, modPath, tn, selfSym, bounds, scope)
 			valVT = valType{ref: ref, sym: sym, typeNode: tn, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+			if selfVT, hasSelf := scope.get(kwSelf); hasSelf {
+				valVT.nodeSelfNode, valVT.nodeSelfFile, valVT.nodeSelfMod = selfVT.nodeSelfNode, selfVT.nodeSelfFile, selfVT.nodeSelfMod
+			}
 		}
 		if alt := n.ChildByFieldName("alternative", lang); alt != nil {
 			idx.walkBodyResolve(fc, modPath, alt, scope, selfSym, bounds, resolved)
@@ -1660,7 +1792,11 @@ func unwrapResultOrOption(idx *resIndex, fc *fileResolveCtx, vt valType) valType
 		return vt
 	}
 	ref, sym := idx.resolveTypeNodeInScope(resFC, resMod, arg, vt.nodeSelf, nil, vt.nodeScope)
-	return valType{ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod, nodeSelf: vt.nodeSelf, nodeScope: vt.nodeScope}
+	return valType{
+		ref: ref, sym: sym, typeNode: arg, nodeFile: resFC.file, nodeMod: resMod,
+		nodeSelf: vt.nodeSelf, nodeSelfNode: vt.nodeSelfNode, nodeSelfFile: vt.nodeSelfFile, nodeSelfMod: vt.nodeSelfMod,
+		nodeScope: vt.nodeScope,
+	}
 }
 
 func (idx *resIndex) unwrapRefAndAlias(fc *fileResolveCtx, vt valType) (*fileResolveCtx, string, *gotreesitter.Node) {
@@ -1798,7 +1934,10 @@ func (idx *resIndex) resolveDeclaredFieldAccess(recv valType, fieldName string) 
 		bounds = collectBounds(targetFC, it.modPath, it.typeParams, it.whereNode, idx)
 	}
 	ref, sym := idx.fieldOwnType(targetFC, ft.modPath, ft.typeNode, recv.sym, bounds)
-	return valType{ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath, nodeSelf: recv.sym}
+	return valType{
+		ref: ref, sym: sym, typeNode: ft.typeNode, nodeFile: tk.file, nodeMod: ft.modPath,
+		nodeSelf: recv.sym, nodeSelfNode: recv.nodeSelfNode, nodeSelfFile: recv.nodeSelfFile, nodeSelfMod: recv.nodeSelfMod,
+	}
 }
 
 func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNode *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
@@ -1887,7 +2026,7 @@ func (idx *resIndex) resolveMethodCall(fc *fileResolveCtx, modPath string, scope
 	case conformance.ResolutionDeclared:
 		if recv.sym != nil {
 			tk := recv.sym.key()
-			mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, methodName)
+			mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recv, methodName)
 			if ok {
 				target := declaredRef(mt.file, mt.owner, mt.name)
 				ownerSym := mt.ownerSym
@@ -1930,25 +2069,73 @@ func (idx *resIndex) resolveMethodCall(fc *fileResolveCtx, modPath string, scope
 	}
 }
 
-func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, methodName string) (methodTarget, string, bool) {
-	if mt, ok := idx.inherentMethods[tk][methodName]; ok {
-		return mt, "", true
+func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recv valType, methodName string) (methodTarget, string, bool) {
+	recvArgs, recvKnown := idx.extractRecvSpecArgs(fc, recv)
+	traitImpls := idx.traitImpls[tk][methodName]
+	if inherents := idx.inherentMethods[tk][methodName]; len(inherents) > 0 {
+		mt, reason, ok, stop := idx.selectInherentMethod(tk, methodName, inherents, recvArgs, recvKnown, len(traitImpls) > 0)
+		if ok {
+			return mt, "", true
+		}
+		if stop {
+			return methodTarget{}, reason, false
+		}
 	}
-	if impls := idx.traitImpls[tk][methodName]; len(impls) > 0 {
-		return idx.selectTraitImplMethod(fc, modPath, useScope, tk, methodName, impls)
+	if len(traitImpls) > 0 {
+		return idx.selectTraitImplMethod(fc, modPath, useScope, tk, recvArgs, recvKnown, methodName, traitImpls)
 	}
 	return idx.lookupTraitMethod(tk, methodName)
 }
 
-func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, methodName string, impls []methodTarget) (methodTarget, string, bool) {
+func (idx *resIndex) selectInherentMethod(tk typeKey, methodName string, inherents []methodTarget, recvArgs []specArg, recvKnown, hasTraitFallback bool) (methodTarget, string, bool, bool) {
+	var matches []methodTarget
+	var unknowns []methodTarget
+	for _, mt := range inherents {
+		switch matchImplSpec(mt.specArgs, recvArgs, recvKnown) {
+		case specMatch:
+			matches = append(matches, mt)
+		case specUnknown:
+			unknowns = append(unknowns, mt)
+		case specMismatch:
+			// Specialization provably differs from receiver type.
+		}
+	}
+	if len(matches) == 1 && len(unknowns) == 0 {
+		return matches[0], "", true, true
+	}
+	if len(matches) > 1 || (len(matches) > 0 && len(unknowns) > 0) {
+		return methodTarget{}, fmt.Sprintf("method %s on %s matches multiple inherent impls", methodName, tk.name), false, true
+	}
+	if len(matches) == 0 && len(unknowns) == 0 {
+		if hasTraitFallback {
+			return methodTarget{}, "", false, false
+		}
+		return methodTarget{}, fmt.Sprintf("no inherent impl of %s matches specialization of %s", methodName, tk.name), false, true
+	}
+	if len(unknowns) == 1 && len(inherents) == 1 && !hasTraitFallback && allParamSpecs(unknowns[0].specArgs) {
+		return unknowns[0], "", true, true
+	}
+	return methodTarget{}, fmt.Sprintf("method %s on specialized type %s cannot be statically resolved", methodName, tk.name), false, true
+}
+
+func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, useScope *varScope, tk typeKey, recvArgs []specArg, recvKnown bool, methodName string, impls []methodTarget) (methodTarget, string, bool) {
 	var inScope []methodTarget
-	hasUnknown := false
+	var unknownSpec []methodTarget
+	hasUnknownTrait := false
 	for _, mt := range impls {
+		specState := matchImplSpec(mt.specArgs, recvArgs, recvKnown)
+		if specState == specMismatch {
+			continue
+		}
 		switch idx.traitInScopeStatus(fc, modPath, useScope, mt) {
 		case traitScopeMatch:
+			if specState == specUnknown {
+				unknownSpec = append(unknownSpec, mt)
+				continue
+			}
 			inScope = append(inScope, mt)
 		case traitScopeUnknown:
-			hasUnknown = true
+			hasUnknownTrait = true
 		case traitScopeAbsent:
 			// Not in scope at this call site.
 		}
@@ -1956,11 +2143,17 @@ func (idx *resIndex) selectTraitImplMethod(fc *fileResolveCtx, modPath string, u
 	if len(inScope) > 1 {
 		return methodTarget{}, fmt.Sprintf("trait method %s on %s is ambiguous across multiple traits in scope", methodName, tk.name), false
 	}
-	if hasUnknown {
+	if hasUnknownTrait {
 		return methodTarget{}, fmt.Sprintf("trait method %s on %s has an unresolved trait impl", methodName, tk.name), false
 	}
-	if len(inScope) == 1 {
+	if len(inScope) == 1 && len(unknownSpec) == 0 {
 		return inScope[0], "", true
+	}
+	if len(inScope) == 0 && len(unknownSpec) == 1 && allParamSpecs(unknownSpec[0].specArgs) {
+		return unknownSpec[0], "", true
+	}
+	if len(unknownSpec) > 0 {
+		return methodTarget{}, fmt.Sprintf("trait method %s on specialized type %s cannot be statically resolved", methodName, tk.name), false
 	}
 	return methodTarget{}, fmt.Sprintf("trait method %s on %s has no implementing trait in scope", methodName, tk.name), false
 }
@@ -2052,20 +2245,28 @@ func (idx *resIndex) traitSegmentsMatch(fc *fileResolveCtx, inlineMod string, c 
 		return false
 	}
 	ref, sym := idx.resolveImportPath(fc, c, effectiveMod, segs, 0)
-	return sym == nil && ref.Resolution == conformance.ResolutionExternal && sameExternalTrait(ref, mt.traitRef)
+	return sym == nil && ref.Resolution == conformance.ResolutionExternal && sameExternalRef(ref.Package, ref.Name, mt.traitRef.Package, mt.traitRef.Name)
 }
 
-func sameExternalTrait(a, b conformance.Reference) bool {
-	if a.Name == "" || a.Name != b.Name {
+func sameExternalRef(aPkg, aName, bPkg, bName string) bool {
+	if aName == "" || aName != bName {
 		return false
 	}
-	if a.Package == b.Package {
+	if aPkg == bPkg {
 		return true
 	}
-	if isStdPackage(a.Package) && isStdPackage(b.Package) {
-		_, aRest, aHas := strings.Cut(a.Package, "::")
-		_, bRest, bHas := strings.Cut(b.Package, "::")
-		return aHas == bHas && aRest == bRest
+	if aPkg == "" || bPkg == "" {
+		return false
+	}
+	if isStdPackage(aPkg) && isStdPackage(bPkg) {
+		_, aRest, _ := strings.Cut(aPkg, "::")
+		_, bRest, _ := strings.Cut(bPkg, "::")
+		if aRest == bRest {
+			return true
+		}
+		if rustPreludeTypes[aName] && (aRest == "" || bRest == "") {
+			return true
+		}
 	}
 	return false
 }
@@ -2130,7 +2331,331 @@ func (idx *resIndex) reexportMatchesTrait(rt reexportTarget, mt methodTarget) bo
 		return false
 	}
 	ext := externalRef(normalizeStdlibPath(rt.segments[0], rt.segments[1:]), "", rt.segments[len(rt.segments)-1])
-	return sameExternalTrait(ext, mt.traitRef)
+	return sameExternalRef(ext.Package, ext.Name, mt.traitRef.Package, mt.traitRef.Name)
+}
+
+func (idx *resIndex) extractRecvSpecArgs(fc *fileResolveCtx, vt valType) ([]specArg, bool) {
+	if vt.typeNode == nil && vt.nodeSelfNode == nil {
+		return nil, false
+	}
+	resFC := idx.files[vt.nodeFile]
+	if resFC == nil {
+		resFC = fc
+	}
+	resMod := vt.nodeMod
+	resScope := vt.nodeScope
+	tn := vt.typeNode
+	if tn == nil {
+		resFC = idx.files[vt.nodeSelfFile]
+		if resFC == nil {
+			resFC = fc
+		}
+		resMod = vt.nodeSelfMod
+		resScope = nil
+		tn = vt.nodeSelfNode
+	}
+	seen := map[typeKey]bool{}
+	for step := 0; step < 8 && tn != nil && resFC != nil; step++ {
+		lang := resFC.pf.lang
+		switch tn.Type(lang) {
+		case nodeRefType, nodePtrType, nodeParenType:
+			next := tn.ChildByFieldName(nodeType, lang)
+			if next == nil && tn.NamedChildCount() > 0 {
+				next = tn.NamedChild(tn.NamedChildCount() - 1)
+			}
+			tn = next
+			continue
+		case nodeGenericType:
+			base := tn.ChildByFieldName(nodeType, lang)
+			if baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, base, resScope); isStd && transparentWrappers[baseName] && baseName != typeOptionName {
+				if inner := firstTypeArg(tn, lang); inner != nil {
+					tn = inner
+					continue
+				}
+			}
+			return idx.extractNodeSpecArgs(resFC, resMod, resScope, vt.nodeSelf, tn, nil), true
+		case nodeTypeIdentifier, nodeScopedTypeIdentifier, nodeIdentifier:
+			if tn.Type(lang) == nodeTypeIdentifier && tn.Text(resFC.pf.src) == kwSelfType {
+				nextFC := idx.files[vt.nodeSelfFile]
+				if vt.nodeSelfNode == nil || nextFC == nil {
+					return nil, false
+				}
+				tn, resFC, resMod, resScope = vt.nodeSelfNode, nextFC, vt.nodeSelfMod, nil
+				continue
+			}
+			_, sym := idx.resolveNamedTypeNodeInScope(resFC, resMod, tn, nil, nil, resScope)
+			if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
+				tn, resFC, resMod, resScope = aliasNode, targetFC, aliasMod, nil
+				continue
+			}
+			return nil, false
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
+func (idx *resIndex) extractNodeSpecArgs(fc *fileResolveCtx, modPath string, scope *varScope, selfSym *resolvedSymbol, genericNode *gotreesitter.Node, paramBounds map[string]bool) []specArg {
+	args := genericNode.ChildByFieldName(nodeTypeArgs, fc.pf.lang)
+	if args == nil {
+		return nil
+	}
+	var out []specArg
+	for i := 0; i < args.NamedChildCount(); i++ {
+		c := args.NamedChild(i)
+		switch c.Type(fc.pf.lang) {
+		case nodeLifetime, nodeTypeBinding:
+			continue
+		}
+		out = append(out, idx.buildSpecArg(fc, modPath, c, scope, selfSym, paramBounds, map[typeKey]bool{}, 0))
+	}
+	return out
+}
+
+func (idx *resIndex) buildSpecArg(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, paramBounds map[string]bool, seen map[typeKey]bool, depth int) specArg {
+	if fc == nil || tn == nil || fc.pf.lang == nil || depth > 8 {
+		return specArg{kind: specArgUnknown}
+	}
+	lang := fc.pf.lang
+	switch tn.Type(lang) {
+	case nodeParenType:
+		return idx.buildSpecArg(fc, modPath, unwrapParenTypeNode(tn, lang), scope, selfSym, paramBounds, seen, depth+1)
+	case nodeUnitType:
+		return specArg{kind: specArgExternal, name: unitTypeText}
+	case nodePrimType:
+		return specArg{kind: specArgExternal, name: tn.Text(fc.pf.src)}
+	case nodeRefType, nodePtrType, nodeArrayType, nodeTupleType, nodeDynType:
+		return idx.buildCompoundSpecArg(fc, modPath, tn, scope, selfSym, paramBounds, seen, depth)
+	case nodeTypeIdentifier, nodeScopedTypeIdentifier, nodeIdentifier, nodeGenericType:
+		return idx.buildNamedSpecArg(fc, modPath, tn, scope, selfSym, paramBounds, seen, depth)
+	default:
+		return specArg{kind: specArgUnknown}
+	}
+}
+
+func (idx *resIndex) buildCompoundSpecArg(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, paramBounds map[string]bool, seen map[typeKey]bool, depth int) specArg {
+	lang := fc.pf.lang
+	switch tn.Type(lang) {
+	case nodeRefType, nodePtrType:
+		inner := tn.ChildByFieldName(nodeType, lang)
+		if inner == nil && tn.NamedChildCount() > 0 {
+			inner = tn.NamedChild(tn.NamedChildCount() - 1)
+		}
+		name := "&"
+		isPtr := tn.Type(lang) == nodePtrType
+		isMut := findChildOfType(tn, "mutable_specifier", lang) != nil
+		if isPtr && isMut {
+			name = "*mut"
+		} else if isPtr {
+			name = "*const"
+		} else if isMut {
+			name = "&mut"
+		}
+		return specArg{
+			kind:     specArgExternal,
+			name:     name,
+			typeArgs: []specArg{idx.buildSpecArg(fc, modPath, inner, scope, selfSym, paramBounds, seen, depth+1)},
+		}
+	case nodeArrayType:
+		if tn.ChildByFieldName("length", lang) != nil {
+			return specArg{kind: specArgUnknown}
+		}
+		elem := tn.ChildByFieldName("element", lang)
+		return specArg{
+			kind:     specArgExternal,
+			name:     "[]",
+			typeArgs: []specArg{idx.buildSpecArg(fc, modPath, elem, scope, selfSym, paramBounds, seen, depth+1)},
+		}
+	case nodeTupleType:
+		elems := make([]specArg, 0, tn.NamedChildCount())
+		for i := 0; i < tn.NamedChildCount(); i++ {
+			elems = append(elems, idx.buildSpecArg(fc, modPath, tn.NamedChild(i), scope, selfSym, paramBounds, seen, depth+1))
+		}
+		return specArg{kind: specArgExternal, name: "tuple", typeArgs: elems}
+	case nodeDynType:
+		tr := tn.ChildByFieldName(nodeTrait, lang)
+		if tr == nil && tn.NamedChildCount() > 0 {
+			tr = tn.NamedChild(0)
+		}
+		return specArg{
+			kind:     specArgExternal,
+			name:     "dyn",
+			typeArgs: []specArg{idx.buildSpecArg(fc, modPath, tr, scope, selfSym, paramBounds, seen, depth+1)},
+		}
+	default:
+		return specArg{kind: specArgUnknown}
+	}
+}
+
+func (idx *resIndex) buildNamedSpecArg(fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, paramBounds map[string]bool, seen map[typeKey]bool, depth int) specArg {
+	lang := fc.pf.lang
+	if tn.Type(lang) == nodeTypeIdentifier || tn.Type(lang) == nodeIdentifier {
+		ident := tn.Text(fc.pf.src)
+		if bounded, isParam := paramBounds[ident]; isParam {
+			if bounded {
+				return specArg{kind: specArgBoundedParam, name: ident}
+			}
+			return specArg{kind: specArgUnconstrainedParam, name: ident}
+		}
+	}
+	var argList []specArg
+	baseNode := tn
+	if tn.Type(lang) == nodeGenericType {
+		baseNode = tn.ChildByFieldName(nodeType, lang)
+		argList = idx.extractNodeSpecArgs(fc, modPath, scope, selfSym, tn, paramBounds)
+	}
+	ref, sym := idx.resolveNamedTypeNodeInScope(fc, modPath, baseNode, selfSym, nil, scope)
+	switch ref.Resolution {
+	case conformance.ResolutionDeclared:
+		if sym == nil {
+			return specArg{kind: specArgUnknown}
+		}
+		if len(argList) == 0 {
+			if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
+				return idx.buildSpecArg(targetFC, aliasMod, aliasNode, nil, nil, nil, seen, depth+1)
+			}
+		}
+		return specArg{kind: specArgDeclared, tk: sym.key(), typeArgs: argList}
+	case conformance.ResolutionExternal:
+		return specArg{kind: specArgExternal, pkg: ref.Package, name: ref.Name, typeArgs: argList}
+	case conformance.ResolutionLocal, conformance.ResolutionUndetermined:
+		return specArg{kind: specArgUnknown}
+	default:
+		return specArg{kind: specArgUnknown}
+	}
+}
+
+func markRepeatedParams(args []specArg) []specArg {
+	if len(args) == 0 {
+		return args
+	}
+	counts := map[string]int{}
+	countSpecParams(args, counts)
+	hasRepeat := false
+	for _, n := range counts {
+		if n > 1 {
+			hasRepeat = true
+			break
+		}
+	}
+	if !hasRepeat {
+		return args
+	}
+	return downgradeRepeatedParams(args, counts)
+}
+
+func countSpecParams(args []specArg, counts map[string]int) {
+	for _, a := range args {
+		if a.kind == specArgUnconstrainedParam && a.name != "" {
+			counts[a.name]++
+		}
+		if len(a.typeArgs) > 0 {
+			countSpecParams(a.typeArgs, counts)
+		}
+	}
+}
+
+func downgradeRepeatedParams(args []specArg, counts map[string]int) []specArg {
+	out := make([]specArg, len(args))
+	for i, a := range args {
+		if a.kind == specArgUnconstrainedParam && counts[a.name] > 1 {
+			a.kind = specArgBoundedParam
+		}
+		if len(a.typeArgs) > 0 {
+			a.typeArgs = downgradeRepeatedParams(a.typeArgs, counts)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+func allUnconstrainedParams(args []specArg) bool {
+	for _, a := range args {
+		if a.kind != specArgUnconstrainedParam {
+			return false
+		}
+	}
+	return true
+}
+
+func allParamSpecs(args []specArg) bool {
+	for _, a := range args {
+		if a.kind != specArgUnconstrainedParam && a.kind != specArgBoundedParam {
+			return false
+		}
+	}
+	return true
+}
+
+func matchImplSpec(implArgs, recvArgs []specArg, recvKnown bool) specMatchState {
+	if len(implArgs) == 0 || allUnconstrainedParams(implArgs) {
+		return specMatch
+	}
+	if !recvKnown || len(recvArgs) == 0 {
+		return specUnknown
+	}
+	return matchSpecArgList(implArgs, recvArgs, false)
+}
+
+func matchSpecArgList(implArgs, recvArgs []specArg, isTuple bool) specMatchState {
+	if len(implArgs) != len(recvArgs) {
+		if isTuple {
+			return specMismatch
+		}
+		return specUnknown
+	}
+	overall := specMatch
+	for i := range implArgs {
+		switch matchSpecArg(implArgs[i], recvArgs[i]) {
+		case specMismatch:
+			return specMismatch
+		case specUnknown:
+			overall = specUnknown
+		case specMatch:
+			// Keep checking remaining arguments for a definite mismatch.
+		}
+	}
+	return overall
+}
+
+func matchSpecArg(implArg, recvArg specArg) specMatchState {
+	switch implArg.kind {
+	case specArgUnconstrainedParam:
+		return specMatch
+	case specArgBoundedParam, specArgUnknown:
+		return specUnknown
+	case specArgDeclared:
+		switch recvArg.kind {
+		case specArgUnknown, specArgBoundedParam, specArgUnconstrainedParam:
+			return specUnknown
+		case specArgExternal:
+			return specMismatch
+		case specArgDeclared:
+			if implArg.tk != recvArg.tk {
+				return specMismatch
+			}
+			return matchSpecArgList(implArg.typeArgs, recvArg.typeArgs, false)
+		default:
+			return specUnknown
+		}
+	case specArgExternal:
+		switch recvArg.kind {
+		case specArgUnknown, specArgBoundedParam, specArgUnconstrainedParam:
+			return specUnknown
+		case specArgDeclared:
+			return specMismatch
+		case specArgExternal:
+			if !sameExternalRef(implArg.pkg, implArg.name, recvArg.pkg, recvArg.name) {
+				return specMismatch
+			}
+			return matchSpecArgList(implArg.typeArgs, recvArg.typeArgs, implArg.name == "tuple")
+		default:
+			return specUnknown
+		}
+	default:
+		return specUnknown
+	}
 }
 
 func (idx *resIndex) lookupTraitMethod(tk typeKey, methodName string) (methodTarget, string, bool) {
@@ -2163,17 +2688,25 @@ func (idx *resIndex) collectSupertraitMethods(tk typeKey, methodName string, see
 	return out
 }
 
-func (idx *resIndex) lookupTraitImplForTrait(tk typeKey, methodName string, traitRef conformance.Reference, traitSym *resolvedSymbol) (methodTarget, bool) {
+func (idx *resIndex) lookupTraitImplForTrait(tk typeKey, methodName string, traitRef conformance.Reference, traitSym *resolvedSymbol, recvArgs []specArg, recvKnown bool) (methodTarget, bool) {
 	var matches []methodTarget
 	for _, mt := range idx.traitImpls[tk][methodName] {
-		if traitMatchesTarget(mt, traitRef, traitSym) {
-			matches = append(matches, mt)
+		if !traitMatchesTarget(mt, traitRef, traitSym) {
+			continue
 		}
+		if matchImplSpec(mt.specArgs, recvArgs, recvKnown) == specMismatch {
+			continue
+		}
+		matches = append(matches, mt)
 	}
-	if len(matches) == 1 {
-		return matches[0], true
+	if len(matches) != 1 {
+		return methodTarget{}, false
 	}
-	return methodTarget{}, false
+	mt := matches[0]
+	if st := matchImplSpec(mt.specArgs, recvArgs, recvKnown); st == specUnknown && !allParamSpecs(mt.specArgs) {
+		return methodTarget{}, false
+	}
+	return mt, true
 }
 
 func traitMatchesTarget(mt methodTarget, traitRef conformance.Reference, traitSym *resolvedSymbol) bool {
@@ -2181,7 +2714,7 @@ func traitMatchesTarget(mt methodTarget, traitRef conformance.Reference, traitSy
 		return *mt.traitKey == traitSym.key()
 	}
 	if traitSym == nil && traitRef.Resolution == conformance.ResolutionExternal && mt.traitRef.Resolution == conformance.ResolutionExternal {
-		return sameExternalTrait(mt.traitRef, traitRef)
+		return sameExternalRef(mt.traitRef.Package, mt.traitRef.Name, traitRef.Package, traitRef.Name)
 	}
 	return false
 }
@@ -2199,13 +2732,8 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 			valType{ref: undeterminedRef(fmt.Sprintf("bare leading path ::%s is unresolved", calleeName))}
 	}
 	if pathNode.Type(lang) == nodeBracketed {
-		// e.g. <R as RoleRepository>::save
-		if qt := findChildOfType(pathNode, nodeQualified, lang); qt != nil {
-			if alias := qt.ChildByFieldName("alias", lang); alias != nil {
-				traitRef, traitSym := idx.resolveNamedTypeNodeInScope(fc, modPath, alias, selfSym, bounds, scope)
-				target, retVT := idx.resolveAssocCallOnRef(fc, modPath, scope, traitRef, traitSym, calleeName)
-				return target, idx.bracketedImplReturnType(fc, modPath, scope, qt, traitRef, traitSym, calleeName, selfSym, bounds, retVT)
-			}
+		if target, retVT, handled := idx.resolveBracketedScopedCall(fc, modPath, pathNode, calleeName, selfSym, bounds, scope); handled {
+			return target, retVT
 		}
 	}
 	ex := &extractor{lang: lang, src: fc.pf.src}
@@ -2219,10 +2747,18 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 	// First check if pathNode names a declared or external type (`Type::assoc`, `HashSet::with_capacity`).
 	ownerRef, ownerSym := idx.lookupSegsInScope(fc, modPath, segs, selfSym, bounds, scope)
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
-		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, ownerSym, calleeName)
+		recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: pathNode, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+		if len(segs) == 1 && segs[0] == kwSelfType {
+			if selfVT, ok := scope.get(kwSelf); ok {
+				recvVT = selfVT
+			}
+		} else if selfVT, hasSelf := scope.get(kwSelf); hasSelf {
+			recvVT.nodeSelfNode, recvVT.nodeSelfFile, recvVT.nodeSelfMod = selfVT.nodeSelfNode, selfVT.nodeSelfFile, selfVT.nodeSelfMod
+		}
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, ownerSym, recvVT, calleeName)
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal && ownerRef.Name != "" && ownerRef.Name[0] >= 'A' && ownerRef.Name[0] <= 'Z' {
-		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, calleeName)
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, valType{}, calleeName)
 	}
 	// Otherwise resolve full `path::fn` as a module-level function (`crate::m::helper`, `std::mem::drop`).
 	full := append(append([]string(nil), segs...), calleeName)
@@ -2231,9 +2767,33 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 		return fnRef, idx.callReturnValType(fnRef, fnSym, calleeName)
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal {
-		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, calleeName)
+		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, valType{}, calleeName)
 	}
 	return fnRef, valType{ref: undeterminedRef(fnRef.Reason)}
+}
+
+func (idx *resIndex) resolveBracketedScopedCall(fc *fileResolveCtx, modPath string, pathNode *gotreesitter.Node, calleeName string, selfSym *resolvedSymbol, bounds map[string][]boundTarget, scope *varScope) (conformance.Reference, valType, bool) {
+	lang := fc.pf.lang
+	if qt := findChildOfType(pathNode, nodeQualified, lang); qt != nil {
+		alias := qt.ChildByFieldName("alias", lang)
+		if alias == nil {
+			return conformance.Reference{}, valType{}, false
+		}
+		traitRef, traitSym := idx.resolveNamedTypeNodeInScope(fc, modPath, alias, selfSym, bounds, scope)
+		target, retVT := idx.resolveAssocCallOnRef(fc, modPath, scope, traitRef, traitSym, valType{}, calleeName)
+		return target, idx.bracketedImplReturnType(fc, modPath, scope, qt, traitRef, traitSym, calleeName, selfSym, bounds, retVT), true
+	}
+	if pathNode.NamedChildCount() != 1 {
+		return conformance.Reference{}, valType{}, false
+	}
+	inner := pathNode.NamedChild(0)
+	ownerRef, ownerSym := idx.resolveTypeNodeInScope(fc, modPath, inner, selfSym, bounds, scope)
+	recvVT := valType{ref: ownerRef, sym: ownerSym, typeNode: inner, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+	if selfVT, hasSelf := scope.get(kwSelf); hasSelf {
+		recvVT.nodeSelfNode, recvVT.nodeSelfFile, recvVT.nodeSelfMod = selfVT.nodeSelfNode, selfVT.nodeSelfFile, selfVT.nodeSelfMod
+	}
+	target, retVT := idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, ownerSym, recvVT, calleeName)
+	return target, retVT, true
 }
 
 func (idx *resIndex) bracketedImplReturnType(fc *fileResolveCtx, modPath string, scope *varScope, qt *gotreesitter.Node, traitRef conformance.Reference, traitSym *resolvedSymbol, methodName string, selfSym *resolvedSymbol, bounds map[string][]boundTarget, traitRet valType) valType {
@@ -2241,24 +2801,29 @@ func (idx *resIndex) bracketedImplReturnType(fc *fileResolveCtx, modPath string,
 	if typeNode == nil {
 		return traitRet
 	}
-	_, typeSym := idx.resolveTypeNodeInScope(fc, modPath, typeNode, selfSym, bounds, scope)
+	typeRef, typeSym := idx.resolveTypeNodeInScope(fc, modPath, typeNode, selfSym, bounds, scope)
 	if typeSym == nil || typeSym.kind == declKindInterface {
 		return traitRet
 	}
-	if mt, ok := idx.lookupTraitImplForTrait(typeSym.key(), methodName, traitRef, traitSym); ok {
+	recvVT := valType{ref: typeRef, sym: typeSym, typeNode: typeNode, nodeFile: fc.file, nodeMod: modPath, nodeSelf: selfSym, nodeScope: scope}
+	if selfVT, hasSelf := scope.get(kwSelf); hasSelf {
+		recvVT.nodeSelfNode, recvVT.nodeSelfFile, recvVT.nodeSelfMod = selfVT.nodeSelfNode, selfVT.nodeSelfFile, selfVT.nodeSelfMod
+	}
+	recvArgs, recvKnown := idx.extractRecvSpecArgs(fc, recvVT)
+	if mt, ok := idx.lookupTraitImplForTrait(typeSym.key(), methodName, traitRef, traitSym, recvArgs, recvKnown); ok {
 		typeSymCopy := *typeSym
 		return idx.methodReturnValType(mt, &typeSymCopy)
 	}
 	return traitRet
 }
 
-func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, scope *varScope, ownerRef conformance.Reference, ownerSym *resolvedSymbol, methodName string) (conformance.Reference, valType) {
+func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, scope *varScope, ownerRef conformance.Reference, ownerSym *resolvedSymbol, recvVT valType, methodName string) (conformance.Reference, valType) {
 	if ownerRef.Resolution == conformance.ResolutionDeclared {
 		if ownerSym == nil {
 			return undeterminedRef(fmt.Sprintf("%s::%s has no resolved owner symbol", ownerRef.Name, methodName)), valType{}
 		}
 		tk := ownerSym.key()
-		mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, methodName)
+		mt, reason, ok := idx.lookupMethodOnType(fc, modPath, scope, tk, recvVT, methodName)
 		if ok {
 			ownerForRet := mt.ownerSym
 			return declaredRef(mt.file, mt.owner, mt.name), idx.methodReturnValType(mt, &ownerForRet)
@@ -2295,8 +2860,21 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	if owner == nil {
 		owner = fallbackSelf
 	}
+	var selfNode *gotreesitter.Node
+	var selfFile, selfMod string
+	if dm.implOwnerIdx >= 0 && dm.implOwnerIdx < len(fc.df.impls) {
+		imp := fc.df.impls[dm.implOwnerIdx]
+		if imp.selfNode != nil {
+			selfNode = imp.selfNode
+			selfFile = fc.file
+			selfMod = imp.modPath
+		}
+	}
 	ref, sym := idx.resultOwnType(fc, dm.modPath, dm.returnNode, owner, bounds)
-	return valType{ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath, nodeSelf: owner}
+	return valType{
+		ref: ref, sym: sym, typeNode: dm.returnNode, nodeFile: fc.file, nodeMod: dm.modPath,
+		nodeSelf: owner, nodeSelfNode: selfNode, nodeSelfFile: selfFile, nodeSelfMod: selfMod,
+	}
 }
 
 func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resolvedSymbol, fnName string) valType {

@@ -1518,3 +1518,206 @@ pub fn local_beats_glob(local: &crate::shadowed_facade::Local) {
 		t.Errorf("call_local_facade save() Target = %+v, want src/repo.rs:Repository::save", apiSave.Target)
 	}
 }
+
+func TestSpecializedInherentAndTraitImplsStayDistinct(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod repo {
+    pub trait Repository {
+        fn save(&self);
+    }
+
+    pub struct Widget;
+    impl Widget {
+        pub fn save(&self) {}
+    }
+}
+
+pub struct Holder<T>(pub std::marker::PhantomData<T>);
+pub type ByteHolder = Holder<u8>;
+
+impl Holder<u8> {
+    pub fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+
+    pub fn make(&self) -> Box<dyn crate::repo::Repository> {
+        todo!()
+    }
+
+    pub fn inside_self(&self) {
+        self.make().save();
+        Self::make(self).save();
+    }
+}
+
+impl Holder<u16> {
+    pub fn make(&self) -> crate::repo::Widget {
+        crate::repo::Widget
+    }
+}
+
+pub trait Getter {
+    fn get(&self) -> Box<dyn crate::repo::Repository>;
+}
+
+pub struct OnlyU8<T>(pub std::marker::PhantomData<T>);
+
+impl OnlyU8<u8> {
+    pub fn get(&self) -> crate::repo::Widget {
+        crate::repo::Widget
+    }
+}
+
+impl<T> Getter for OnlyU8<T> {
+    fn get(&self) -> Box<dyn crate::repo::Repository> {
+        todo!()
+    }
+}
+
+pub trait SpecTrait {
+    fn fetch(&self) -> Box<dyn crate::repo::Repository>;
+}
+
+pub struct SpecBox<T>(pub std::marker::PhantomData<T>);
+
+impl SpecTrait for SpecBox<u8> {
+    fn fetch(&self) -> Box<dyn crate::repo::Repository> {
+        todo!()
+    }
+}
+
+impl SpecTrait for SpecBox<u16> {
+    fn fetch(&self) -> crate::repo::Widget {
+        crate::repo::Widget
+    }
+}
+
+pub fn call_u8(h: &Holder<u8>) {
+    h.make().save();
+}
+
+pub fn call_u16(h: &Holder<u16>) {
+    h.make().save();
+}
+
+pub fn call_alias(bh: &ByteHolder) {
+    bh.make().save();
+}
+
+pub fn call_boxed(b: Box<Holder<u8>>) {
+    b.make().save();
+}
+
+pub fn call_generic<T>(h: &Holder<T>) {
+    h.make().save();
+}
+
+pub fn call_assoc_u8(h: &Holder<u8>) {
+    Holder::<u8>::make(h).save();
+}
+
+pub fn call_assoc_u16(h: &Holder<u16>) {
+    Holder::<u16>::make(h).save();
+}
+
+pub fn call_bracketed_u8(h: &Holder<u8>) {
+    <Holder<u8>>::make(h).save();
+}
+
+pub fn call_bare_assoc(h: &Holder<u8>) {
+    Holder::make(h);
+}
+
+pub fn call_new_self() {
+    let h = Holder::<u8>::new();
+    h.make().save();
+}
+
+pub fn call_only_u8(x: &OnlyU8<u8>) {
+    x.get().save();
+}
+
+pub fn call_only_u16(x: &OnlyU8<u16>) {
+    x.get().save();
+}
+
+pub fn call_only_generic<T>(x: &OnlyU8<T>) {
+    x.get();
+}
+
+pub fn call_spec_trait_u8(x: &SpecBox<u8>) {
+    x.fetch().save();
+}
+
+pub fn call_spec_trait_u16(x: &SpecBox<u16>) {
+    x.fetch().save();
+}
+
+pub fn call_spec_trait_generic<T>(x: &SpecBox<T>) {
+    x.fetch();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	assertMethodSave := func(owner, fnName, wantSaveOwner string) {
+		t.Helper()
+		sv, ok := findCall(lib.Calls, owner, fnName, "save")
+		if !ok {
+			t.Fatalf("%s:%s missing save() call", owner, fnName)
+		}
+		if !sv.Target.Declares("src/lib.rs", wantSaveOwner) || sv.Target.Name != "save" {
+			t.Errorf("%s:%s save() Target = %+v, want src/lib.rs:%s::save", owner, fnName, sv.Target, wantSaveOwner)
+		}
+	}
+	assertUndetermined := func(fnName, callee string) {
+		t.Helper()
+		c, ok := findCall(lib.Calls, "", fnName, callee)
+		if !ok {
+			t.Fatalf("%s missing %s() call", fnName, callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
+			t.Errorf("%s %s() Target = %+v, want ResolutionUndetermined with reason", fnName, callee, c.Target)
+		}
+	}
+
+	assertMethodSave("", "call_u8", "Repository")
+	assertMethodSave("", "call_u16", "Widget")
+	assertMethodSave("", "call_alias", "Repository")
+	assertMethodSave("", "call_boxed", "Repository")
+	assertMethodSave("", "call_assoc_u8", "Repository")
+	assertMethodSave("", "call_assoc_u16", "Widget")
+	assertMethodSave("", "call_bracketed_u8", "Repository")
+	assertMethodSave("", "call_new_self", "Repository")
+
+	// Both `self.make().save()` and `Self::make(self).save()` inside impl Holder<u8> resolve to Repository::save.
+	var insideSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.EnclosingOwner == "Holder" && c.Enclosing == "inside_self" && c.Callee == "save" {
+			insideSaves = append(insideSaves, c)
+		}
+	}
+	if len(insideSaves) != 2 {
+		t.Fatalf("Holder::inside_self save() count = %d, want 2; calls=%+v", len(insideSaves), lib.Calls)
+	}
+	for i, sv := range insideSaves {
+		if !sv.Target.Declares("src/lib.rs", "Repository") || sv.Target.Name != "save" {
+			t.Errorf("Holder::inside_self save[%d] Target = %+v, want Repository::save", i, sv.Target)
+		}
+	}
+
+	assertUndetermined("call_generic", "make")
+	assertUndetermined("call_generic", "save")
+	assertUndetermined("call_bare_assoc", "make")
+
+	// Specialized inherent vs generic trait fallback.
+	assertMethodSave("", "call_only_u8", "Widget")
+	assertMethodSave("", "call_only_u16", "Repository")
+	assertUndetermined("call_only_generic", "get")
+
+	// Disjoint specialized trait impls.
+	assertMethodSave("", "call_spec_trait_u8", "Repository")
+	assertMethodSave("", "call_spec_trait_u16", "Widget")
+	assertUndetermined("call_spec_trait_generic", "fetch")
+}
