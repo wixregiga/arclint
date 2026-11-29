@@ -773,11 +773,11 @@ func (idx *resIndex) resolveQualifiedFromScope(fc *fileResolveCtx, c *crateInfo,
 
 	// 1. Crate-relative paths (`crate::`, `self::`, `super::`).
 	if first == kwCrate || first == kwSelf || first == kwSuper {
-		targetCrate, crateSegs, ok := idx.res.resolveRelativeToCrate(c, effectiveMod, rawImport{segments: segs})
+		targetTree, crateSegs, ok := idx.res.resolveRelativeToTarget(c.targetForFile(fc.file), effectiveMod, rawImport{segments: segs})
 		if !ok {
 			return undeterminedRef(strings.Join(segs, "::") + " cannot leave crate root"), nil
 		}
-		return idx.resolveInCrate(targetCrate, crateSegs, depth+1)
+		return idx.resolveInTarget(targetTree, crateSegs, depth+1)
 	}
 
 	// 2. Local item or child inline submodule item.
@@ -828,12 +828,14 @@ func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo,
 	}
 	first := segs[0]
 	if c.libIdent != "" && first == c.libIdent {
-		ref, sym := idx.resolveInCrate(c, segs[1:], depth+1)
-		return ref, sym, true
+		if lib := c.libraryTarget(); lib != nil {
+			ref, sym := idx.resolveInTarget(lib, segs[1:], depth+1)
+			return ref, sym, true
+		}
 	}
 	if dep, ok := idx.res.lookupDep(fc.file, first); ok {
 		if dep.internalCrate != nil {
-			ref, sym := idx.resolveInCrate(dep.internalCrate, segs[1:], depth+1)
+			ref, sym := idx.resolveInTarget(dep.internalCrate.libraryTarget(), segs[1:], depth+1)
 			return ref, sym, true
 		}
 		return externalRef(dep.externalName, "", segs[len(segs)-1]), nil, true
@@ -841,13 +843,17 @@ func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo,
 	if ref, sym, ok := idx.resolveFromWildcards(fc, c, inlineMod, effectiveMod, segs, depth); ok {
 		return ref, sym, true
 	}
+	origin := c.targetForFile(fc.file)
+	if origin == nil {
+		return conformance.Reference{}, nil, false
+	}
 	// Sibling submodule relative path (Rust 2018+).
-	if _, ok := c.modules[joinModPath(effectiveMod, first)]; ok {
-		ref, sym := idx.resolveInCrate(c, append(splitModPath(effectiveMod), segs...), depth+1)
+	if _, ok := origin.modules[joinModPath(effectiveMod, first)]; ok {
+		ref, sym := idx.resolveInTarget(origin, append(splitModPath(effectiveMod), segs...), depth+1)
 		return ref, sym, true
 	}
-	if _, ok := c.modules[first]; ok {
-		ref, sym := idx.resolveInCrate(c, segs, depth+1)
+	if _, ok := origin.modules[first]; ok {
+		ref, sym := idx.resolveInTarget(origin, segs, depth+1)
 		return ref, sym, true
 	}
 	return conformance.Reference{}, nil, false
@@ -884,54 +890,57 @@ func (idx *resIndex) resolveImportPath(fc *fileResolveCtx, c *crateInfo, effecti
 	if len(segs) == 0 || depth > 12 {
 		return undeterminedRef("empty import target"), nil
 	}
+	origin := c.targetForFile(fc.file)
 	first := segs[0]
 	if first == kwCrate || first == kwSelf || first == kwSuper {
-		targetCrate, crateSegs, ok := idx.res.resolveRelativeToCrate(c, effectiveMod, rawImport{segments: segs})
+		targetTree, crateSegs, ok := idx.res.resolveRelativeToTarget(origin, effectiveMod, rawImport{segments: segs})
 		if !ok {
 			return undeterminedRef(strings.Join(segs, "::") + " cannot leave crate root"), nil
 		}
-		return idx.resolveInCrate(targetCrate, crateSegs, depth+1)
+		return idx.resolveInTarget(targetTree, crateSegs, depth+1)
 	}
 	if isStdlibRoot(first) {
 		return externalRef(normalizeStdlibPath(first, segs[1:]), "", segs[len(segs)-1]), nil
 	}
 	if c == nil {
-		return idx.resolveInCrate(c, segs, depth+1)
+		return idx.resolveInTarget(nil, segs, depth+1)
 	}
 	if c.libIdent != "" && first == c.libIdent {
-		return idx.resolveInCrate(c, segs[1:], depth+1)
+		if lib := c.libraryTarget(); lib != nil {
+			return idx.resolveInTarget(lib, segs[1:], depth+1)
+		}
 	}
 	if dep, ok := idx.res.lookupDep(fc.file, first); ok {
 		if dep.internalCrate != nil {
-			return idx.resolveInCrate(dep.internalCrate, segs[1:], depth+1)
+			return idx.resolveInTarget(dep.internalCrate.libraryTarget(), segs[1:], depth+1)
 		}
 		return externalRef(dep.externalName, "", segs[len(segs)-1]), nil
 	}
-	if len(c.modules) > 0 {
+	if origin != nil && len(origin.modules) > 0 {
 		if effectiveMod != "" {
 			relSub := joinSplitSegments(effectiveMod, segs)
-			if hasModulePrefix(c, relSub, len(splitModPath(effectiveMod))+1) {
-				return idx.resolveInCrate(c, relSub, depth+1)
+			if hasModulePrefix(origin, relSub, len(splitModPath(effectiveMod))+1) {
+				return idx.resolveInTarget(origin, relSub, depth+1)
 			}
 		}
-		if ref, sym := idx.resolveInCrate(c, segs, depth+1); ref.Resolution != conformance.ResolutionUndetermined {
+		if ref, sym := idx.resolveInTarget(origin, segs, depth+1); ref.Resolution != conformance.ResolutionUndetermined {
 			return ref, sym
 		}
 	}
-	return idx.resolveInCrate(c, segs, depth+1)
+	return idx.resolveInTarget(origin, segs, depth+1)
 }
 
-// resolveInCrate walks crate-root-relative path segments inside `c`,
+// resolveInTarget walks target-root-relative path segments inside `t`,
 // following pub use re-exports to locate the declaring symbol/file.
-func (idx *resIndex) resolveInCrate(c *crateInfo, segs []string, depth int) (conformance.Reference, *resolvedSymbol) {
-	if c == nil || depth > 16 || len(segs) == 0 {
+func (idx *resIndex) resolveInTarget(t *targetTree, segs []string, depth int) (conformance.Reference, *resolvedSymbol) {
+	if t == nil || depth > 16 || len(segs) == 0 {
 		return undeterminedRef("path could not be followed in crate"), nil
 	}
 	for prefixLen := len(segs); prefixLen >= 0; prefixLen-- {
 		modName := strings.Join(segs[:prefixLen], "::")
-		file, hasMod := c.modules[modName]
-		if !hasMod && prefixLen == 0 && c.libRoot != "" {
-			file = c.libRoot
+		file, hasMod := t.modules[modName]
+		if !hasMod && prefixLen == 0 && t.rootFile != "" {
+			file = t.rootFile
 			hasMod = true
 		}
 		if !hasMod || prefixLen >= len(segs) {
@@ -940,7 +949,7 @@ func (idx *resIndex) resolveInCrate(c *crateInfo, segs []string, depth int) (con
 		if sym, ok := idx.lookupInlineSymbol(file, segs[prefixLen:]); ok {
 			return declaredRef(sym.file, "", sym.name), &sym
 		}
-		if ref, sym, handled := idx.followReexport(c, modName, segs[prefixLen:], depth); handled {
+		if ref, sym, handled := idx.followReexport(t, modName, segs[prefixLen:], depth); handled {
 			return ref, sym
 		}
 		break
@@ -958,18 +967,18 @@ func (idx *resIndex) lookupInlineSymbol(file string, tail []string) (resolvedSym
 	return sym, ok
 }
 
-func (idx *resIndex) followReexport(c *crateInfo, modName string, tailSegs []string, depth int) (conformance.Reference, *resolvedSymbol, bool) {
+func (idx *resIndex) followReexport(t *targetTree, modName string, tailSegs []string, depth int) (conformance.Reference, *resolvedSymbol, bool) {
 	nextIdent := tailSegs[0]
-	if target, ok := c.reexports[modName][nextIdent]; ok {
+	if target, ok := t.reexports[modName][nextIdent]; ok {
 		tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
 		if len(tail) > 0 {
-			ref, sym := idx.resolveInCrate(target.targetCrate, tail, depth+1)
+			ref, sym := idx.resolveInTarget(target.target, tail, depth+1)
 			return ref, sym, true
 		}
 	}
-	for _, wc := range c.wildcards[modName] {
+	for _, wc := range t.wildcards[modName] {
 		tail := append(append([]string(nil), wc.segments...), tailSegs...)
-		ref, sym := idx.resolveInCrate(wc.targetCrate, tail, depth+1)
+		ref, sym := idx.resolveInTarget(wc.target, tail, depth+1)
 		if sym != nil || ref.Resolution == conformance.ResolutionExternal {
 			return ref, sym, true
 		}

@@ -405,3 +405,87 @@ pub use role_id::RoleID;
 		t.Errorf("use_case imports = %+v, want role.rs and role_id.rs", uc.Imports)
 	}
 }
+
+func TestQualifiedPathPreservesInlineModScope(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "sample"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs":   "pub mod core;\npub mod infra;\n",
+		"src/infra.rs": "pub fn send() {}\n",
+		"src/core.rs": `mod inner {
+    pub fn run() {
+        super::super::infra::send();
+    }
+}
+`,
+	})
+	facts := produce(t, root, files)
+	core := facts["src/core.rs"]
+	var found bool
+	for _, imp := range core.Imports {
+		if imp.Path == "super::super::infra::send" {
+			found = true
+			if imp.Class != conformance.ImportInternal || imp.TargetFile != "src/infra.rs" {
+				t.Errorf("super::super::infra::send = %+v, want internal target src/infra.rs", imp)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("missing super::super::infra::send import in %+v", core.Imports)
+	}
+}
+
+func TestLibraryAndBinaryModuleTreesStaySeparate(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+`,
+		"src/lib.rs": `pub mod domain;
+#[path = "lib_cfg.rs"]
+pub mod cfg;
+pub fn helper() {}
+`,
+		"src/domain.rs":  "pub fn run() {}\n",
+		"src/lib_cfg.rs": "pub fn load() {}\n",
+		"src/bin_cfg.rs": "pub fn load() {}\n",
+		"src/main.rs": `#[path = "bin_cfg.rs"]
+mod cfg;
+
+fn helper() {}
+
+fn main() {
+    crate::helper();
+    crate::cfg::load();
+    demo::helper();
+    demo::domain::run();
+}
+`,
+	})
+	facts := produce(t, root, files)
+	mainFacts := facts["src/main.rs"]
+	want := map[string]string{
+		"crate::helper":     "src/main.rs",
+		"crate::cfg::load":  "src/bin_cfg.rs",
+		"demo::helper":      "src/lib.rs",
+		"demo::domain::run": "src/domain.rs",
+	}
+	seen := map[string]bool{}
+	for _, imp := range mainFacts.Imports {
+		if wantFile, ok := want[imp.Path]; ok {
+			seen[imp.Path] = true
+			if imp.Class != conformance.ImportInternal || imp.TargetFile != wantFile {
+				t.Errorf("%s import = %+v, want internal target %q", imp.Path, imp, wantFile)
+			}
+		}
+	}
+	for p := range want {
+		if !seen[p] {
+			t.Errorf("missing %q in src/main.rs imports %+v", p, mainFacts.Imports)
+		}
+	}
+}

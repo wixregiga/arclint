@@ -522,3 +522,38 @@ pub struct Good<Elem> {
 		t.Errorf("Good.f = %+v, want undetermined unconstrained type parameter", good.Type)
 	}
 }
+
+func TestBinaryCrateRelativeCallResolvesToBinaryNotLibrary(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+		"src/lib.rs": "pub fn helper() {}\n",
+		"src/main.rs": `pub fn helper() {}
+
+fn main() {
+    crate::helper();
+    demo::helper();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	mainFile := facts["src/main.rs"]
+
+	var crateRef, demoRef conformance.Reference
+	for _, c := range mainFile.Calls {
+		if c.Enclosing != "main" || c.Callee != "helper" {
+			continue
+		}
+		switch c.Line {
+		case 4:
+			crateRef = c.Target
+		case 5:
+			demoRef = c.Target
+		}
+	}
+	if !crateRef.Declares("src/main.rs", "helper") {
+		t.Errorf("crate::helper target = %+v, want src/main.rs:helper", crateRef)
+	}
+	if !demoRef.Declares("src/lib.rs", "helper") {
+		t.Errorf("demo::helper target = %+v, want src/lib.rs:helper", demoRef)
+	}
+}

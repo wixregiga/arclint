@@ -203,7 +203,7 @@ func (e *extractor) walkContainer(container *gotreesitter.Node, scope *lexicalSc
 			continue
 		}
 		for _, attr := range it.attrs {
-			e.extractAttrNode(attr, scope)
+			e.extractAttrNode(attr, scope, inlineMod)
 		}
 		e.visitNode(it.node, scope, inlineMod, it.modPathAttr)
 	}
@@ -284,10 +284,10 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 	}
 	switch n.Type(e.lang) {
 	case nodeInnerAttributeItem:
-		e.extractAttrNode(n, scope)
+		e.extractAttrNode(n, scope, inlineMod)
 		return
 	case "attribute_item":
-		e.extractAttrNode(n, scope)
+		e.extractAttrNode(n, scope, inlineMod)
 		return
 	case "use_declaration":
 		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod)...)
@@ -357,12 +357,12 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 			e.visitNode(mac, scope, inlineMod, "")
 		}
 		if tt := n.ChildByFieldName("arguments", e.lang); tt != nil {
-			e.scanTokenTree(tt, scope)
+			e.scanTokenTree(tt, scope, inlineMod)
 		} else {
 			for i := 0; i < n.NamedChildCount(); i++ {
 				c := n.NamedChild(i)
 				if c.Type(e.lang) == nodeTokenTree {
-					e.scanTokenTree(c, scope)
+					e.scanTokenTree(c, scope, inlineMod)
 				}
 			}
 		}
@@ -629,7 +629,7 @@ func (e *extractor) extractScopedPath(n *gotreesitter.Node, scope *lexicalScope,
 		e.visitNode(extra, scope, inlineMod, "")
 	}
 	if len(segs) >= 2 || (leading && len(segs) >= 1) {
-		e.recordQualifiedCandidate(segs, leading, int(n.StartPoint().Row)+1, scope)
+		e.recordQualifiedCandidate(segs, leading, int(n.StartPoint().Row)+1, scope, inlineMod)
 	}
 }
 
@@ -678,7 +678,7 @@ func (e *extractor) flattenScopedNode(n *gotreesitter.Node) (segs []string, lead
 	}
 }
 
-func (e *extractor) recordQualifiedCandidate(segs []string, leading bool, line int, scope *lexicalScope) {
+func (e *extractor) recordQualifiedCandidate(segs []string, leading bool, line int, scope *lexicalScope, inlineMod []string) {
 	if len(segs) == 0 {
 		return
 	}
@@ -690,12 +690,13 @@ func (e *extractor) recordQualifiedCandidate(segs []string, leading bool, line i
 		kind:              rawQualified,
 		path:              strings.Join(segs, "::"),
 		segments:          segs,
+		inlineModPrefix:   append([]string(nil), inlineMod...),
 		line:              line,
 		leadingColonColon: leading,
 	})
 }
 
-func (e *extractor) extractAttrNode(attrItem *gotreesitter.Node, scope *lexicalScope) {
+func (e *extractor) extractAttrNode(attrItem *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
 	for i := 0; i < attrItem.NamedChildCount(); i++ {
 		attr := attrItem.NamedChild(i)
 		if attr.Type(e.lang) != nodeAttribute {
@@ -707,7 +708,7 @@ func (e *extractor) extractAttrNode(attrItem *gotreesitter.Node, scope *lexicalS
 		head := attr.NamedChild(0)
 		headName := head.Text(e.src)
 		if head.Type(e.lang) == nodeScopedIdentifier || head.Type(e.lang) == nodeScopedTypeIdentifier {
-			e.extractScopedPath(head, scope, nil)
+			e.extractScopedPath(head, scope, inlineMod)
 		}
 		// Skip non-dependency compiler directives such as cfg/allow/doc.
 		switch headName {
@@ -715,14 +716,14 @@ func (e *extractor) extractAttrNode(attrItem *gotreesitter.Node, scope *lexicalS
 			continue
 		}
 		if args := attr.ChildByFieldName("arguments", e.lang); args != nil {
-			e.scanTokenTree(args, scope)
+			e.scanTokenTree(args, scope, inlineMod)
 		}
 	}
 }
 
 // scanTokenTree extracts :: paths inside attribute or macro token trees
 // (e.g. #[derive(serde::Serialize)] or serde_json::json!(crate::foo::Bar)).
-func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope) {
+func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
 	if tt == nil {
 		return
 	}
@@ -732,12 +733,12 @@ func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope) {
 		c := tt.Child(i)
 		ct := c.Type(e.lang)
 		if ct == nodeTokenTree {
-			e.scanTokenTree(c, scope)
+			e.scanTokenTree(c, scope, inlineMod)
 			i++
 			continue
 		}
 		if ct == nodeScopedIdentifier || ct == nodeScopedTypeIdentifier {
-			e.extractScopedPath(c, scope, nil)
+			e.extractScopedPath(c, scope, inlineMod)
 			i++
 			continue
 		}
@@ -766,7 +767,7 @@ func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope) {
 			break
 		}
 		if len(segs) >= 2 || (leading && len(segs) >= 1) {
-			e.recordQualifiedCandidate(segs, leading, startLine, scope)
+			e.recordQualifiedCandidate(segs, leading, startLine, scope, inlineMod)
 		}
 		if j > i {
 			i = j
