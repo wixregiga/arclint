@@ -152,8 +152,8 @@ func TestExportRustOracle(t *testing.T) {
 				}
 				continue
 			}
-			bounds := fieldBoundsForOracle(idx, fc, dm.modPath, d.Owner)
-			sites := collectHoldsSites(idx, fc, dm.modPath, dm.typeNode, d.Owner, bounds)
+			selfSym, bounds := fieldBoundsForOracle(idx, fc, dm.modPath, d.Owner)
+			sites := collectHoldsSites(idx, fc, dm.modPath, dm.typeNode, selfSym, bounds)
 			if len(sites) != len(d.Holds) {
 				t.Fatalf("%s %s.%s holds site count %d != ref count %d", file.Path, d.Owner, d.Name, len(sites), len(d.Holds))
 			}
@@ -309,26 +309,27 @@ func receiverSiteNode(n *gotreesitter.Node, lang *gotreesitter.Language) *gotree
 	return nil
 }
 
-func fieldBoundsForOracle(idx *resIndex, fc *fileResolveCtx, modPath, owner string) map[string][]conformance.Reference {
+func fieldBoundsForOracle(idx *resIndex, fc *fileResolveCtx, modPath, owner string) (*resolvedSymbol, map[string][]boundTarget) {
+	if owner == "" {
+		return nil, nil
+	}
 	ownerItem, ownerFound := fc.itemsByScope[modPath][owner]
 	if !ownerFound {
-		ownerItem, ownerFound = idx.symbolsByFile[typeKey{file: fc.file, name: owner}]
-	}
-	if !ownerFound {
-		return nil
+		return nil, nil
 	}
 	it := fc.df.items[ownerItem.itemIdx]
-	return collectBounds(fc, it.modPath, it.typeParams, it.whereNode, idx)
+	sCopy := ownerItem
+	return &sCopy, collectBounds(fc, it.modPath, it.typeParams, it.whereNode, idx)
 }
 
-func collectHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfOwner string, bounds map[string][]conformance.Reference) []holdsSite {
+func collectHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget) []holdsSite {
 	var out []holdsSite
 	seen := map[typeKey]bool{}
-	walkHoldsSites(idx, fc, modPath, tn, selfOwner, bounds, seen, &out)
+	walkHoldsSites(idx, fc, modPath, tn, selfSym, bounds, seen, &out)
 	return out
 }
 
-func walkHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfOwner string, bounds map[string][]conformance.Reference, seen map[typeKey]bool, out *[]holdsSite) {
+func walkHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotreesitter.Node, selfSym *resolvedSymbol, bounds map[string][]boundTarget, seen map[typeKey]bool, out *[]holdsSite) {
 	if tn == nil {
 		return
 	}
@@ -339,28 +340,28 @@ func walkHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotre
 		if inner == nil && tn.NamedChildCount() > 0 {
 			inner = tn.NamedChild(tn.NamedChildCount() - 1)
 		}
-		walkHoldsSites(idx, fc, modPath, inner, selfOwner, bounds, seen, out)
+		walkHoldsSites(idx, fc, modPath, inner, selfSym, bounds, seen, out)
 	case nodeDynType, nodeAbsType:
 		tr := tn.ChildByFieldName(nodeTrait, lang)
 		if tr == nil && tn.NamedChildCount() > 0 {
 			tr = tn.NamedChild(0)
 		}
-		walkHoldsSites(idx, fc, modPath, tr, selfOwner, bounds, seen, out)
+		walkHoldsSites(idx, fc, modPath, tr, selfSym, bounds, seen, out)
 	case nodeBoundedType:
 		for i := 0; i < tn.NamedChildCount(); i++ {
 			c := tn.NamedChild(i)
 			if c.Type(lang) == nodeLifetime {
 				continue
 			}
-			walkHoldsSites(idx, fc, modPath, c, selfOwner, bounds, seen, out)
+			walkHoldsSites(idx, fc, modPath, c, selfSym, bounds, seen, out)
 		}
 	case nodeFuncType, nodeUnitType:
 		return
 	case nodeArrayType:
-		walkHoldsSites(idx, fc, modPath, tn.ChildByFieldName("element", lang), selfOwner, bounds, seen, out)
+		walkHoldsSites(idx, fc, modPath, tn.ChildByFieldName("element", lang), selfSym, bounds, seen, out)
 	case nodeTupleType:
 		for i := 0; i < tn.NamedChildCount(); i++ {
-			walkHoldsSites(idx, fc, modPath, tn.NamedChild(i), selfOwner, bounds, seen, out)
+			walkHoldsSites(idx, fc, modPath, tn.NamedChild(i), selfSym, bounds, seen, out)
 		}
 	case nodeGenericType:
 		base := tn.ChildByFieldName(nodeType, lang)
@@ -381,14 +382,14 @@ func walkHoldsSites(idx *resIndex, fc *fileResolveCtx, modPath string, tn *gotre
 				if arg.Type(lang) == nodeLifetime || arg.Type(lang) == nodeTypeBinding {
 					continue
 				}
-				walkHoldsSites(idx, fc, modPath, arg, selfOwner, bounds, seen, out)
+				walkHoldsSites(idx, fc, modPath, arg, selfSym, bounds, seen, out)
 			}
 		}
 	default:
 		*out = append(*out, holdsSite{file: fc.file, src: fc.pf.src, offset: typeLeafOffset(tn, lang)})
-		_, sym := idx.resolveNamedTypeNode(fc, modPath, tn, selfOwner, bounds)
+		_, sym := idx.resolveNamedTypeNode(fc, modPath, tn, selfSym, bounds)
 		if aliasNode, targetFC, aliasMod := idx.typeAliasTarget(sym, seen); aliasNode != nil {
-			walkHoldsSites(idx, targetFC, aliasMod, aliasNode, "", nil, seen, out)
+			walkHoldsSites(idx, targetFC, aliasMod, aliasNode, nil, nil, seen, out)
 		}
 	}
 }

@@ -557,3 +557,300 @@ fn main() {
 		t.Errorf("demo::helper target = %+v, want src/lib.rs:helper", demoRef)
 	}
 }
+
+func TestInlineModSameNamedTypesKeepDistinctFieldsAndMethods(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub struct RealRepo;
+impl RealRepo {
+    pub fn save(&self) {}
+}
+
+pub struct SafeStore;
+impl SafeStore {
+    pub fn save(&self) {}
+}
+
+pub trait LeftBase {
+    fn ping(&self);
+}
+
+pub trait RightBase {
+    fn ping(&self);
+}
+
+pub mod left {
+    pub trait Store: super::LeftBase {}
+
+    pub struct Holder {
+        pub repo: super::RealRepo,
+    }
+
+    impl Holder {
+        pub fn self_call(&self) {
+            self.repo.save();
+        }
+        pub fn clone_holder(&self) -> Self {
+            Holder { repo: super::RealRepo }
+        }
+        pub fn get_repo(&self) -> &super::RealRepo {
+            &self.repo
+        }
+    }
+
+    pub fn create(repo: super::RealRepo) -> Holder {
+        Holder { repo }
+    }
+}
+
+pub mod right {
+    pub trait Store: super::RightBase {}
+
+    pub struct Holder {
+        pub repo: super::SafeStore,
+    }
+
+    impl Holder {
+        pub fn self_call(&self) {
+            self.repo.save();
+        }
+        pub fn clone_holder(&self) -> Self {
+            Holder { repo: super::SafeStore }
+        }
+        pub fn get_repo(&self) -> &super::SafeStore {
+            &self.repo
+        }
+    }
+
+    pub fn create(repo: super::SafeStore) -> Holder {
+        Holder { repo }
+    }
+}
+
+pub fn drive<L: left::Store, R: right::Store>(
+    left_holder: left::Holder,
+    right_holder: right::Holder,
+    l_store: &L,
+    r_store: &R,
+) {
+    left_holder.repo.save();
+    right_holder.repo.save();
+    left_holder.clone_holder().repo.save();
+    right_holder.clone_holder().repo.save();
+    left_holder.get_repo().save();
+    right_holder.get_repo().save();
+    left::create(RealRepo).repo.save();
+    right::create(SafeStore).repo.save();
+    l_store.ping();
+    r_store.ping();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls, rule.FactFieldTypes)
+	lib := facts["src/lib.rs"]
+
+	var holderFields []conformance.Reference
+	for _, d := range lib.Declarations {
+		if d.Kind == "field" && d.Owner == "Holder" && d.Name == "repo" {
+			holderFields = append(holderFields, d.Type)
+		}
+	}
+	if len(holderFields) != 2 || !holderFields[0].Declares("src/lib.rs", "RealRepo") || !holderFields[1].Declares("src/lib.rs", "SafeStore") {
+		t.Fatalf("Holder.repo fields = %+v, want [RealRepo, SafeStore]", holderFields)
+	}
+
+	var selfSaveOwners []string
+	for _, c := range lib.Calls {
+		if c.EnclosingOwner == "Holder" && c.Enclosing == "self_call" && c.Callee == "save" {
+			if !c.Target.Declares("src/lib.rs", c.Target.Owner) || c.Target.Name != "save" {
+				t.Fatalf("Holder::self_call save = %+v", c)
+			}
+			selfSaveOwners = append(selfSaveOwners, c.Target.Owner)
+		}
+	}
+	if len(selfSaveOwners) != 2 || selfSaveOwners[0] != "RealRepo" || selfSaveOwners[1] != "SafeStore" {
+		t.Errorf("Holder::self_call save owners = %v, want [RealRepo SafeStore]", selfSaveOwners)
+	}
+
+	var driveSaves []conformance.Call
+	var drivePings []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing != "drive" {
+			continue
+		}
+		switch c.Callee {
+		case "save":
+			driveSaves = append(driveSaves, c)
+		case "ping":
+			drivePings = append(drivePings, c)
+		}
+	}
+	wantSaveOwners := []string{
+		"RealRepo", "SafeStore",
+		"RealRepo", "SafeStore",
+		"RealRepo", "SafeStore",
+		"RealRepo", "SafeStore",
+	}
+	if len(driveSaves) != len(wantSaveOwners) {
+		t.Fatalf("drive save count = %d, want %d; calls=%+v", len(driveSaves), len(wantSaveOwners), driveSaves)
+	}
+	for i, wantOwner := range wantSaveOwners {
+		got := driveSaves[i]
+		if !got.Target.Declares("src/lib.rs", wantOwner) || got.Target.Name != "save" {
+			t.Errorf("drive save[%d] (line %d) target = %+v, want %s::save", i, got.Line, got.Target, wantOwner)
+		}
+	}
+	wantPingOwners := []string{"LeftBase", "RightBase"}
+	if len(drivePings) != len(wantPingOwners) {
+		t.Fatalf("drive ping count = %d, want %d; calls=%+v", len(drivePings), len(wantPingOwners), drivePings)
+	}
+	for i, wantOwner := range wantPingOwners {
+		got := drivePings[i]
+		if !got.Target.Declares("src/lib.rs", wantOwner) || got.Target.Name != "ping" {
+			t.Errorf("drive ping[%d] (line %d) target = %+v, want %s::ping", i, got.Line, got.Target, wantOwner)
+		}
+	}
+}
+
+func TestUntypedClosureParamsShadowOuterBindings(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub trait OrderRepository {
+    fn save(&self);
+}
+
+pub struct Item;
+impl Item {
+    pub fn save(&self) {}
+}
+
+pub fn run(repo: &dyn OrderRepository, items: &[Item]) {
+    items.iter().for_each(|repo| repo.save());
+    items.iter().for_each(|mut repo| repo.save());
+    items.iter().for_each(|&repo| repo.save());
+    items.iter().enumerate().for_each(|(_, repo)| repo.save());
+    let _typed = |repo: &dyn OrderRepository| repo.save();
+    repo.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	var saves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "run" && c.Callee == "save" {
+			saves = append(saves, c)
+		}
+	}
+	if len(saves) != 6 {
+		t.Fatalf("save call count = %d, want 6; calls=%+v", len(saves), saves)
+	}
+	for i := 0; i < 4; i++ {
+		if saves[i].Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("untyped closure save[%d] (line %d) target = %+v, want ResolutionUndetermined", i, saves[i].Line, saves[i].Target)
+		}
+	}
+	for i := 4; i < 6; i++ {
+		if !saves[i].Target.Declares("src/lib.rs", "OrderRepository") || saves[i].Target.Name != "save" {
+			t.Errorf("typed/outer save[%d] (line %d) target = %+v, want OrderRepository::save", i, saves[i].Line, saves[i].Target)
+		}
+	}
+}
+
+func TestTryUnwrapsResultSelfToDeclaredType(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub struct Tenant;
+
+impl Tenant {
+    pub fn new() -> Result<Self, String> {
+        Ok(Tenant)
+    }
+
+    pub fn offer(&self) {}
+}
+
+pub fn run() -> Result<(), String> {
+    let t = Tenant::new()?;
+    t.offer();
+    Ok(())
+}
+
+pub fn run_unwrap() {
+    let t = Tenant::new().unwrap();
+    t.offer();
+    let raw = Tenant::new();
+    let _ = raw.is_ok();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	for _, fnName := range []string{"run", "run_unwrap"} {
+		c, ok := findCall(lib.Calls, "", fnName, "offer")
+		if !ok {
+			t.Fatalf("%s missing offer() call", fnName)
+		}
+		if !c.Target.Declares("src/lib.rs", "Tenant") || c.Target.Name != "offer" {
+			t.Errorf("%s t.offer() Target = %+v, want Tenant::offer", fnName, c.Target)
+		}
+		if !c.Receiver.Declares("src/lib.rs", "Tenant") {
+			t.Errorf("%s t.offer() Receiver = %+v, want Tenant", fnName, c.Receiver)
+		}
+	}
+
+	rawCall, ok := findCall(lib.Calls, "", "run_unwrap", "is_ok")
+	if !ok {
+		t.Fatal("run_unwrap missing is_ok() call")
+	}
+	if rawCall.Target.Resolution != conformance.ResolutionExternal || rawCall.Target.Package != "std" || rawCall.Target.Owner != "Result" || rawCall.Target.Name != "is_ok" {
+		t.Errorf("raw.is_ok() Target = %+v, want External(std, Result, is_ok)", rawCall.Target)
+	}
+	if rawCall.Receiver.Resolution != conformance.ResolutionExternal || rawCall.Receiver.Package != "std" || rawCall.Receiver.Name != "Result" {
+		t.Errorf("raw.is_ok() Receiver = %+v, want External(std, '', Result)", rawCall.Receiver)
+	}
+}
+
+func TestStaticAndConstReceiversResolveDeclaredType(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `use std::sync::atomic::{AtomicU64, Ordering};
+
+static SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub struct Repo;
+impl Repo {
+    pub fn save(&self) {}
+}
+
+static GLOBAL_REPO: Repo = Repo;
+
+pub fn drive() {
+    let _ = SEQ.fetch_add(1, Ordering::Relaxed);
+    GLOBAL_REPO.save();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	fetch, ok := findCall(lib.Calls, "", "drive", "fetch_add")
+	if !ok {
+		t.Fatal("missing SEQ.fetch_add call")
+	}
+	if fetch.Receiver.Resolution != conformance.ResolutionExternal || fetch.Receiver.Package != "std::sync::atomic" || fetch.Receiver.Name != "AtomicU64" {
+		t.Errorf("SEQ.fetch_add Receiver = %+v, want External(std::sync::atomic, '', AtomicU64)", fetch.Receiver)
+	}
+	if fetch.Target.Resolution != conformance.ResolutionExternal || fetch.Target.Package != "std::sync::atomic" || fetch.Target.Owner != "AtomicU64" || fetch.Target.Name != "fetch_add" {
+		t.Errorf("SEQ.fetch_add Target = %+v, want External(std::sync::atomic, AtomicU64, fetch_add)", fetch.Target)
+	}
+
+	save, ok := findCall(lib.Calls, "", "drive", "save")
+	if !ok {
+		t.Fatal("missing GLOBAL_REPO.save call")
+	}
+	if !save.Receiver.Declares("src/lib.rs", "Repo") {
+		t.Errorf("GLOBAL_REPO.save Receiver = %+v, want Declared(src/lib.rs, Repo)", save.Receiver)
+	}
+	if !save.Target.Declares("src/lib.rs", "Repo") || save.Target.Name != "save" {
+		t.Errorf("GLOBAL_REPO.save Target = %+v, want Declared(src/lib.rs, Repo, save)", save.Target)
+	}
+}

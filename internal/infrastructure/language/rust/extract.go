@@ -35,6 +35,7 @@ const (
 	nodeClosureExpr          = "closure_expression"
 	nodeMutPattern           = "mut_pattern"
 	nodeTupleStructPattern   = "tuple_struct_pattern"
+	nodeStructPattern        = "struct_pattern"
 )
 
 type rawImport struct {
@@ -462,10 +463,10 @@ func (e *extractor) seedPatternBindings(n *gotreesitter.Node, scope *lexicalScop
 	case nodeIdentifier:
 		scope.add(n.Text(e.src))
 	case nodeMutPattern, "ref_pattern", "reference_pattern", "tuple_pattern",
-		"slice_pattern", "or_pattern", "captured_pattern", nodeTupleStructPattern, "struct_pattern":
+		"slice_pattern", "or_pattern", "captured_pattern", nodeTupleStructPattern, nodeStructPattern:
 		for i := 0; i < n.NamedChildCount(); i++ {
 			c := n.NamedChild(i)
-			if n.Type(e.lang) == "struct_pattern" && c == n.ChildByFieldName("type", e.lang) {
+			if n.Type(e.lang) == nodeStructPattern && c == n.ChildByFieldName("type", e.lang) {
 				continue
 			}
 			if n.Type(e.lang) == nodeTupleStructPattern && c == n.ChildByFieldName("type", e.lang) {
