@@ -25,6 +25,9 @@ const (
 	kwTest  = "test"
 
 	nodeInnerAttributeItem   = "inner_attribute_item"
+	nodeAttributeItem        = "attribute_item"
+	nodeLineComment          = "line_comment"
+	nodeBlockComment         = "block_comment"
 	nodeScopedIdentifier     = "scoped_identifier"
 	nodeScopedTypeIdentifier = "scoped_type_identifier"
 	nodeTokenTree            = "token_tree"
@@ -37,6 +40,12 @@ const (
 	nodeTupleStructPattern   = "tuple_struct_pattern"
 	nodeStructPattern        = "struct_pattern"
 	nodeUseDecl              = "use_declaration"
+	nodeEnumVariantList      = "enum_variant_list"
+	nodeUnionItem            = "union_item"
+	nodeExternCrateDecl      = "extern_crate_declaration"
+	nodeTypeParam            = "type_parameter"
+	nodeConstrainedTypeParam = "constrained_type_parameter"
+	nodeOptionalTypeParam    = "optional_type_parameter"
 )
 
 type rawImport struct {
@@ -223,16 +232,66 @@ type annotatedItem struct {
 	modPathAttr string
 }
 
+type orderedField struct {
+	attrs    []*gotreesitter.Node
+	visNode  *gotreesitter.Node
+	typeNode *gotreesitter.Node
+	cfgTest  bool
+}
+
+func collectOrderedFields(body *gotreesitter.Node, lang *gotreesitter.Language, src []byte) []orderedField {
+	if body == nil || lang == nil {
+		return nil
+	}
+	var fields []orderedField
+	var pendingAttrs []*gotreesitter.Node
+	var pendingVis *gotreesitter.Node
+	pendingCfgTest := false
+	for i := 0; i < body.ChildCount(); i++ {
+		c := body.Child(i)
+		if !c.IsNamed() {
+			continue
+		}
+		kind := c.Type(lang)
+		if kind == nodeLineComment || kind == nodeBlockComment {
+			continue
+		}
+		if kind == nodeAttributeItem {
+			pendingAttrs = append(pendingAttrs, c)
+			if isCfgTestItem(c, lang, src) {
+				pendingCfgTest = true
+			}
+			continue
+		}
+		if kind == nodeVisibilityModifier {
+			pendingVis = c
+			continue
+		}
+		if body.FieldNameForChild(i, lang) == nodeType {
+			fields = append(fields, orderedField{
+				attrs:    pendingAttrs,
+				visNode:  pendingVis,
+				typeNode: c,
+				cfgTest:  pendingCfgTest,
+			})
+			pendingAttrs = nil
+			pendingVis = nil
+			pendingCfgTest = false
+		}
+	}
+	return fields
+}
+
 func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annotatedItem {
 	var items []annotatedItem
 	var pending []*gotreesitter.Node
 	for i := 0; i < container.NamedChildCount(); i++ {
 		child := container.NamedChild(i)
 		kind := child.Type(e.lang)
-		if kind == "line_comment" || kind == "block_comment" {
+		if kind == nodeLineComment || kind == nodeBlockComment {
 			continue
 		}
-		if kind == "attribute_item" {
+		if kind == nodeAttributeItem {
 			pending = append(pending, child)
 			continue
 		}
@@ -261,8 +320,8 @@ func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annota
 
 func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
 	switch n.Type(e.lang) {
-	case "mod_item", "struct_item", "enum_item", "trait_item",
-		"type_item", "union_item":
+	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem,
+		nodeTypeItem, nodeUnionItem:
 		if nm := n.ChildByFieldName("name", e.lang); nm != nil {
 			scope.add(nm.Text(e.src))
 		}
@@ -296,31 +355,47 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 	case nodeInnerAttributeItem:
 		e.extractAttrNode(n, scope, inlineMod)
 		return
-	case "attribute_item":
+	case nodeAttributeItem:
 		e.extractAttrNode(n, scope, inlineMod)
 		return
 	case nodeUseDecl:
 		e.out.uses = append(e.out.uses, e.extractUseDecl(n, inlineMod, inBlock)...)
 		return
-	case "extern_crate_declaration":
+	case nodeExternCrateDecl:
 		e.extractExternCrate(n)
 		return
-	case "mod_item":
+	case nodeModItem:
 		e.visitModItem(n, inlineMod, modPathAttr, inBlock)
 		return
 	case nodeBlock:
 		e.walkContainer(n, newLexicalScope(scope), inlineMod, true)
 		return
-	case "function_item":
+	case nodeFunctionItem:
 		e.visitFunctionItem(n, scope, inlineMod, inBlock)
 		return
-	case "struct_item", "enum_item", "trait_item", "type_item", "union_item", "impl_item":
+	case nodeStructItem, nodeEnumItem, nodeTraitItem, nodeTypeItem, nodeUnionItem, nodeImplItem:
 		childScope := newLexicalScope(scope)
 		e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), childScope)
 		e.visitChildren(n, childScope, inlineMod, inBlock)
 		return
-	case "declaration_list":
+	case nodeDeclarationList, nodeFieldDeclList, nodeEnumVariantList:
 		e.walkContainer(n, scope, inlineMod, inBlock)
+		return
+	case nodeOrderedFieldList:
+		for _, f := range collectOrderedFields(n, e.lang, e.src) {
+			if f.cfgTest {
+				continue
+			}
+			for _, attr := range f.attrs {
+				e.extractAttrNode(attr, scope, inlineMod)
+			}
+			if f.visNode != nil {
+				e.visitNode(f.visNode, scope, inlineMod, "", inBlock)
+			}
+			if f.typeNode != nil {
+				e.visitNode(f.typeNode, scope, inlineMod, "", inBlock)
+			}
+		}
 		return
 	case nodeScopedIdentifier, nodeScopedTypeIdentifier:
 		e.extractScopedPath(n, scope, inlineMod)
@@ -382,7 +457,7 @@ func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope,
 	for i := 0; i < n.NamedChildCount(); i++ {
 		c := n.NamedChild(i)
 		switch c.Type(e.lang) {
-		case nodeIdentifier, "visibility_modifier", "function_modifiers":
+		case nodeIdentifier, nodeVisibilityModifier, "function_modifiers":
 			continue
 		default:
 			e.visitNode(c, fnScope, inlineMod, "", inBlock)
@@ -399,7 +474,7 @@ func (e *extractor) seedTypeParams(n *gotreesitter.Node, scope *lexicalScope) {
 		switch c.Type(e.lang) {
 		case nodeTypeIdentifier:
 			scope.add(c.Text(e.src))
-		case "type_parameter", "constrained_type_parameter", "optional_type_parameter":
+		case nodeTypeParam, nodeConstrainedTypeParam, nodeOptionalTypeParam:
 			nm := c.ChildByFieldName("name", e.lang)
 			if nm == nil {
 				nm = c.ChildByFieldName("left", e.lang)
@@ -436,7 +511,7 @@ func (e *extractor) extractExternCrate(n *gotreesitter.Node) {
 func (e *extractor) extractUseDecl(n *gotreesitter.Node, inlineMod []string, blockLocal bool) []rawImport {
 	exported := false
 	for i := 0; i < n.NamedChildCount(); i++ {
-		if n.NamedChild(i).Type(e.lang) == "visibility_modifier" {
+		if n.NamedChild(i).Type(e.lang) == nodeVisibilityModifier {
 			exported = true
 			break
 		}

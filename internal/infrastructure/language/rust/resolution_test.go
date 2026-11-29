@@ -1109,9 +1109,9 @@ impl Alt {
 		imported[imp.Path] = imp.TargetFile
 	}
 	for rawPath, wantTarget := range map[string]string{
-		"crate::ui::Widget":      "src/ui.rs",
+		"crate::ui::Widget":       "src/ui.rs",
 		"crate::repo::Repository": "src/repo.rs",
-		"crate::alt::Alt":        "src/alt.rs",
+		"crate::alt::Alt":         "src/alt.rs",
 	} {
 		if imported[rawPath] != wantTarget {
 			t.Errorf("src/lib.rs Imports = %+v, want %q -> %q", lib.Imports, rawPath, wantTarget)
@@ -1998,6 +1998,450 @@ pub enum Order {
 	for name := range wantFields {
 		if !seen[name] {
 			t.Errorf("missing Order.%s field declaration in %+v", name, lib.Declarations)
+		}
+	}
+}
+
+func TestCfgTestTupleFieldsExcludedFromProductionFacts(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod order;
+pub mod svc;
+`,
+		"src/order.rs": `pub struct OrderID;
+impl OrderID {
+    pub fn id(&self) {}
+}
+
+pub struct PricingService;
+
+pub struct Order(#[cfg(test)] pub crate::svc::PricingService, pub u8);
+
+pub struct Multi(
+    u8,
+    #[cfg(test)]
+    #[allow(dead_code)]
+    PricingService,
+    OrderID,
+);
+
+pub struct Named {
+    #[cfg(test)]
+    svc: crate::svc::PricingService,
+    id: OrderID,
+}
+
+pub enum OrderState {
+    Pending(#[cfg(test)] crate::svc::PricingService, OrderID),
+    #[cfg(test)]
+    TestOnly(PricingService),
+}
+
+pub fn check_multi(m: &Multi) {
+    m.1.id();
+}
+`,
+		"src/svc.rs": `pub struct PricingService;
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactFieldTypes, rule.FactCalls, rule.FactResolvedCalls)
+	order := facts["src/order.rs"]
+
+	for _, imp := range order.Imports {
+		if imp.TargetFile == "src/svc.rs" {
+			t.Errorf("unexpected production import of test-only svc module: %+v", imp)
+		}
+	}
+
+	assertOnlyFields := func(owner string, want map[string]struct {
+		external bool
+		name     string
+		exported bool
+	}) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, d := range order.Declarations {
+			if d.Kind != "field" || d.Owner != owner {
+				continue
+			}
+			seen[d.Name] = true
+			spec, ok := want[d.Name]
+			if !ok {
+				t.Errorf("unexpected production field %s.%s: %+v", owner, d.Name, d)
+				continue
+			}
+			if spec.external {
+				if d.Type.Resolution != conformance.ResolutionExternal || d.Type.Name != spec.name {
+					t.Errorf("%s.%s Type = %+v, want external %s", owner, d.Name, d.Type, spec.name)
+				}
+			} else if !d.Type.Declares("src/order.rs", spec.name) {
+				t.Errorf("%s.%s Type = %+v, want declared %s", owner, d.Name, d.Type, spec.name)
+			}
+			if d.Exported != spec.exported {
+				t.Errorf("%s.%s Exported = %v, want %v", owner, d.Name, d.Exported, spec.exported)
+			}
+		}
+		for name := range want {
+			if !seen[name] {
+				t.Errorf("missing %s.%s field declaration", owner, name)
+			}
+		}
+	}
+
+	assertOnlyFields("Order", map[string]struct {
+		external bool
+		name     string
+		exported bool
+	}{
+		"0": {external: true, name: "u8", exported: true},
+	})
+	assertOnlyFields("Multi", map[string]struct {
+		external bool
+		name     string
+		exported bool
+	}{
+		"0": {external: true, name: "u8", exported: false},
+		"1": {external: false, name: "OrderID", exported: false},
+	})
+	assertOnlyFields("Named", map[string]struct {
+		external bool
+		name     string
+		exported bool
+	}{
+		"id": {external: false, name: "OrderID", exported: false},
+	})
+	assertOnlyFields("OrderState", map[string]struct {
+		external bool
+		name     string
+		exported bool
+	}{
+		"Pending.0": {external: false, name: "OrderID", exported: true},
+	})
+
+	idCall, ok := findCall(order.Calls, "", "check_multi", "id")
+	if !ok {
+		t.Fatalf("check_multi missing id() call: %+v", order.Calls)
+	}
+	if !idCall.Target.Declares("src/order.rs", "OrderID") || idCall.Target.Name != "id" {
+		t.Errorf("check_multi m.1.id() Target = %+v, want src/order.rs:OrderID::id", idCall.Target)
+	}
+}
+
+func TestBlockLocalTypeAndItemDeclarationsHonoredDuringResolution(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod facade {
+    pub struct Thing;
+    impl Thing {
+        pub fn save(&self) {}
+    }
+}
+
+pub trait Repository {
+    fn save(&self);
+}
+
+pub trait SafeMaker {
+    fn make(&self) -> Widget;
+}
+
+pub struct Widget;
+impl Widget {
+    pub fn save(&self) {}
+    pub fn make(&mut self) -> Box<dyn Repository> {
+        todo!()
+    }
+}
+impl SafeMaker for Widget {
+    fn make(&self) -> Widget {
+        Widget
+    }
+}
+
+pub struct Object;
+impl Object {
+    pub fn make() -> Box<dyn Repository> {
+        todo!()
+    }
+}
+
+pub struct Holder<T>(pub T);
+impl Holder<u8> {
+    pub fn check(&self) -> Widget {
+        Widget
+    }
+}
+impl Holder<u16> {
+    pub fn check(&self) -> Box<dyn Repository> {
+        todo!()
+    }
+}
+
+pub type Thing = dyn Repository;
+pub type Safe = Widget;
+pub type ModHolder = Holder<u8>;
+
+pub struct RepoImpl;
+impl Repository for RepoImpl {
+    fn save(&self) {}
+}
+
+pub fn helper() -> Box<dyn Repository> {
+    todo!()
+}
+
+pub const ITEM: &dyn Repository = &RepoImpl;
+
+pub struct Aggregate;
+impl Aggregate {
+    pub fn shadow_module_alias(&self, widget: &Widget) {
+        type Thing = Widget;
+        let thing: &Thing = widget;
+        thing.save();
+    }
+}
+
+pub fn reverse_shadow(repo: &dyn Repository) {
+    type Safe = dyn Repository;
+    let s: &Safe = repo;
+    s.save();
+}
+
+pub fn forward_and_chain(w: &Widget) {
+    let t: &First = w;
+    t.save();
+    type First = Second;
+    type Second = Widget;
+}
+
+pub fn nested_lexical_scope(w: &Widget) {
+    type Alias = Safe;
+    {
+        type Safe = dyn Repository;
+        let x: &Alias = w;
+        x.save();
+    }
+}
+
+pub fn block_type_and_use_shadowing(w: &Widget, r: &dyn Repository) {
+    {
+        use crate::Thing as Alias;
+        {
+            type Alias = Widget;
+            let a: &Alias = w;
+            a.save();
+        }
+        let outer: &Alias = r;
+        outer.save();
+    }
+    {
+        type Alias = dyn Repository;
+        {
+            use crate::Widget as Alias;
+            let b: &Alias = w;
+            b.save();
+        }
+        let outer: &Alias = r;
+        outer.save();
+    }
+}
+
+pub fn generic_param_shadowed_by_block_type<T: Repository>(w: &Widget, repo: &T) {
+    type T = Widget;
+    let t: &T = w;
+    t.save();
+    let _ = repo;
+}
+
+pub fn lifetime_and_ref_alias_order(w: &Widget) {
+    {
+        type RefW<'a> = &'a Widget;
+        let x: RefW<'_> = w;
+        x.save();
+    }
+    {
+        type RefWidget = &Widget;
+        let r: RefWidget = w;
+        r.make().save();
+    }
+}
+
+pub fn specialized_local_aliases(h: &Holder<u8>) {
+    {
+        type SafeHolder = Holder<u8>;
+        let _ = SafeHolder::check(h);
+        SafeHolder::check(h).save();
+    }
+    {
+        type Byte = u8;
+        let local_h: &Holder<Byte> = h;
+        local_h.check().save();
+    }
+    {
+        type ViaModAlias = ModHolder;
+        ViaModAlias::check(h).save();
+    }
+}
+
+pub fn std_generic_local_alias(w: &Widget) {
+    type OptW = Option<Widget>;
+    let o: OptW = Some(Widget);
+    o.unwrap().save();
+    let _ = w;
+}
+
+pub fn opaque_local_items_become_undetermined() {
+    {
+        struct Thing;
+        let t: Thing = Thing;
+        t.save();
+    }
+    {
+        type Thing<T> = T;
+        let t: Thing<Widget> = Widget;
+        t.save();
+    }
+    {
+        mod facade {
+            pub struct Thing;
+        }
+        use facade::Thing;
+        let t: Thing = Thing;
+        t.save();
+    }
+}
+
+pub fn value_items_and_namespace_separation() {
+    {
+        fn helper() -> Widget {
+            Widget
+        }
+        helper().save();
+    }
+    {
+        type helper = Widget;
+        helper().save();
+    }
+    {
+        const ITEM: &Widget = &Widget;
+        ITEM.save();
+    }
+    {
+        type MyAlias = Widget;
+        fn nested(t: &MyAlias) {
+            t.save();
+        }
+        nested(&Widget);
+    }
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	assertCallOwner := func(owner, fnName, callee, wantOwner string) {
+		t.Helper()
+		c, ok := findCall(lib.Calls, owner, fnName, callee)
+		if !ok {
+			t.Fatalf("%s:%s missing %s() call in %+v", owner, fnName, callee, lib.Calls)
+		}
+		if !c.Target.Declares("src/lib.rs", wantOwner) || c.Target.Name != callee {
+			t.Errorf("%s:%s %s() Target = %+v, want src/lib.rs:%s::%s", owner, fnName, callee, c.Target, wantOwner, callee)
+		}
+	}
+
+	assertCallOwner("Aggregate", "shadow_module_alias", "save", "Widget")
+	assertCallOwner("", "reverse_shadow", "save", "Repository")
+	assertCallOwner("", "forward_and_chain", "save", "Widget")
+	assertCallOwner("", "nested_lexical_scope", "save", "Widget")
+	assertCallOwner("", "generic_param_shadowed_by_block_type", "save", "Widget")
+	assertCallOwner("", "std_generic_local_alias", "save", "Widget")
+	assertCallOwner("", "nested", "save", "Widget")
+
+	var specChecks, specSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "specialized_local_aliases" && c.Callee == "check" {
+			specChecks = append(specChecks, c)
+		}
+		if c.Enclosing == "specialized_local_aliases" && c.Callee == "save" {
+			specSaves = append(specSaves, c)
+		}
+	}
+	if len(specChecks) != 4 || len(specSaves) != 3 {
+		t.Fatalf("specialized_local_aliases check/save counts = %d/%d, want 4/3: %+v", len(specChecks), len(specSaves), lib.Calls)
+	}
+	for i, c := range specChecks {
+		if !c.Target.Declares("src/lib.rs", "Holder") {
+			t.Errorf("specialized_local_aliases check()[%d] Target = %+v, want Holder::check", i, c.Target)
+		}
+	}
+	for i, c := range specSaves {
+		if !c.Target.Declares("src/lib.rs", "Widget") {
+			t.Errorf("specialized_local_aliases save()[%d] Target = %+v, want Widget::save", i, c.Target)
+		}
+	}
+
+	// Verify both inner (Widget) and outer (Repository) save() calls in block_type_and_use_shadowing.
+	var shadowSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "block_type_and_use_shadowing" && c.Callee == "save" {
+			shadowSaves = append(shadowSaves, c)
+		}
+	}
+	if len(shadowSaves) != 4 {
+		t.Fatalf("block_type_and_use_shadowing save() count = %d, want 4: %+v", len(shadowSaves), shadowSaves)
+	}
+	wantOwners := []string{"Widget", "Repository", "Widget", "Repository"}
+	for i, wantOwner := range wantOwners {
+		if !shadowSaves[i].Target.Declares("src/lib.rs", wantOwner) {
+			t.Errorf("block_type_and_use_shadowing save()[%d] Target = %+v, want %s::save", i, shadowSaves[i].Target, wantOwner)
+		}
+	}
+
+	// Verify lifetime alias and reference alias preserve autoref order: SafeMaker::make (&self) beats Widget::make (&mut self), returning Widget.
+	var lrSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "lifetime_and_ref_alias_order" && c.Callee == "save" {
+			lrSaves = append(lrSaves, c)
+		}
+	}
+	if len(lrSaves) != 2 {
+		t.Fatalf("lifetime_and_ref_alias_order save() count = %d, want 2: %+v", len(lrSaves), lrSaves)
+	}
+	for i, c := range lrSaves {
+		if !c.Target.Declares("src/lib.rs", "Widget") {
+			t.Errorf("lifetime_and_ref_alias_order save()[%d] Target = %+v, want Widget::save", i, c.Target)
+		}
+	}
+
+	// Verify all 3 save() calls in opaque_local_items_become_undetermined stay undetermined (never Repository/facade).
+	var opaqueSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "opaque_local_items_become_undetermined" && c.Callee == "save" {
+			opaqueSaves = append(opaqueSaves, c)
+		}
+	}
+	if len(opaqueSaves) != 3 {
+		t.Fatalf("opaque_local_items_become_undetermined save() count = %d, want 3: %+v", len(opaqueSaves), opaqueSaves)
+	}
+	for i, c := range opaqueSaves {
+		if c.Target.Resolution != conformance.ResolutionUndetermined {
+			t.Errorf("opaque_local_items_become_undetermined save()[%d] Target = %+v, want ResolutionUndetermined", i, c.Target)
+		}
+	}
+
+	// Verify value-namespace vs type-namespace calls in value_items_and_namespace_separation.
+	var valSaves []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "value_items_and_namespace_separation" && c.Callee == "save" {
+			valSaves = append(valSaves, c)
+		}
+	}
+	if len(valSaves) != 3 {
+		t.Fatalf("value_items_and_namespace_separation save() count = %d, want 3: %+v", len(valSaves), valSaves)
+	}
+	wantValOwners := []string{"Widget", "Repository", "Widget"}
+	for i, wantOwner := range wantValOwners {
+		if !valSaves[i].Target.Declares("src/lib.rs", wantOwner) {
+			t.Errorf("value_items_and_namespace_separation save()[%d] Target = %+v, want %s::save", i, valSaves[i].Target, wantOwner)
 		}
 	}
 }

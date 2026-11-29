@@ -366,36 +366,27 @@ func (w *declWalker) extractFieldList(body *gotreesitter.Node, owner, namePrefix
 			idxs = append(idxs, idx)
 		}
 	case nodeOrderedFieldList:
-		pendingVis := false
 		tupleIdx := 0
-		for i := 0; i < body.ChildCount(); i++ {
-			c := body.Child(i)
-			if !c.IsNamed() {
+		for _, f := range collectOrderedFields(body, w.lang, w.src) {
+			if f.cfgTest || f.typeNode == nil {
 				continue
 			}
-			if c.Type(w.lang) == nodeVisibilityModifier {
-				pendingVis = true
-				continue
-			}
-			if body.FieldNameForChild(i, w.lang) == nodeType {
-				idx := w.addDecl(conformance.Declaration{
-					Kind:      declKindField,
-					Name:      namePrefix + strconv.Itoa(tupleIdx),
-					Owner:     owner,
-					Exported:  inheritExported || pendingVis,
-					StartLine: int(c.StartPoint().Row) + 1,
-					EndLine:   int(c.EndPoint().Row) + 1,
-				}, declNodeMeta{
-					modPath:       modPath,
-					node:          c,
-					typeNode:      c,
-					implOwnerIdx:  -1,
-					traitOwnerIdx: -1,
-				})
-				idxs = append(idxs, idx)
-				tupleIdx++
-				pendingVis = false
-			}
+			idx := w.addDecl(conformance.Declaration{
+				Kind:      declKindField,
+				Name:      namePrefix + strconv.Itoa(tupleIdx),
+				Owner:     owner,
+				Exported:  inheritExported || f.visNode != nil,
+				StartLine: int(f.typeNode.StartPoint().Row) + 1,
+				EndLine:   int(f.typeNode.EndPoint().Row) + 1,
+			}, declNodeMeta{
+				modPath:       modPath,
+				node:          f.typeNode,
+				typeNode:      f.typeNode,
+				implOwnerIdx:  -1,
+				traitOwnerIdx: -1,
+			})
+			idxs = append(idxs, idx)
+			tupleIdx++
 		}
 	}
 	return idxs
@@ -712,7 +703,7 @@ func (w *declWalker) walkCalls(n *gotreesitter.Node, fnNode *gotreesitter.Node, 
 		return
 	}
 	switch n.Type(w.lang) {
-	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem, nodeImplItem:
+	case nodeModItem, nodeStructItem, nodeEnumItem, nodeTraitItem, nodeUnionItem, nodeImplItem:
 		return
 	case nodeFunctionItem:
 		// Nested fn inside a function body establishes its own enclosing function.
