@@ -2,6 +2,7 @@ package rust
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 
@@ -95,6 +96,11 @@ func (idx *resIndex) walkBodyResolve(fc *fileResolveCtx, modPath string, n *gotr
 		return idx.resolveForExpr(fc, modPath, n, scope, selfSym, bounds, resolved)
 	case nodeIndexExpr:
 		return idx.resolveIndexExpr(fc, modPath, n, scope, selfSym, bounds, resolved)
+	case nodeRangeExpr:
+		for i := 0; i < n.NamedChildCount(); i++ {
+			idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
+		}
+		return valType{ref: undeterminedRef("range expression type is not statically tracked"), isRange: true}
 	case nodeLetCondition:
 		val := n.ChildByFieldName(fieldValue, lang)
 		valVT := idx.walkBodyResolve(fc, modPath, val, scope, selfSym, bounds, resolved)
@@ -177,18 +183,100 @@ func (idx *resIndex) resolveForExpr(fc *fileResolveCtx, modPath string, n *gotre
 	return valType{}
 }
 
+var stdRangeTypes = map[string]bool{
+	"Range":            true,
+	"RangeFrom":        true,
+	"RangeTo":          true,
+	"RangeFull":        true,
+	"RangeInclusive":   true,
+	"RangeToInclusive": true,
+}
+
 func (idx *resIndex) resolveIndexExpr(fc *fileResolveCtx, modPath string, n *gotreesitter.Node, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget, resolved map[callSpan]callResultPair) valType {
 	var recvVT valType
 	if n.NamedChildCount() > 0 {
 		recvVT = idx.walkBodyResolve(fc, modPath, n.NamedChild(0), scope, selfSym, bounds, resolved)
 	}
+	var idxNode *gotreesitter.Node
+	var idxVT valType
 	for i := 1; i < n.NamedChildCount(); i++ {
-		idx.walkBodyResolve(fc, modPath, n.NamedChild(i), scope, selfSym, bounds, resolved)
+		argNode := n.NamedChild(i)
+		argVT := idx.walkBodyResolve(fc, modPath, argNode, scope, selfSym, bounds, resolved)
+		if i == 1 {
+			idxNode = argNode
+			idxVT = argVT
+		}
+	}
+	if idx.isRangeIndex(fc, recvVT, idxNode, idxVT) {
+		// Preserve collection typeNode so downstream element indexing (`slice[0]`) and
+		// slice iteration (`for x in &vec[i..]`) still recover the element type, while
+		// leaving direct slice method calls (e.g. `slice.len()`) undetermined.
+		return valType{
+			ref:        undeterminedRef("range index yields a slice"),
+			typeNode:   recvVT.typeNode,
+			nodeFile:   recvVT.nodeFile,
+			nodeMod:    recvVT.nodeMod,
+			nodeSelf:   recvVT.nodeSelf,
+			nodeScope:  recvVT.nodeScope,
+			nodeBounds: recvVT.nodeBounds,
+		}
 	}
 	if elemVT, ok := idx.elementValType(fc, recvVT, selfSym, bounds, false); ok {
 		return elemVT
 	}
 	return valType{ref: undeterminedRef("indexed element type unknown")}
+}
+
+func (idx *resIndex) isSliceableCollection(fc *fileResolveCtx, recvVT valType) bool {
+	resFC, resMod, resScope, _, tn := idx.unwrapRefAndAlias(fc, recvVT)
+	if resFC == nil || tn == nil {
+		return false
+	}
+	lang := resFC.pf.lang
+	switch tn.Type(lang) {
+	case nodeArrayType:
+		return true
+	case nodeGenericType:
+		baseName, isStd := idx.isProvenStdGenericInScope(resFC, resMod, tn.ChildByFieldName(nodeType, lang), resScope)
+		return isStd && (baseName == typeVecName || baseName == "Slice")
+	default:
+		return false
+	}
+}
+
+func (idx *resIndex) isRangeIndex(fc *fileResolveCtx, recvVT valType, idxNode *gotreesitter.Node, idxVT valType) bool {
+	if !idx.isSliceableCollection(fc, recvVT) {
+		return false
+	}
+	if idxVT.isRange {
+		return true
+	}
+	if idxNode != nil && fc != nil && fc.pf.lang != nil {
+		lang := fc.pf.lang
+		cur := idxNode
+		for step := 0; step < 8 && cur != nil; step++ {
+			switch cur.Type(lang) {
+			case nodeParenExpr:
+				if cur.NamedChildCount() == 1 {
+					cur = cur.NamedChild(0)
+					continue
+				}
+			case nodeRefExpr:
+				if val := cur.ChildByFieldName(fieldValue, lang); val != nil {
+					cur = val
+					continue
+				}
+			case nodeRangeExpr, nodeTupleExpr:
+				return true
+			}
+			break
+		}
+	}
+	if idxVT.ref.Resolution == conformance.ResolutionExternal && isStdPackage(idxVT.ref.Package) && stdRangeTypes[idxVT.ref.Name] {
+		return true
+	}
+	idxFC, _, _, _, idxTN := idx.unwrapRefAndAlias(fc, idxVT)
+	return idxFC != nil && idxTN != nil && idxTN.Type(idxFC.pf.lang) == nodeTupleType
 }
 
 func (idx *resIndex) resolveIdentValType(fc *fileResolveCtx, modPath, name string, scope *varScope, selfSym *resolvedSymbol, bounds map[string][]boundTarget) valType {
@@ -406,7 +494,7 @@ func (idx *resIndex) resolveCallExpr(fc *fileResolveCtx, modPath string, callNod
 		}
 		ref, sym := idx.lookupValueSegsInScope(fc, modPath, []string{fnName}, selfSym, bounds, scope)
 		resolved[span] = callResultPair{target: ref}
-		return idx.callReturnValType(ref, sym, fnName)
+		return idx.callReturnValType(ref, sym)
 	case nodeScopedIdentifier:
 		target, retVT := idx.resolveScopedCall(fc, modPath, fnExpr, hasFirstArg, firstArgVT, selfSym, bounds, scope)
 		resolved[span] = callResultPair{target: target}
@@ -440,8 +528,8 @@ func (idx *resIndex) resolveStdContainerMethod(fc *fileResolveCtx, modPath strin
 		}
 		pair, retVT := idx.resolveMethodCall(fc, modPath, scope, stdRecv, methodName)
 		return pair, retVT, true
-	case wrapRwLock, wrapMutex, wrapRefCell, wrapCell, "OnceCell", "OnceLock":
-		if stdWrapper == wrapRefCell && (methodName == "borrow" || methodName == "borrow_mut") && !idx.traitMethodNames[methodName] {
+	case wrapRwLock, wrapMutex, wrapRefCell, wrapCell, "OnceCell", "OnceLock", "Weak", "UnsafeCell", "MaybeUninit", wrapNonNull:
+		if stdWrapper == wrapRefCell && (methodName == methodBorrow || methodName == "borrow_mut") && !idx.traitMethodNames[methodName] {
 			if elem, ok := idx.refCellInnerValType(fc, recvVT); ok {
 				pair := callResultPair{target: externalRef(stdPkgName, stdWrapper, methodName), receiver: stdRecv.ref}
 				return pair, elem, true
@@ -573,10 +661,44 @@ func (idx *resIndex) lookupMethodOnType(fc *fileResolveCtx, modPath string, useS
 	return firstMT, firstReason, firstOK
 }
 
+var stdWrapperOrRefMethods = map[string]bool{
+	"clone": true, "clone_from": true,
+	"eq": true, "ne": true, "partial_cmp": true, "cmp": true,
+	"lt": true, "le": true, "gt": true, "ge": true,
+	"max": true, "min": true, "clamp": true,
+	"as_ref": true, "as_mut": true,
+	methodBorrow: true, "borrow_mut": true,
+	"deref": true, "deref_mut": true,
+	"into": true, "try_into": true,
+	"to_owned": true, "to_string": true,
+	"hash": true, "hash_slice": true,
+	"fmt": true, "drop": true, "into_iter": true,
+}
+
+var stdWrapperInherentMethods = map[string]map[string]bool{
+	wrapCow: {
+		"is_borrowed": true,
+		"is_owned":    true,
+		"to_mut":      true,
+		"into_owned":  true,
+	},
+	wrapPin: {
+		"as_ref":               true,
+		"as_mut":               true,
+		"set":                  true,
+		"into_ref":             true,
+		"get_ref":              true,
+		"get_mut":              true,
+		"into_inner_unchecked": true,
+		"map_unchecked":        true,
+		"map_unchecked_mut":    true,
+	},
+}
+
 func (idx *resIndex) lookupMethodOnTypeInCtx(fc *fileResolveCtx, origin *targetTree, inlineMod, effectiveMod string, useScope *varScope, tk typeKey, recv valType, methodName string, isMethodCall bool) (methodTarget, string, bool) {
 	wrapped, refDepth := idx.receiverShape(fc, recv)
 	if isMethodCall {
-		if reason := idx.blockingMethodReason(fc, origin, inlineMod, effectiveMod, useScope, tk, methodName, wrapped); reason != "" {
+		if reason := idx.blockingMethodReason(fc, origin, inlineMod, effectiveMod, useScope, tk, recv, methodName, wrapped, refDepth); reason != "" {
 			return methodTarget{}, reason, false
 		}
 	}
@@ -616,7 +738,18 @@ func (idx *resIndex) lookupMethodOnTypeInCtx(fc *fileResolveCtx, origin *targetT
 	return mt, "", true
 }
 
-func (idx *resIndex) blockingMethodReason(fc *fileResolveCtx, origin *targetTree, inlineMod, effectiveMod string, useScope *varScope, tk typeKey, methodName string, wrapped bool) string {
+func (idx *resIndex) blockingMethodReason(fc *fileResolveCtx, origin *targetTree, inlineMod, effectiveMod string, useScope *varScope, tk typeKey, recv valType, methodName string, wrapped bool, refDepth int) string {
+	if wrapped {
+		if stdWrapperOrRefMethods[methodName] {
+			return fmt.Sprintf("method %s on wrapped %s may dispatch to std wrapper impl", methodName, tk.name)
+		}
+		if stdWrapper := idx.provenStdGenericName(fc, recv); stdWrapper != "" && stdWrapperInherentMethods[stdWrapper][methodName] {
+			return fmt.Sprintf("method %s on %s<%s> may dispatch to wrapper inherent impl", methodName, stdWrapper, tk.name)
+		}
+	}
+	if refDepth >= 2 && stdWrapperOrRefMethods[methodName] {
+		return fmt.Sprintf("method %s on nested reference to %s may dispatch to reference impl", methodName, tk.name)
+	}
 	if idx.hasBlockingTraitImpl(fc, origin, inlineMod, effectiveMod, useScope, idx.filterTargetsForOrigin(origin, idx.blanketTraitImpls[methodName])) {
 		return fmt.Sprintf("method %s on %s may dispatch to an in-scope blanket trait impl", methodName, tk.name)
 	}
@@ -764,7 +897,7 @@ func (idx *resIndex) resolveScopedCall(fc *fileResolveCtx, modPath string, scope
 	full := append(append([]string(nil), segs...), calleeName)
 	fnRef, fnSym := idx.lookupSegsOrAbsolute(fc, modPath, full, leading, selfSym, bounds, scope, nsValue)
 	if fnRef.Resolution != conformance.ResolutionUndetermined {
-		return fnRef, idx.callReturnValType(fnRef, fnSym, calleeName)
+		return fnRef, idx.callReturnValType(fnRef, fnSym)
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal {
 		return idx.resolveAssocCallOnRef(fc, modPath, scope, ownerRef, nil, valType{}, calleeName)
@@ -789,7 +922,7 @@ func (idx *resIndex) resolveUnbracketedTraitCall(
 		}
 		return undeterminedRef(reason), valType{ref: undeterminedRef(reason)}
 	}
-	if tmt.selfKind == selfRecvNone {
+	if tmt.selfKind == selfRecvNone || tmt.selfKind == selfRecvArbitrary {
 		r := fmt.Sprintf("trait associated function %s::%s has unobserved concrete Self", traitSym.name, calleeName)
 		return undeterminedRef(r), valType{ref: undeterminedRef(r)}
 	}
@@ -798,13 +931,18 @@ func (idx *resIndex) resolveUnbracketedTraitCall(
 		return undeterminedRef(r), valType{ref: undeterminedRef(r)}
 	}
 	if firstArgVT.ref.Resolution == conformance.ResolutionDeclared && firstArgVT.sym != nil {
-		if firstArgVT.sym.kind == declKindInterface {
-			return declaredRef(tmt.file, tmt.owner, tmt.name), idx.methodReturnValType(tmt, traitSym)
-		}
-		wrapped, _ := idx.receiverShape(fc, firstArgVT)
+		wrapped, refDepth := idx.receiverShape(fc, firstArgVT)
 		if wrapped {
 			r := fmt.Sprintf("trait call %s::%s on wrapped receiver %s is undetermined", traitSym.name, calleeName, firstArgVT.sym.name)
 			return undeterminedRef(r), valType{ref: undeterminedRef(r)}
+		}
+		if (tmt.selfKind == selfRecvByValue && refDepth >= 1) ||
+			((tmt.selfKind == selfRecvByRef || tmt.selfKind == selfRecvByMutRef) && refDepth >= 2) {
+			r := fmt.Sprintf("trait call %s::%s on reference receiver %s may dispatch to reference impl", traitSym.name, calleeName, firstArgVT.sym.name)
+			return undeterminedRef(r), valType{ref: undeterminedRef(r)}
+		}
+		if firstArgVT.sym.kind == declKindInterface {
+			return declaredRef(tmt.file, tmt.owner, tmt.name), idx.methodReturnValType(tmt, traitSym)
 		}
 		mt, implReason, ok := idx.lookupExplicitTraitImpl(fc, modPath, firstArgVT.sym.key(), traitRef, traitSym, calleeName)
 		if ok {
@@ -985,9 +1123,26 @@ func traitTargetMatches(mt methodTarget, traitRef conformance.Reference, traitSy
 	return false
 }
 
-func isStdVariantCtor(ownerName, methodName string) bool {
-	return (ownerName == typeOptionName && methodName == ctorSome) ||
-		(ownerName == typeResultName && (methodName == ctorOk || methodName == ctorErr))
+func isStdOptionPackage(pkg string) bool {
+	return pkg == stdPkgName || pkg == corePkgName ||
+		pkg == "std::option" || pkg == "core::option" ||
+		strings.HasPrefix(pkg, "std::prelude") || strings.HasPrefix(pkg, "core::prelude")
+}
+
+func isStdResultPackage(pkg string) bool {
+	return pkg == stdPkgName || pkg == corePkgName ||
+		pkg == "std::result" || pkg == "core::result" ||
+		strings.HasPrefix(pkg, "std::prelude") || strings.HasPrefix(pkg, "core::prelude")
+}
+
+func isStdVariantCtor(pkg, ownerName, methodName string) bool {
+	if ownerName == typeOptionName && methodName == ctorSome {
+		return isStdOptionPackage(pkg)
+	}
+	if ownerName == typeResultName && (methodName == ctorOk || methodName == ctorErr) {
+		return isStdResultPackage(pkg) || pkg == "std::io" || pkg == "std::fmt" || pkg == "core::fmt"
+	}
+	return false
 }
 
 func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, scope *varScope, ownerRef conformance.Reference, ownerSym *resolvedSymbol, recvVT valType, methodName string) (conformance.Reference, valType) {
@@ -1010,7 +1165,7 @@ func (idx *resIndex) resolveAssocCallOnRef(fc *fileResolveCtx, modPath string, s
 		return undeterminedRef(fmt.Sprintf("%s::%s has no declared method in observed source", ownerRef.Name, methodName)), valType{}
 	}
 	if ownerRef.Resolution == conformance.ResolutionExternal {
-		if isStdPackage(ownerRef.Package) && isStdVariantCtor(ownerRef.Name, methodName) {
+		if isStdPackage(ownerRef.Package) && (isStdVariantCtor(ownerRef.Package, ownerRef.Name, methodName) || (stdRangeTypes[ownerRef.Name] && methodName == "new")) {
 			return externalRef(ownerRef.Package, ownerRef.Name, methodName), valType{ref: ownerRef}
 		}
 		return externalRef(ownerRef.Package, ownerRef.Name, methodName),
@@ -1043,17 +1198,26 @@ func (idx *resIndex) methodReturnValType(mt methodTarget, fallbackSelf *resolved
 	}
 }
 
-func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resolvedSymbol, fnName string) valType {
-	if fnRef.Resolution != conformance.ResolutionDeclared {
-		if fnRef.Resolution == conformance.ResolutionExternal && isStdPackage(fnRef.Package) {
-			switch fnName {
-			case ctorSome:
-				return valType{ref: externalRef(fnRef.Package, "", typeOptionName)}
-			case ctorOk, ctorErr:
-				return valType{ref: externalRef(fnRef.Package, "", typeResultName)}
-			}
-		}
+func externalCallReturnValType(fnRef conformance.Reference) valType {
+	if fnRef.Resolution != conformance.ResolutionExternal || fnRef.Owner != "" {
 		return valType{ref: undeterminedRef("external call result")}
+	}
+	switch fnRef.Name {
+	case ctorSome:
+		if isStdOptionPackage(fnRef.Package) {
+			return valType{ref: externalRef(fnRef.Package, "", typeOptionName)}
+		}
+	case ctorOk, ctorErr:
+		if isStdResultPackage(fnRef.Package) {
+			return valType{ref: externalRef(fnRef.Package, "", typeResultName)}
+		}
+	}
+	return valType{ref: undeterminedRef("external call result")}
+}
+
+func (idx *resIndex) callReturnValType(fnRef conformance.Reference, fnSym *resolvedSymbol) valType {
+	if fnRef.Resolution != conformance.ResolutionDeclared {
+		return externalCallReturnValType(fnRef)
 	}
 	if fnSym == nil {
 		return valType{}

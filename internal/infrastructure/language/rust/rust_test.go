@@ -1165,3 +1165,59 @@ pub enum E {
 		t.Errorf("crate::backend::go() must emit both conditional edges, got %+v (%+v)", backendTargets, facts["src/lib.rs"].Imports)
 	}
 }
+
+func TestConditionalReexportsDeterminismAndUnion(t *testing.T) {
+	filesContent := map[string]string{
+		"src/lib.rs": `#[cfg(feature = "alpha")]
+#[path = "facade_a.rs"]
+pub mod facade;
+
+#[cfg(not(feature = "alpha"))]
+#[path = "facade_b.rs"]
+pub mod facade;
+
+pub mod a;
+pub mod b;
+
+use crate::facade::StdThing;
+use crate::facade::target;
+
+pub fn drive() {
+    target();
+    let _: Option<StdThing> = None;
+}
+`,
+		"src/facade_a.rs": `pub use crate::a::target;
+pub use std::fs::File as StdThing;
+`,
+		"src/facade_b.rs": `pub use crate::b::target;
+pub use std::net::TcpStream as StdThing;
+`,
+		"src/a.rs": "pub fn target() {}\n",
+		"src/b.rs": "pub fn target() {}\n",
+	}
+
+	for iter := 0; iter < 16; iter++ {
+		root, files := writeFiles(t, filesContent)
+		facts := produce(t, root, files)
+		var internalTargets = map[string]bool{}
+		var stdPaths = map[string]bool{}
+		for _, imp := range facts["src/lib.rs"].Imports {
+			if imp.Path == "crate::facade::target" && imp.Class == conformance.ImportInternal {
+				internalTargets[imp.TargetFile] = true
+			}
+			if imp.Path == "crate::facade::StdThing" && imp.Class == conformance.ImportStdlib {
+				stdPaths[imp.Path] = true
+			}
+			if imp.Class == conformance.ImportStdlib && (imp.Path == "std::fs" || imp.Path == "std::net") {
+				stdPaths[imp.Path] = true
+			}
+		}
+		if !internalTargets["src/a.rs"] || !internalTargets["src/b.rs"] {
+			t.Fatalf("iter %d: crate::facade::target missed conditional re-export edge, got %+v (%+v)", iter, internalTargets, facts["src/lib.rs"].Imports)
+		}
+		if !stdPaths["std::fs"] || !stdPaths["std::net"] {
+			t.Fatalf("iter %d: crate::facade::StdThing missed conditional stdlib re-export edge, got %+v (%+v)", iter, stdPaths, facts["src/lib.rs"].Imports)
+		}
+	}
+}

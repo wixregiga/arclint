@@ -1083,7 +1083,7 @@ func collectWildcardScopes(scope *lexicalScope, firstSeg string) (wc []wildcardS
 
 var knownStdlibTopModules = map[string]bool{
 	"alloc": true, "any": true, "arch": true, "array": true, "ascii": true,
-	"borrow": true, "boxed": true, "cell": true, "char": true, "clone": true,
+	methodBorrow: true, "boxed": true, "cell": true, "char": true, "clone": true,
 	"cmp": true, "collections": true, "convert": true, "default": true, "env": true,
 	"error": true, "f32": true, "f64": true, "ffi": true, "fmt": true,
 	"fs": true, "future": true, "hash": true, "hint": true, "i8": true,

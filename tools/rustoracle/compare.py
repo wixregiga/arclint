@@ -669,25 +669,38 @@ def _matches_std_macro_alias(lines: list[str], expected_name: str, struct_name: 
     )
     def_re = re.compile(r"\bmacro_rules!\s+([A-Za-z_][A-Za-z0-9_]*)\s*([\{\(\[])")
     def_spans: list[tuple[int, int]] = []
-    macro_arms: dict[str, list[tuple[str, str]]] = {}
+    macro_defs: dict[str, list[tuple[int, list[tuple[str, str]]]]] = {}
+    has_candidate = False
     for m in def_re.finditer(stripped):
         end_idx = _balanced_delim_end(stripped, m.start(2))
         if end_idx < 0:
             continue
-        def_spans.append((m.start(), end_idx + 1))
+        def_end = end_idx + 1
+        def_spans.append((m.start(), def_end))
         arms = _parse_macro_arms(stripped[m.start(2) + 1 : end_idx])
+        macro_defs.setdefault(m.group(1), []).append((def_end, arms))
         if any(tpl_re.search(tpl) for _, tpl in arms):
-            macro_arms.setdefault(m.group(1), []).extend(arms)
-    if not macro_arms:
+            has_candidate = True
+    if not has_candidate:
         return False
 
-    for macro_name, arms in macro_arms.items():
+    for macro_name, defs in macro_defs.items():
+        if not any(tpl_re.search(tpl) for _, arms in defs for _, tpl in arms):
+            continue
         inv_re = re.compile(rf"\b{re.escape(macro_name)}!\s*([\{{\(\[])")
         for m in inv_re.finditer(stripped):
             if any(start <= m.start() < end for start, end in def_spans):
                 continue
+            active_arms: list[tuple[str, str]] | None = None
+            for def_end, arms in defs:
+                if def_end <= m.start():
+                    active_arms = arms
+                else:
+                    break
+            if not active_arms:
+                continue
             body = _balanced_delim_slice(stripped, m.start(1))
-            for pat_inner, tpl_inner in arms:
+            for pat_inner, tpl_inner in active_arms:
                 bindings = _match_macro_arm(pat_inner, body)
                 if bindings is None:
                     continue

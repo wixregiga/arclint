@@ -329,6 +329,35 @@ class EndpointPrecisionTests(unittest.TestCase):
         }
         self.assertEqual(compare.compare_query(q_wrong_plain, loc_orig, self.root, probe_reader)["status"], "disagreed")
 
+        shadow_text = (
+            "pub struct Original<T>(T);\n"
+            "pub struct Other<T>(T);\n"
+            "macro_rules! alias {\n"
+            "    ($name:ident) => {\n"
+            "        pub type $name = Original<u32>;\n"
+            "    };\n"
+            "}\n"
+            "alias!(Between);\n"
+            "macro_rules! alias {\n"
+            "    ($name:ident) => {\n"
+            "        pub type $name = Other<u32>;\n"
+            "    };\n"
+            "}\n"
+            "alias!(AfterShadow);\n"
+        )
+        shadow_reader = lambda p: shadow_text if p.resolve() == probe_path else self.reader(p)
+        for name, want_status in (("Between", "lsp_unsupported"), ("AfterShadow", "disagreed")):
+            q_shadow = {
+                "File": "src/role/role.rs", "Line": 14, "Character": 8,
+                "Method": "textDocument/typeDefinition", "Kind": "receiver",
+                "Expected": {"Resolution": "external", "File": "", "Package": "core", "Owner": "", "Name": name, "Reason": ""},
+            }
+            self.assertEqual(
+                compare.compare_query(q_shadow, loc_orig, self.root, shadow_reader)["status"],
+                want_status,
+                msg=f"shadowed macro {name}",
+            )
+
     def test_lsp_unsupported_classification_and_strict_mismatches(self) -> None:
         # Builtin, unit, slice, and tuple types with empty [] classify as lsp_unsupported.
         for res_kind, name in (("local", "()"), ("external", "bool"), ("local", "[u8]"), ("local", "(Role, RoleID)")):

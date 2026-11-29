@@ -2763,3 +2763,256 @@ pub enum E {
 		}
 	}
 }
+
+func TestAuditRoundTwoRegressions(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `#[cfg(feature = "alpha")]
+#[path = "facade_a.rs"]
+pub mod facade;
+
+#[cfg(not(feature = "alpha"))]
+#[path = "facade_b.rs"]
+pub mod facade;
+
+pub mod a;
+pub mod b;
+
+pub fn drive_reexport() {
+    crate::facade::target();
+}
+
+pub mod single {
+    #[cfg(feature = "alpha")]
+    pub fn conflict() {}
+    #[cfg(not(feature = "alpha"))]
+    pub use crate::b::target as conflict;
+}
+
+pub fn drive_conflict() {
+    crate::single::conflict();
+}
+
+use std::borrow::Cow;
+use std::cell::UnsafeCell;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
+
+pub struct Repo;
+impl Repo {
+    pub fn save(&self) {}
+}
+
+pub trait Repository {
+    fn find(&self);
+}
+
+#[derive(Clone)]
+pub struct Widget;
+impl Widget {
+    pub fn clone(&self) -> Repo { Repo }
+    pub fn eq(&self, _other: &Self) -> Repo { Repo }
+    pub fn as_ref(&self) -> Repo { Repo }
+    pub fn to_mut(&self) -> Repo { Repo }
+    pub fn get(&self) -> Repo { Repo }
+    pub fn custom(&self) -> Repo { Repo }
+}
+
+pub fn wrapper_calls(
+    arc_w: Arc<Widget>,
+    box_w: Box<Widget>,
+    _rc_w: Rc<Widget>,
+    mut pin_w: Pin<&mut Widget>,
+    mut cow_w: Cow<'_, Widget>,
+    weak_w: Weak<Widget>,
+    cell_w: UnsafeCell<Widget>,
+    single_ref: &Widget,
+    double_ref: &&Widget,
+) {
+    let _ = arc_w.clone();
+    let _ = double_ref.clone();
+    let _ = box_w.eq(&Widget);
+    let _ = pin_w.as_mut();
+    let _ = cow_w.to_mut();
+    let _ = weak_w.strong_count();
+    let _ = cell_w.get();
+    arc_w.custom().save();
+    single_ref.clone().save();
+}
+
+pub fn range_index_calls(
+    repos: Vec<Repo>,
+    dyn_repos: Vec<Box<dyn Repository>>,
+    by_range: std::collections::HashMap<std::ops::Range<usize>, Repo>,
+    idx: Option<usize>,
+) {
+    let slice_dyn = &dyn_repos[..];
+    let _ = slice_dyn.len();
+    let s2 = &repos[0..1];
+    let _ = s2.len();
+    let r = std::ops::RangeInclusive::new(0usize, 1usize);
+    let s3 = &repos[r];
+    let _ = s3.len();
+    let r2 = 0..1;
+    let s4 = &repos[r2];
+    let _ = s4.len();
+    let s5 = &repos[..];
+    s5[0].save();
+    for item in &repos[0..] {
+        item.save();
+    }
+    if let Ok(i) = idx.ok_or(()) {
+        repos[i].save();
+    }
+    by_range[&(0..1)].save();
+}
+
+pub trait T {
+    fn go(&self);
+    fn take(self);
+}
+pub struct A;
+impl T for A {
+    fn go(&self) {}
+    fn take(self) {}
+}
+impl T for &A {
+    fn go(&self) {}
+    fn take(self) {}
+}
+
+pub fn trait_ref_calls(owned: A, ref_a: &A) {
+    T::go(&owned);
+    T::go(ref_a);
+    T::go(&ref_a);
+    T::take(ref_a);
+}
+
+pub trait UnitUnwrap {
+    fn unwrap(self);
+}
+impl UnitUnwrap for () {
+    fn unwrap(self) {}
+}
+
+pub fn aliased_drop_call() {
+    use std::mem::drop as Some;
+    Some(Repo).unwrap();
+}
+`,
+		"src/facade_a.rs": "pub use crate::a::target;\n",
+		"src/facade_b.rs": "pub use crate::b::target;\n",
+		"src/a.rs":        "pub fn target() {}\n",
+		"src/b.rs":        "pub fn target() {}\n",
+	})
+	facts := produceFacts(t, root, files, rule.FactCalls, rule.FactResolvedCalls)
+	lib := facts["src/lib.rs"]
+
+	assertUndetCall := func(fnName, callee string) {
+		t.Helper()
+		c, ok := findCall(lib.Calls, "", fnName, callee)
+		if !ok {
+			t.Fatalf("%s missing %s() call", fnName, callee)
+		}
+		if c.Target.Resolution != conformance.ResolutionUndetermined || c.Target.Reason == "" {
+			t.Errorf("%s %s() Target = %+v, want ResolutionUndetermined", fnName, callee, c.Target)
+		}
+	}
+
+	// 1. Conditional multi-target re-export and conditional local-vs-reexport conflict stay undetermined.
+	assertUndetCall("drive_reexport", "target")
+	assertUndetCall("drive_conflict", "conflict")
+
+	// 2. Stdlib wrapper and nested-ref methods must not fall through to inner Widget methods.
+	for _, c := range lib.Calls {
+		if c.Enclosing != "wrapper_calls" {
+			continue
+		}
+		switch c.Callee {
+		case "eq", "as_mut", "to_mut":
+			if c.Target.Resolution != conformance.ResolutionUndetermined {
+				t.Errorf("wrapper_calls %s() Target = %+v, want ResolutionUndetermined", c.Callee, c.Target)
+			}
+		case "strong_count":
+			if c.Target.Resolution != conformance.ResolutionExternal || c.Target.Owner != "Weak" {
+				t.Errorf("wrapper_calls strong_count() Target = %+v, want External(Weak::strong_count)", c.Target)
+			}
+		case "get":
+			if c.Target.Resolution != conformance.ResolutionExternal || c.Target.Owner != "UnsafeCell" {
+				t.Errorf("wrapper_calls get() Target = %+v, want External(UnsafeCell::get)", c.Target)
+			}
+		case "custom":
+			if !c.Target.Declares("src/lib.rs", "Widget") || c.Target.Name != "custom" {
+				t.Errorf("wrapper_calls custom() Target = %+v, want Declared(Widget::custom)", c.Target)
+			}
+		case "save":
+			if !c.Target.Declares("src/lib.rs", "Repo") || c.Target.Name != "save" {
+				t.Errorf("wrapper_calls save() Target = %+v, want Declared(Repo::save)", c.Target)
+			}
+		}
+	}
+	// Verify specifically that single_ref.clone() resolved to Widget::clone while arc_w.clone() did not.
+	var clones []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "wrapper_calls" && c.Callee == "clone" {
+			clones = append(clones, c)
+		}
+	}
+	if len(clones) != 3 {
+		t.Fatalf("wrapper_calls clone count = %d, want 3: %+v", len(clones), clones)
+	}
+	if clones[0].Target.Resolution != conformance.ResolutionUndetermined ||
+		clones[1].Target.Resolution != conformance.ResolutionUndetermined ||
+		!clones[2].Target.Declares("src/lib.rs", "Widget") {
+		t.Errorf("wrapper_calls clones = %+v, want [undet, undet, Widget::clone]", clones)
+	}
+
+	// 3. Range indexing yields undetermined slice type for .len(), preserves element indexing/iteration & map indexing.
+	var saves int
+	for _, c := range lib.Calls {
+		if c.Enclosing != "range_index_calls" {
+			continue
+		}
+		switch c.Callee {
+		case "len":
+			if c.Receiver.Resolution != conformance.ResolutionUndetermined || c.Target.Resolution != conformance.ResolutionUndetermined {
+				t.Errorf("range_index_calls slice len() = %+v, want undetermined receiver and target", c)
+			}
+		case "save":
+			saves++
+			if !c.Target.Declares("src/lib.rs", "Repo") || c.Target.Name != "save" {
+				t.Errorf("range_index_calls save() Target = %+v, want Declared(Repo::save)", c.Target)
+			}
+		}
+	}
+	if saves != 4 {
+		t.Errorf("range_index_calls Repo::save count = %d, want 4", saves)
+	}
+
+	// 4. Trait-qualified T::go/T::take guard against impl T for &A.
+	var gos []conformance.Call
+	for _, c := range lib.Calls {
+		if c.Enclosing == "trait_ref_calls" && c.Callee == "go" {
+			gos = append(gos, c)
+		}
+	}
+	if len(gos) != 3 {
+		t.Fatalf("trait_ref_calls go count = %d, want 3: %+v", len(gos), gos)
+	}
+	if !gos[0].Target.Declares("src/lib.rs", "A") ||
+		!gos[1].Target.Declares("src/lib.rs", "A") ||
+		gos[2].Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("trait_ref_calls go = %+v, want [A::go, A::go, undet]", gos)
+	}
+	assertUndetCall("trait_ref_calls", "take")
+
+	// 5. Aliased std::mem::drop as Some must NOT produce Option return type.
+	cSome, ok := findCall(lib.Calls, "", "aliased_drop_call", "Some")
+	if !ok || cSome.Target.Resolution != conformance.ResolutionExternal || cSome.Target.Package != "std::mem::drop" || cSome.Target.Name != "drop" {
+		t.Errorf("aliased_drop_call Some() = %+v, want External(std::mem::drop::drop)", cSome)
+	}
+	cUnwrap, ok := findCall(lib.Calls, "", "aliased_drop_call", "unwrap")
+	if !ok || cUnwrap.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("aliased_drop_call unwrap() = %+v, want ResolutionUndetermined (must not treat std::mem::drop as Option::Some)", cUnwrap)
+	}
+}

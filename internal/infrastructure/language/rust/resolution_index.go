@@ -10,6 +10,7 @@ import (
 
 const (
 	stdPkgName        = "std"
+	corePkgName       = "core"
 	kwSelfType        = "Self"
 	unitTypeText      = "()"
 	typeOptionName    = "Option"
@@ -50,6 +51,8 @@ const (
 	nodeTryExpr       = "try_expression"
 	nodeAwaitExpr     = "await_expression"
 	nodeIndexExpr     = "index_expression"
+	nodeRangeExpr     = "range_expression"
+	nodeTupleExpr     = "tuple_expression"
 	nodeStructExpr    = "struct_expression"
 	nodeIfExpr        = "if_expression"
 	nodeWhileExpr     = "while_expression"
@@ -84,6 +87,10 @@ const (
 	wrapRefCell       = "RefCell"
 	wrapMutex         = "Mutex"
 	wrapRwLock        = "RwLock"
+	wrapPin           = "Pin"
+	wrapCow           = "Cow"
+	wrapNonNull       = "NonNull"
+	methodBorrow      = "borrow"
 )
 
 var transparentWrappers = map[string]bool{
@@ -91,7 +98,7 @@ var transparentWrappers = map[string]bool{
 	wrapRc:         true,
 	wrapArc:        true,
 	"Weak":         true,
-	"NonNull":      true,
+	wrapNonNull:    true,
 	wrapCell:       true,
 	wrapRefCell:    true,
 	"UnsafeCell":   true,
@@ -99,10 +106,10 @@ var transparentWrappers = map[string]bool{
 	wrapRwLock:     true,
 	"OnceCell":     true,
 	"OnceLock":     true,
-	"Pin":          true,
+	wrapPin:        true,
 	"ManuallyDrop": true,
 	"MaybeUninit":  true,
-	"Cow":          true,
+	wrapCow:        true,
 	typeOptionName: true,
 }
 
@@ -110,10 +117,10 @@ var derefWrappers = map[string]bool{
 	wrapBox:        true,
 	wrapRc:         true,
 	wrapArc:        true,
-	"Pin":          true,
-	"Cow":          true,
+	wrapPin:        true,
+	wrapCow:        true,
 	"ManuallyDrop": true,
-	"NonNull":      true,
+	wrapNonNull:    true,
 }
 
 var markerTraits = map[string]bool{
@@ -247,6 +254,7 @@ type valType struct {
 	nodeScope  *varScope
 	nodeBounds map[string][]boundTarget
 	refDelta   int8
+	isRange    bool
 }
 
 type boundTarget struct {

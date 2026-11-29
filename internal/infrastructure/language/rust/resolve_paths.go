@@ -507,7 +507,18 @@ func (idx *resIndex) resolveInTarget(t *targetTree, segs []string, ns lookupName
 		}
 		file := files[0]
 		if sym, ok := idx.lookupInlineSymbol(file, segs[prefixLen:], ns); ok {
-			return declaredRef(sym.file, "", sym.name), &sym
+			decl := declaredRef(sym.file, "", sym.name)
+			for rePrefix := len(segs) - 1; rePrefix >= prefixLen; rePrefix-- {
+				reMod := strings.Join(segs[:rePrefix], "::")
+				reName := segs[rePrefix]
+				if len(t.reexports[reMod][reName]) == 0 && len(t.stdlibReexports[reMod][reName]) == 0 {
+					continue
+				}
+				if reRef, reSym, handled := idx.followReexport(t, reMod, segs[rePrefix:], ns, depth); handled && !sameResolvedOutcome(decl, &sym, reRef, reSym) {
+					return undeterminedRef(fmt.Sprintf("%s in %s resolves to both local declaration and re-export", reName, reMod)), nil
+				}
+			}
+			return decl, &sym
 		}
 		for rePrefix := len(segs) - 1; rePrefix >= prefixLen; rePrefix-- {
 			reMod := strings.Join(segs[:rePrefix], "::")
@@ -530,27 +541,69 @@ func (idx *resIndex) lookupInlineSymbol(file string, tail []string, ns lookupNam
 	return sym, ok
 }
 
+type reexportMatch struct {
+	ref conformance.Reference
+	sym *resolvedSymbol
+}
+
+func appendUniqueResolvedMatch(matches []reexportMatch, ref conformance.Reference, sym *resolvedSymbol) []reexportMatch {
+	for _, existing := range matches {
+		if sameResolvedOutcome(existing.ref, existing.sym, ref, sym) {
+			return matches
+		}
+	}
+	return append(matches, reexportMatch{ref: ref, sym: sym})
+}
+
+func finalizeReexportMatches(nextIdent, modName string, matches []reexportMatch, ambiguousRef conformance.Reference, hasAmbiguous bool) (conformance.Reference, *resolvedSymbol, bool) {
+	if len(matches) > 1 || (len(matches) == 1 && hasAmbiguous) {
+		return undeterminedRef(fmt.Sprintf("re-export %s in %s maps to multiple targets", nextIdent, modName)), nil, true
+	}
+	if len(matches) == 1 {
+		return matches[0].ref, matches[0].sym, true
+	}
+	if hasAmbiguous {
+		return ambiguousRef, nil, true
+	}
+	return conformance.Reference{}, nil, false
+}
+
 func (idx *resIndex) followReexport(t *targetTree, modName string, tailSegs []string, ns lookupNamespace, depth int) (conformance.Reference, *resolvedSymbol, bool) {
 	nextIdent := tailSegs[0]
-	if target, ok := t.reexports[modName][nextIdent]; ok {
-		tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
-		if len(tail) > 0 {
-			ref, sym := idx.resolveInTarget(target.target, tail, ns, depth+1)
-			if sym != nil || ref.Resolution == conformance.ResolutionExternal {
-				return ref, sym, true
+	var matches []reexportMatch
+	var ambiguousRef conformance.Reference
+	hasAmbiguous := false
+	recordBranch := func(ref conformance.Reference, sym *resolvedSymbol) {
+		if sym != nil || ref.Resolution == conformance.ResolutionExternal {
+			matches = appendUniqueResolvedMatch(matches, ref, sym)
+		} else if ref.Resolution == conformance.ResolutionUndetermined && strings.Contains(ref.Reason, "multiple") {
+			if !hasAmbiguous {
+				ambiguousRef = ref
+				hasAmbiguous = true
 			}
 		}
 	}
-	if base, ok := t.stdlibReexports[modName][nextIdent]; ok && len(base) > 0 {
-		full := append(append([]string(nil), base...), tailSegs[1:]...)
-		return externalRef(normalizeStdlibPath(full[0], full[1:]), "", full[len(full)-1]), nil, true
+	for _, target := range t.reexports[modName][nextIdent] {
+		tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
+		if len(tail) > 0 {
+			ref, sym := idx.resolveInTarget(target.target, tail, ns, depth+1)
+			recordBranch(ref, sym)
+		}
+	}
+	for _, base := range t.stdlibReexports[modName][nextIdent] {
+		if len(base) > 0 {
+			full := append(append([]string(nil), base...), tailSegs[1:]...)
+			ref := externalRef(normalizeStdlibPath(full[0], full[1:]), "", full[len(full)-1])
+			matches = appendUniqueResolvedMatch(matches, ref, nil)
+		}
+	}
+	if ref, sym, ok := finalizeReexportMatches(nextIdent, modName, matches, ambiguousRef, hasAmbiguous); ok {
+		return ref, sym, true
 	}
 	for _, wc := range t.wildcards[modName] {
 		tail := append(append([]string(nil), wc.segments...), tailSegs...)
 		ref, sym := idx.resolveInTarget(wc.target, tail, ns, depth+1)
-		if sym != nil || ref.Resolution == conformance.ResolutionExternal {
-			return ref, sym, true
-		}
+		recordBranch(ref, sym)
 	}
 	for _, base := range t.stdlibWildcards[modName] {
 		if len(base) == 0 {
@@ -558,10 +611,11 @@ func (idx *resIndex) followReexport(t *targetTree, modName string, tailSegs []st
 		}
 		if len(base) >= 2 || isKnownStdlibTopModule(base[0], nextIdent) {
 			full := append(append([]string(nil), base...), tailSegs...)
-			return externalRef(normalizeStdlibPath(full[0], full[1:]), "", full[len(full)-1]), nil, true
+			ref := externalRef(normalizeStdlibPath(full[0], full[1:]), "", full[len(full)-1])
+			matches = appendUniqueResolvedMatch(matches, ref, nil)
 		}
 	}
-	return conformance.Reference{}, nil, false
+	return finalizeReexportMatches(nextIdent, modName, matches, ambiguousRef, hasAmbiguous)
 }
 
 func (idx *resIndex) traitInScopeInCtx(fc *fileResolveCtx, origin *targetTree, inlineMod, effectiveMod string, useScope *varScope, mt methodTarget) traitScopeState {
@@ -713,9 +767,11 @@ func (idx *resIndex) targetModReexportsTrait(t *targetTree, modName string, mt m
 		return false
 	}
 	seen[seenKey] = true
-	for _, rt := range t.reexports[modName] {
-		if idx.reexportMatchesTrait(rt, mt) {
-			return true
+	for _, list := range t.reexports[modName] {
+		for _, rt := range list {
+			if idx.reexportMatchesTrait(rt, mt) {
+				return true
+			}
 		}
 	}
 	for _, rt := range t.anonReexports[modName] {

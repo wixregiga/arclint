@@ -4,7 +4,7 @@ package rust
 // a Cargo.toml dependency entry.
 var rustStdlibRoots = map[string]bool{
 	"std":        true,
-	"core":       true,
+	corePkgName:  true,
 	"alloc":      true,
 	"proc_macro": true,
 	kwTest:       true,

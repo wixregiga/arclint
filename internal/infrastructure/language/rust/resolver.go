@@ -33,10 +33,10 @@ type targetTree struct {
 	modules         map[string][]string
 	fileBaseMods    map[string][]string
 	blockedMods     map[string]bool
-	reexports       map[string]map[string]reexportTarget
+	reexports       map[string]map[string][]reexportTarget
 	anonReexports   map[string][]reexportTarget
 	wildcards       map[string][]reexportTarget
-	stdlibReexports map[string]map[string][]string
+	stdlibReexports map[string]map[string][][]string
 	stdlibWildcards map[string][][]string
 }
 
@@ -61,12 +61,61 @@ func newTargetTree(c *crateInfo, rootFile string) *targetTree {
 		modules:         map[string][]string{},
 		fileBaseMods:    map[string][]string{},
 		blockedMods:     map[string]bool{},
-		reexports:       map[string]map[string]reexportTarget{},
+		reexports:       map[string]map[string][]reexportTarget{},
 		anonReexports:   map[string][]reexportTarget{},
 		wildcards:       map[string][]reexportTarget{},
-		stdlibReexports: map[string]map[string][]string{},
+		stdlibReexports: map[string]map[string][][]string{},
 		stdlibWildcards: map[string][][]string{},
 	}
+}
+
+func equalStrSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func appendUniqueSegs(dst [][]string, segs []string) [][]string {
+	if len(segs) == 0 {
+		return dst
+	}
+	for _, existing := range dst {
+		if equalStrSlice(existing, segs) {
+			return dst
+		}
+	}
+	return append(dst, segs)
+}
+
+func (t *targetTree) addReexport(modName, bindName string, target reexportTarget) {
+	if t == nil || bindName == "" {
+		return
+	}
+	if t.reexports[modName] == nil {
+		t.reexports[modName] = map[string][]reexportTarget{}
+	}
+	for _, existing := range t.reexports[modName][bindName] {
+		if existing.target == target.target && equalStrSlice(existing.segments, target.segments) {
+			return
+		}
+	}
+	t.reexports[modName][bindName] = append(t.reexports[modName][bindName], target)
+}
+
+func (t *targetTree) addStdlibReexport(modName, bindName string, segs []string) {
+	if t == nil || bindName == "" || len(segs) == 0 {
+		return
+	}
+	if t.stdlibReexports[modName] == nil {
+		t.stdlibReexports[modName] = map[string][][]string{}
+	}
+	t.stdlibReexports[modName][bindName] = appendUniqueSegs(t.stdlibReexports[modName][bindName], segs)
 }
 
 func (t *targetTree) addModuleFile(modPath, file string) {
@@ -672,10 +721,15 @@ func (r *resolver) resolveModFiles(c *crateInfo, parentFile string, m rawImport)
 }
 
 func (r *resolver) collectReexports(c *crateInfo) {
-	for file, pf := range r.parsed {
-		if r.fileCrate[file] != c || r.cfgTestOnlyFiles[file] {
-			continue
+	files := make([]string, 0, len(r.parsed))
+	for file := range r.parsed {
+		if r.fileCrate[file] == c && !r.cfgTestOnlyFiles[file] {
+			files = append(files, file)
 		}
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		pf := r.parsed[file]
 		ctxs := c.contextsForFile(file)
 		for _, ctx := range ctxs {
 			origin := ctx.target
@@ -712,13 +766,10 @@ func (r *resolver) collectReexports(c *crateInfo) {
 				if bindName == "" {
 					bindName = stripRawIdent(u.segments[len(u.segments)-1])
 				}
-				if origin.reexports[useMod] == nil {
-					origin.reexports[useMod] = map[string]reexportTarget{}
-				}
-				origin.reexports[useMod][bindName] = reexportTarget{
+				origin.addReexport(useMod, bindName, reexportTarget{
 					target:   target,
 					segments: resolvedSegs,
-				}
+				})
 			}
 		}
 	}
@@ -750,10 +801,7 @@ func recordStdlibReexport(c *crateInfo, origin *targetTree, useMod string, u raw
 	if bindName == "" {
 		bindName = stripRawIdent(u.segments[len(u.segments)-1])
 	}
-	if origin.stdlibReexports[useMod] == nil {
-		origin.stdlibReexports[useMod] = map[string][]string{}
-	}
-	origin.stdlibReexports[useMod][bindName] = normalizedSegments(u.segments)
+	origin.addStdlibReexport(useMod, bindName, normalizedSegments(u.segments))
 	return true
 }
 
@@ -950,7 +998,12 @@ func (r *resolver) resolveModuleTargets(t *targetTree, segs []string, depth int,
 				out = appendUniqueStr(out, resolved)
 			}
 		}
-		if len(out) > 0 && len(files) == 1 {
+		if len(out) > 0 {
+			for _, file := range files {
+				if r.fileDeclaresTail(t, file, modName, normSegs[prefixLen:]) {
+					out = appendUniqueStr(out, file)
+				}
+			}
 			return out
 		}
 		for _, file := range files {
@@ -977,7 +1030,7 @@ func (r *resolver) followModuleReexports(t *targetTree, modName string, tailSegs
 	var out []string
 	nextIdent := stripRawIdent(tailSegs[0])
 	if reexports := t.reexports[modName]; reexports != nil {
-		if target, ok := reexports[nextIdent]; ok {
+		for _, target := range reexports[nextIdent] {
 			tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
 			for _, resolved := range r.resolveModuleTargets(target.target, tail, depth+1, seen, requireSymbol) {
 				out = appendUniqueStr(out, resolved)
@@ -1002,17 +1055,18 @@ func (r *resolver) anyFileDeclaresTail(t *targetTree, files []string, modName st
 	return false
 }
 
-func (r *resolver) resolveStdlibReexport(t *targetTree, segs []string, depth int, seen map[string]bool) ([]string, bool) {
+func (r *resolver) resolveStdlibReexports(t *targetTree, segs []string, depth int, seen map[string]bool) [][]string {
 	if t == nil || t.crate == nil || depth > 16 {
-		return nil, false
+		return nil
 	}
 	normSegs := normalizedSegments(segs)
 	key := "s|" + t.crate.dir + "|" + t.rootFile + "::" + strings.Join(normSegs, "::")
 	if seen[key] {
-		return nil, false
+		return nil
 	}
 	seen[key] = true
 
+	var out [][]string
 	for prefixLen := len(normSegs); prefixLen >= 0; prefixLen-- {
 		modName := strings.Join(normSegs[:prefixLen], "::")
 		if len(t.modules[modName]) == 0 && !t.hasModScope(modName) && (prefixLen != 0 || t.rootFile == "") {
@@ -1026,37 +1080,37 @@ func (r *resolver) resolveStdlibReexport(t *targetTree, segs []string, depth int
 			}
 			nextIdent := tailSegs[0]
 			if stdMap := t.stdlibReexports[reMod]; stdMap != nil {
-				if base, ok := stdMap[nextIdent]; ok {
-					return append(append([]string(nil), base...), tailSegs[1:]...), true
+				for _, base := range stdMap[nextIdent] {
+					out = appendUniqueSegs(out, append(append([]string(nil), base...), tailSegs[1:]...))
 				}
 			}
 			files := t.modules[modName]
 			for _, wc := range t.stdlibWildcards[reMod] {
 				if len(wc) == 1 && isKnownStdlibTopModule(wc[0], nextIdent) {
-					return append(append([]string(nil), wc...), tailSegs...), true
+					out = appendUniqueSegs(out, append(append([]string(nil), wc...), tailSegs...))
 				}
 				if len(wc) >= 2 && (len(files) == 0 || !r.anyFileDeclaresTail(t, files, modName, normSegs[prefixLen:])) {
-					return append(append([]string(nil), wc...), tailSegs...), true
+					out = appendUniqueSegs(out, append(append([]string(nil), wc...), tailSegs...))
 				}
 			}
 			if reexports := t.reexports[reMod]; reexports != nil {
-				if target, ok := reexports[nextIdent]; ok {
+				for _, target := range reexports[nextIdent] {
 					tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
-					if res, ok := r.resolveStdlibReexport(target.target, tail, depth+1, seen); ok {
-						return res, true
+					for _, res := range r.resolveStdlibReexports(target.target, tail, depth+1, seen) {
+						out = appendUniqueSegs(out, res)
 					}
 				}
 			}
 			for _, wc := range t.wildcards[reMod] {
 				tail := append(append([]string(nil), wc.segments...), tailSegs...)
-				if res, ok := r.resolveStdlibReexport(wc.target, tail, depth+1, seen); ok {
-					return res, true
+				for _, res := range r.resolveStdlibReexports(wc.target, tail, depth+1, seen) {
+					out = appendUniqueSegs(out, res)
 				}
 			}
 		}
 		break
 	}
-	return nil, false
+	return out
 }
 
 func (r *resolver) lookupDep(rel, rootIdent string) (depTarget, bool) {
@@ -1253,18 +1307,25 @@ func (r *resolver) resolveWildcardQualified(c *crateInfo, origin *targetTree, re
 		for _, target := range r.resolveModuleTargets(wcTarget, probeSegs, 0, map[string]bool{}, true) {
 			out = append(out, internalImport(raw.path, raw.line, target, wcTarget.crate.dir))
 		}
-		if stdSegs, ok := r.resolveStdlibReexport(wcTarget, probeSegs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
-			out = append(out, conformance.Import{
-				Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
-				Line:  raw.line,
-				Class: conformance.ImportStdlib,
-			})
-		}
+		out = appendStdlibReexportImports(out, raw.line, r.resolveStdlibReexports(wcTarget, probeSegs, 0, map[string]bool{}))
 		if len(out) > 0 {
 			return out
 		}
 	}
 	return nil
+}
+
+func appendStdlibReexportImports(out []conformance.Import, line int, reexports [][]string) []conformance.Import {
+	for _, stdSegs := range reexports {
+		if len(stdSegs) > 0 {
+			out = append(out, conformance.Import{
+				Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
+				Line:  line,
+				Class: conformance.ImportStdlib,
+			})
+		}
+	}
+	return out
 }
 
 func (r *resolver) resolveDepImport(raw rawImport, dep depTarget) []conformance.Import {
@@ -1287,14 +1348,7 @@ func (r *resolver) resolveTargetWithStdlib(origin *targetTree, segs []string, fa
 	if len(out) == 0 {
 		out = append(out, internalImport(writtenPath, line, "", fallbackDir))
 	}
-	if stdSegs, ok := r.resolveStdlibReexport(origin, segs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
-		out = append(out, conformance.Import{
-			Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
-			Line:  line,
-			Class: conformance.ImportStdlib,
-		})
-	}
-	return out
+	return appendStdlibReexportImports(out, line, r.resolveStdlibReexports(origin, segs, 0, map[string]bool{}))
 }
 
 func (r *resolver) resolveInternalCrateImports(writtenPath string, line int, targetCrate *crateInfo, segs []string) []conformance.Import {
@@ -1307,14 +1361,7 @@ func (r *resolver) resolveInternalCrateImports(writtenPath string, line int, tar
 	for _, targetFile := range targets {
 		out = append(out, internalImport(writtenPath, line, targetFile, targetCrate.dir))
 	}
-	if stdSegs, ok := r.resolveStdlibReexport(lib, segs, 0, map[string]bool{}); ok && len(stdSegs) > 0 {
-		out = append(out, conformance.Import{
-			Path:  normalizeStdlibPath(stdSegs[0], stdSegs[1:]),
-			Line:  line,
-			Class: conformance.ImportStdlib,
-		})
-	}
-	return out
+	return appendStdlibReexportImports(out, line, r.resolveStdlibReexports(lib, segs, 0, map[string]bool{}))
 }
 
 func (r *resolver) internalCrateImport(writtenPath string, line int, targetCrate *crateInfo, segs []string) conformance.Import {
