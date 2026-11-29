@@ -157,6 +157,10 @@ func syntaxErrorMessage(root *gotreesitter.Node) string {
 	return "syntax error"
 }
 
+// lexicalScope tracks type/module namespace bindings that can shadow the
+// leading segment of a qualified `root::...` path. Rust value bindings
+// (parameters, locals, fn, const, static, const generics) live in the value
+// namespace and do not shadow qualified module paths.
 type lexicalScope struct {
 	parent *lexicalScope
 	names  map[string]bool
@@ -258,7 +262,7 @@ func (e *extractor) collectAnnotatedItems(container *gotreesitter.Node) []annota
 func (e *extractor) seedItemScope(n *gotreesitter.Node, scope *lexicalScope) {
 	switch n.Type(e.lang) {
 	case "mod_item", "struct_item", "enum_item", "trait_item",
-		"type_item", "union_item", "function_item", "const_item", "static_item":
+		"type_item", "union_item":
 		if nm := n.ChildByFieldName("name", e.lang); nm != nil {
 			scope.add(nm.Text(e.src))
 		}
@@ -318,43 +322,6 @@ func (e *extractor) visitNode(n *gotreesitter.Node, scope *lexicalScope, inlineM
 	case "declaration_list":
 		e.walkContainer(n, scope, inlineMod, inBlock)
 		return
-	case "let_declaration":
-		// Evaluate initializer before introducing the binding.
-		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, scope, inlineMod, "", inBlock)
-		}
-		if typ := n.ChildByFieldName("type", e.lang); typ != nil {
-			e.visitNode(typ, scope, inlineMod, "", inBlock)
-		}
-		if alt := n.ChildByFieldName("alternative", e.lang); alt != nil {
-			e.visitNode(alt, scope, inlineMod, "", inBlock)
-		}
-		e.seedPatternBindings(n.ChildByFieldName("pattern", e.lang), scope)
-		return
-	case "for_expression":
-		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, scope, inlineMod, "", inBlock)
-		}
-		bodyScope := newLexicalScope(scope)
-		e.seedPatternBindings(n.ChildByFieldName("pattern", e.lang), bodyScope)
-		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "", inBlock)
-		return
-	case nodeClosureExpr:
-		bodyScope := newLexicalScope(scope)
-		e.seedParamsBindings(n.ChildByFieldName("parameters", e.lang), bodyScope)
-		e.visitNode(n.ChildByFieldName("return_type", e.lang), bodyScope, inlineMod, "", inBlock)
-		e.visitNode(n.ChildByFieldName("body", e.lang), bodyScope, inlineMod, "", inBlock)
-		return
-	case "match_arm":
-		armScope := newLexicalScope(scope)
-		if pat := n.ChildByFieldName("pattern", e.lang); pat != nil {
-			e.visitNode(pat, scope, inlineMod, "", inBlock)
-			e.seedPatternBindings(pat, armScope)
-		}
-		if val := n.ChildByFieldName("value", e.lang); val != nil {
-			e.visitNode(val, armScope, inlineMod, "", inBlock)
-		}
-		return
 	case nodeScopedIdentifier, nodeScopedTypeIdentifier:
 		e.extractScopedPath(n, scope, inlineMod)
 		return
@@ -412,8 +379,6 @@ func (e *extractor) visitModItem(n *gotreesitter.Node, inlineMod []string, modPa
 func (e *extractor) visitFunctionItem(n *gotreesitter.Node, scope *lexicalScope, inlineMod []string, inBlock bool) {
 	fnScope := newLexicalScope(scope)
 	e.seedTypeParams(n.ChildByFieldName("type_parameters", e.lang), fnScope)
-	params := n.ChildByFieldName("parameters", e.lang)
-	e.seedParamsBindings(params, fnScope)
 	for i := 0; i < n.NamedChildCount(); i++ {
 		c := n.NamedChild(i)
 		switch c.Type(e.lang) {
@@ -434,59 +399,16 @@ func (e *extractor) seedTypeParams(n *gotreesitter.Node, scope *lexicalScope) {
 		switch c.Type(e.lang) {
 		case nodeTypeIdentifier:
 			scope.add(c.Text(e.src))
-		case "type_parameter", "const_parameter":
-			if nm := c.ChildByFieldName("name", e.lang); nm != nil {
+		case "type_parameter", "constrained_type_parameter", "optional_type_parameter":
+			nm := c.ChildByFieldName("name", e.lang)
+			if nm == nil {
+				nm = c.ChildByFieldName("left", e.lang)
+			}
+			if nm == nil && c.NamedChildCount() > 0 && c.NamedChild(0).Type(e.lang) == nodeTypeIdentifier {
+				nm = c.NamedChild(0)
+			}
+			if nm != nil {
 				scope.add(nm.Text(e.src))
-			} else if c.NamedChildCount() > 0 && c.NamedChild(0).Type(e.lang) == nodeTypeIdentifier {
-				scope.add(c.NamedChild(0).Text(e.src))
-			}
-		}
-	}
-}
-
-func (e *extractor) seedParamsBindings(params *gotreesitter.Node, scope *lexicalScope) {
-	if params == nil {
-		return
-	}
-	for i := 0; i < params.NamedChildCount(); i++ {
-		p := params.NamedChild(i)
-		if pat := p.ChildByFieldName("pattern", e.lang); pat != nil {
-			e.seedPatternBindings(pat, scope)
-			continue
-		}
-		if p.Type(e.lang) == "parameter" && p.NamedChildCount() > 0 {
-			e.seedPatternBindings(p.NamedChild(0), scope)
-		}
-	}
-}
-
-func (e *extractor) seedPatternBindings(n *gotreesitter.Node, scope *lexicalScope) {
-	if n == nil {
-		return
-	}
-	switch n.Type(e.lang) {
-	case nodeIdentifier:
-		scope.add(n.Text(e.src))
-	case nodeMutPattern, "ref_pattern", "reference_pattern", "tuple_pattern",
-		"slice_pattern", "or_pattern", "captured_pattern", nodeTupleStructPattern, nodeStructPattern:
-		for i := 0; i < n.NamedChildCount(); i++ {
-			c := n.NamedChild(i)
-			if n.Type(e.lang) == nodeStructPattern && c == n.ChildByFieldName("type", e.lang) {
-				continue
-			}
-			if n.Type(e.lang) == nodeTupleStructPattern && c == n.ChildByFieldName("type", e.lang) {
-				continue
-			}
-			e.seedPatternBindings(c, scope)
-		}
-	case "field_pattern":
-		if alias := n.ChildByFieldName("alias", e.lang); alias != nil {
-			e.seedPatternBindings(alias, scope)
-		} else if nm := n.ChildByFieldName("name", e.lang); nm != nil {
-			scope.add(nm.Text(e.src))
-		} else {
-			for i := 0; i < n.NamedChildCount(); i++ {
-				e.seedPatternBindings(n.NamedChild(i), scope)
 			}
 		}
 	}

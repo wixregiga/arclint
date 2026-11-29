@@ -47,6 +47,16 @@ type targetTree struct {
 	wildcards     map[string][]reexportTarget
 }
 
+func (t *targetTree) hasModScope(modName string) bool {
+	if t == nil {
+		return false
+	}
+	if _, ok := t.modules[modName]; ok {
+		return true
+	}
+	return len(t.reexports[modName]) > 0 || len(t.anonReexports[modName]) > 0 || len(t.wildcards[modName]) > 0
+}
+
 func newTargetTree(c *crateInfo, rootFile string) *targetTree {
 	return &targetTree{
 		crate:         c,
@@ -779,7 +789,7 @@ func hasModulePrefix(t *targetTree, segs []string, minLen int) bool {
 		return false
 	}
 	for l := len(segs); l >= minLen; l-- {
-		if _, ok := t.modules[strings.Join(segs[:l], "::")]; ok {
+		if t.hasModScope(strings.Join(segs[:l], "::")) {
 			return true
 		}
 	}
@@ -827,22 +837,35 @@ func (r *resolver) resolveModuleTarget(t *targetTree, segs []string, depth int, 
 		if prefixLen == len(segs) {
 			return file
 		}
-		nextIdent := segs[prefixLen]
-		if reexports := t.reexports[modName]; reexports != nil {
-			if target, ok := reexports[nextIdent]; ok {
-				tail := append(append([]string(nil), target.segments...), segs[prefixLen+1:]...)
-				if resolved := r.resolveModuleTarget(target.target, tail, depth+1, seen); resolved != "" {
-					return resolved
-				}
-			}
-		}
-		for _, wc := range t.wildcards[modName] {
-			tail := append(append([]string(nil), wc.segments...), segs[prefixLen:]...)
-			if resolved := r.resolveModuleTarget(wc.target, tail, depth+1, seen); resolved != "" {
+		for rePrefix := len(segs) - 1; rePrefix >= prefixLen; rePrefix-- {
+			reMod := strings.Join(segs[:rePrefix], "::")
+			if resolved := r.followModuleReexport(t, reMod, segs[rePrefix:], depth, seen); resolved != "" {
 				return resolved
 			}
 		}
 		return file
+	}
+	return ""
+}
+
+func (r *resolver) followModuleReexport(t *targetTree, modName string, tailSegs []string, depth int, seen map[string]bool) string {
+	if len(tailSegs) == 0 {
+		return ""
+	}
+	nextIdent := tailSegs[0]
+	if reexports := t.reexports[modName]; reexports != nil {
+		if target, ok := reexports[nextIdent]; ok {
+			tail := append(append([]string(nil), target.segments...), tailSegs[1:]...)
+			if resolved := r.resolveModuleTarget(target.target, tail, depth+1, seen); resolved != "" {
+				return resolved
+			}
+		}
+	}
+	for _, wc := range t.wildcards[modName] {
+		tail := append(append([]string(nil), wc.segments...), tailSegs...)
+		if resolved := r.resolveModuleTarget(wc.target, tail, depth+1, seen); resolved != "" {
+			return resolved
+		}
 	}
 	return ""
 }
@@ -977,7 +1000,7 @@ func (r *resolver) classify(rel string, raw rawImport) (conformance.Import, bool
 			}
 		}
 		// Or crate-root module in 2018/2021 fixture without `crate::` prefix.
-		if _, ok := origin.modules[root]; ok {
+		if hasModulePrefix(origin, segs, 1) {
 			target := r.resolveModuleTarget(origin, segs, 0, map[string]bool{})
 			return internalImport(raw.path, raw.line, target, c.dir), true
 		}

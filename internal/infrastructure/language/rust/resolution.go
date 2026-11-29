@@ -948,12 +948,15 @@ func (idx *resIndex) resolveQualifiedFromCrate(fc *fileResolveCtx, c *crateInfo,
 	if origin == nil {
 		return conformance.Reference{}, nil, false
 	}
-	// Sibling submodule relative path (Rust 2018+).
-	if _, ok := origin.modules[joinModPath(effectiveMod, first)]; ok {
-		ref, sym := idx.resolveInTarget(origin, append(splitModPath(effectiveMod), segs...), depth+1)
-		return ref, sym, true
+	// Sibling submodule or inline module re-export path (Rust 2018+).
+	if effectiveMod != "" {
+		relSub := joinSplitSegments(effectiveMod, segs)
+		if hasModulePrefix(origin, relSub, len(splitModPath(effectiveMod))+1) {
+			ref, sym := idx.resolveInTarget(origin, relSub, depth+1)
+			return ref, sym, true
+		}
 	}
-	if _, ok := origin.modules[first]; ok {
+	if hasModulePrefix(origin, segs, 1) {
 		ref, sym := idx.resolveInTarget(origin, segs, depth+1)
 		return ref, sym, true
 	}
@@ -1062,8 +1065,11 @@ func (idx *resIndex) resolveInTarget(t *targetTree, segs []string, depth int) (c
 		if sym, ok := idx.lookupInlineSymbol(file, segs[prefixLen:]); ok {
 			return declaredRef(sym.file, "", sym.name), &sym
 		}
-		if ref, sym, handled := idx.followReexport(t, modName, segs[prefixLen:], depth); handled {
-			return ref, sym
+		for rePrefix := len(segs) - 1; rePrefix >= prefixLen; rePrefix-- {
+			reMod := strings.Join(segs[:rePrefix], "::")
+			if ref, sym, handled := idx.followReexport(t, reMod, segs[rePrefix:], depth); handled {
+				return ref, sym
+			}
 		}
 		break
 	}

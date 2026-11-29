@@ -489,3 +489,97 @@ fn main() {
 		}
 	}
 }
+
+func TestValueBindingsDoNotShadowQualifiedModulePaths(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "ns_test"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1.0"
+time = "0.3"
+`,
+		"src/lib.rs": `pub mod types_still_shadow;
+pub mod values;
+`,
+		"src/values.rs": `fn std() {}
+const serde_json: i32 = 1;
+static time: i32 = 1;
+
+pub fn param(std: i32) {
+    let _ = std::fs::read_to_string("fixture");
+    let _ = std;
+}
+
+pub fn local() {
+    let std = 1;
+    let _ = std::io::Error::other("x");
+    let _ = std;
+}
+
+pub fn binders() {
+    for serde_json in 0..1 {
+        let _ = serde_json::from_str::<i32>("1");
+        let _ = serde_json;
+    }
+    let f = |std: i32| {
+        let _ = std::env::var("X");
+        let _ = std;
+    };
+    let _ = f;
+    match 1 {
+        std => {
+            let _ = std::net::TcpStream::connect("127.0.0.1:1");
+            let _ = std;
+        }
+    }
+}
+
+pub fn const_param<const std: usize>() {
+    std();
+    let _ = serde_json;
+    let _ = time;
+    let _ = std::process::Command::new("ls");
+    let _ = time::OffsetDateTime::now_utc();
+}
+`,
+		"src/types_still_shadow.rs": `pub fn mod_shadows() {
+    mod time {
+        pub fn now() {}
+    }
+    time::now();
+}
+
+pub fn type_param_shadows<serde_json: Iterator>(_: serde_json::Item) {}
+`,
+	})
+	facts := produce(t, root, files)
+
+	values := facts["src/values.rs"]
+	wantImports := map[string]conformance.ImportClass{
+		"std::fs::read_to_string": conformance.ImportStdlib,
+		"std::io":                 conformance.ImportStdlib,
+		"std::env::var":           conformance.ImportStdlib,
+		"std::net":                conformance.ImportStdlib,
+		"std::process":            conformance.ImportStdlib,
+		"serde_json":              conformance.ImportExternal,
+		"time":                    conformance.ImportExternal,
+	}
+	seen := map[string]conformance.ImportClass{}
+	for _, imp := range values.Imports {
+		seen[imp.Path] = imp.Class
+	}
+	for path, wantClass := range wantImports {
+		gotClass, ok := seen[path]
+		if !ok || gotClass != wantClass {
+			t.Errorf("src/values.rs missing or mismatched import %q: got=(%v, %s), want %s; all=%+v", path, ok, gotClass, wantClass, values.Imports)
+		}
+	}
+
+	typesShadow := facts["src/types_still_shadow.rs"]
+	if len(typesShadow.Imports) != 0 {
+		t.Errorf("src/types_still_shadow.rs Imports = %+v, want empty (mod and type_param still shadow)", typesShadow.Imports)
+	}
+}

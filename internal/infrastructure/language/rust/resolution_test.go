@@ -1409,3 +1409,112 @@ pub fn call_default_method(d: &DefaultWidget) {
 	assertSaveTarget("src/use_own_and_default.rs", "call_inherent_wins", "Safe")
 	assertSaveTarget("src/use_own_and_default.rs", "call_default_method", "Repo")
 }
+
+func TestInlineModuleReexportsResolveTypesCallsAndImports(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"src/lib.rs": `pub mod agg;
+pub mod api;
+pub mod repo;
+
+pub mod facade {
+    pub use crate::repo::Repository;
+}
+
+pub mod nested {
+    pub mod inner {
+        pub use crate::repo::Repository;
+    }
+}
+
+pub mod glob_facade {
+    pub use crate::repo::*;
+}
+
+pub mod shadowed_facade {
+    pub struct Local;
+    impl Local {
+        pub fn touch(&self) {}
+    }
+    pub use crate::repo::*;
+}
+`,
+		"src/repo.rs": `pub trait Repository {
+    fn save(&self);
+}
+
+pub struct Local;
+impl Local {
+    pub fn touch(&self) {}
+}
+`,
+		"src/api.rs": `pub mod facade {
+    pub use crate::repo::Repository;
+}
+
+pub fn call_local_facade(repo: &facade::Repository) {
+    repo.save();
+}
+`,
+		"src/agg.rs": `use crate::facade::Repository;
+
+pub fn save_via_facade(repo: &Repository) {
+    repo.save();
+}
+
+pub fn save_via_nested(repo: &crate::nested::inner::Repository) {
+    repo.save();
+}
+
+pub fn save_via_glob(repo: &crate::glob_facade::Repository) {
+    repo.save();
+}
+
+pub fn local_beats_glob(local: &crate::shadowed_facade::Local) {
+    local.touch();
+}
+`,
+	})
+	facts := produceFacts(t, root, files, rule.FactImports, rule.FactDeclarations, rule.FactCalls, rule.FactResolvedCalls)
+
+	agg := facts["src/agg.rs"]
+	var facadeImp *conformance.Import
+	for i := range agg.Imports {
+		if agg.Imports[i].Path == "crate::facade::Repository" {
+			facadeImp = &agg.Imports[i]
+			break
+		}
+	}
+	if facadeImp == nil || facadeImp.TargetFile != "src/repo.rs" {
+		t.Fatalf("use crate::facade::Repository Import = %+v, want TargetFile src/repo.rs", agg.Imports)
+	}
+
+	for _, fnName := range []string{"save_via_facade", "save_via_nested", "save_via_glob"} {
+		sv, ok := findCall(agg.Calls, "", fnName, "save")
+		if !ok {
+			t.Fatalf("%s missing save() call", fnName)
+		}
+		if !sv.Target.Declares("src/repo.rs", "Repository") || sv.Target.Name != "save" {
+			t.Errorf("%s save() Target = %+v, want src/repo.rs:Repository::save", fnName, sv.Target)
+		}
+		if !sv.Receiver.Declares("src/repo.rs", "Repository") {
+			t.Errorf("%s save() Receiver = %+v, want src/repo.rs:Repository", fnName, sv.Receiver)
+		}
+	}
+
+	touch, ok := findCall(agg.Calls, "", "local_beats_glob", "touch")
+	if !ok {
+		t.Fatal("local_beats_glob missing touch() call")
+	}
+	if !touch.Target.Declares("src/lib.rs", "Local") || touch.Target.Name != "touch" {
+		t.Errorf("local_beats_glob touch() Target = %+v, want src/lib.rs:Local::touch", touch.Target)
+	}
+
+	api := facts["src/api.rs"]
+	apiSave, ok := findCall(api.Calls, "", "call_local_facade", "save")
+	if !ok {
+		t.Fatal("call_local_facade missing save() call")
+	}
+	if !apiSave.Target.Declares("src/repo.rs", "Repository") || apiSave.Target.Name != "save" {
+		t.Errorf("call_local_facade save() Target = %+v, want src/repo.rs:Repository::save", apiSave.Target)
+	}
+}
