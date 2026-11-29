@@ -110,7 +110,7 @@ func TestCompletionListsInitPatterns(t *testing.T) {
 	}
 	// bare, then every available Pattern by its exact reference: the
 	// spelling that pins one version in extends.
-	for _, name := range []string{"bare", "arclint/vertical@0.1.0"} {
+	for _, name := range []string{"bare", "arclint/hexagonal@0.1.0-beta.3", "arclint/vertical@0.1.0"} {
 		if !containsLine(stdout, name) {
 			t.Errorf("--pattern completion misses %q\n%s", name, stdout)
 		}
@@ -118,6 +118,98 @@ func TestCompletionListsInitPatterns(t *testing.T) {
 	if !containsLine(stdout, ":4") {
 		t.Errorf("--pattern completion misses the NoFileComp directive\n%s", stdout)
 	}
+}
+
+func TestCompletionListsPatternSubcommandsAndRustProject(t *testing.T) {
+	t.Run("patterns subcommands and languages", func(t *testing.T) {
+		root := t.TempDir()
+		for _, sub := range []string{"install", "vendor", "export"} {
+			stdout, stderr, code := runBin(t, root, os.Environ(), "__complete", "patterns", sub, "")
+			if code != 0 {
+				t.Fatalf("__complete patterns %s: exit %d\nstderr: %s", sub, code, stderr)
+			}
+			for _, want := range []string{"arclint/hexagonal@0.1.0-beta.3", "arclint/vertical@0.1.0"} {
+				if !containsLine(stdout, want) {
+					t.Errorf("__complete patterns %s misses %q\n%s", sub, want, stdout)
+				}
+			}
+			if !containsLine(stdout, ":4") {
+				t.Errorf("__complete patterns %s misses :4\n%s", sub, stdout)
+			}
+		}
+
+		for _, tc := range []struct {
+			toComplete string
+			wantPrefix string
+		}{
+			{wantPrefix: ""},
+			{toComplete: "go,", wantPrefix: "go,"},
+		} {
+			stdout, stderr, code := runBin(t, root, os.Environ(), "__complete", "patterns", "install", "--languages", tc.toComplete)
+			if code != 0 {
+				t.Fatalf("__complete patterns install --languages %q: exit %d\nstderr: %s", tc.toComplete, code, stderr)
+			}
+			for _, language := range []string{"go", "ts", "py", "rs"} {
+				if want := tc.wantPrefix + language; !containsLine(stdout, want) {
+					t.Errorf("patterns install --languages completion misses %q\n%s", want, stdout)
+				}
+			}
+			if !containsLine(stdout, ":4") {
+				t.Errorf("patterns install --languages completion misses :4\n%s", stdout)
+			}
+		}
+	})
+
+	t.Run("rust project rules zones and domain", func(t *testing.T) {
+		root := t.TempDir()
+		write(t, root, "Cargo.toml", "[package]\nname = \"ordering\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+		write(t, root, "src/lib.rs", "pub struct Order;\n")
+		write(t, root, "rules.arclint.yaml", `runtime: [rs]
+zones:
+  domain: src/**
+rules:
+  domain/stdlib-only:
+    on: domain
+    imports:
+      internal: []
+      external: forbid
+`)
+		write(t, root, "domain.arclint.yaml", `version: 1
+project: ordering
+contexts:
+  ordering:
+    definition: Taking orders.
+    aggregates:
+      Order:
+        definition: A customer's request.
+        identity: OrderID
+        invariants:
+          has-total: An Order carries a total.
+`)
+
+		for _, tc := range []struct {
+			name string
+			args []string
+			want []string
+		}{
+			{"rules", []string{"__complete", "rules", ""}, []string{"domain/stdlib-only"}},
+			{"context zone", []string{"__complete", "context", "--zone", ""}, []string{"domain"}},
+			{"domain show", []string{"__complete", "domain", "show", ""}, []string{"Order", "ordering"}},
+		} {
+			stdout, stderr, code := runBin(t, root, os.Environ(), tc.args...)
+			if code != 0 {
+				t.Fatalf("%s: exit %d\nstderr: %s", tc.name, code, stderr)
+			}
+			for _, want := range tc.want {
+				if !containsLine(stdout, want) {
+					t.Errorf("%s misses %q\n%s", tc.name, want, stdout)
+				}
+			}
+			if !containsLine(stdout, ":4") {
+				t.Errorf("%s misses :4\n%s", tc.name, stdout)
+			}
+		}
+	})
 }
 
 // TestCompletionDegradesWithoutRuleset pins the contract: with no
