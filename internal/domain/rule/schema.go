@@ -303,7 +303,7 @@ func schemaDocument() map[string]any {
 			"scan":    scanSchema(),
 			"extends": extendsSchema(),
 			"zones": map[string]any{
-				"description":          "Declared Zones keyed by name. In a repository ruleset a Zone is a glob, a list of globs, or an object with paths and description. In a Pattern file a Zone is its description, or an object with description and the paths it suggests for the Binding.",
+				"description":          "Declared Zones keyed by name. In a repository ruleset a Zone is a glob, a list of globs, or an object with paths, optional description, and optional context. In a Pattern file a Zone is its description, or an object with description and the paths it suggests for the Binding.",
 				"type":                 "object",
 				"propertyNames":        schemaRef("zoneName"),
 				"additionalProperties": schemaRef("zone"),
@@ -336,7 +336,7 @@ func schemaDocument() map[string]any {
 			"description": "A repository ruleset: every Zone carries paths, directly or through a Binding.",
 			"properties": map[string]any{
 				"zones": map[string]any{
-					"description":          "Declared Zones keyed by name, each a glob, a list of globs, or an object with paths and description.",
+					"description":          "Declared Zones keyed by name, each a glob, a list of globs, or an object with paths, optional description, and optional context.",
 					"type":                 "object",
 					"propertyNames":        schemaRef("zoneName"),
 					"additionalProperties": schemaRef("repositoryZone"),
@@ -358,6 +358,7 @@ func defDescriptions() map[string]string {
 	descs := map[string]string{
 		"ruleID":                  "Explicit stable Rule ID: LOCAL for a repository Rule, or NAMESPACE/NAME:LOCAL for a Rule an extended Pattern distributes. LOCAL uses a-z 0-9 . _ - /, never starting with . / - and never ending with . or /. Inside a Pattern file the Rule ID is local; the loader qualifies it with the Pattern's namespace/name, so two Patterns may distribute the same local identity.",
 		"zoneName":                "Zone name: lowercase letters, digits, underscore, and hyphen.",
+		"contextName":             "Bounded context name from the project's domain recording: lowercase, starting with a letter, then letters, digits, underscore, and hyphen.",
 		"protectedZone":           "The one declared Zone the Rule protects.",
 		"patternReference":        "Exact reference to one published Pattern version: namespace/name@version.",
 		"severity":                "Gate importance of a Violation.",
@@ -378,7 +379,7 @@ func defDescriptions() map[string]string {
 		"judgedZonesOrRepository": "The declared Zone or Zones the Rule judges: one Zone name or a non-empty list. Absent means the whole repository.",
 		"excludedZones":           "Zones the Rule no longer judges: one Zone name or a non-empty list.",
 		"zone":                    "One Zone: a glob, a list of globs, or an object in a repository ruleset; a description or an object in a Pattern file.",
-		"repositoryZone":          "One repository Zone: its paths as a glob or a list of globs, or an object with paths and an optional description.",
+		"repositoryZone":          "One repository Zone: its paths as a glob or a list of globs, or an object with paths, optional description, and optional bounded context affiliation.",
 		"patternZone":             "One Pattern Zone: its description, or an object with the description and the paths the Pattern suggests for the Binding. A Pattern never owns paths.",
 		"rule":                    "One Rule carrying exactly one constraint key (" + strings.Join(ConstraintKeys(), ", ") + "), or an Override carrying none.",
 		"override":                "An Override of a distributed or built-in Rule, keyed by that Rule's ID. It carries no constraint or rationale: it disables the Rule with a reason, changes its severity or an Extension Rule's time limit, excludes subjects, or suppresses findings. To change what a Pattern Rule asserts, disable it and add a local Rule under a new ID.",
@@ -410,6 +411,11 @@ func schemaDefs() map[string]any {
 			"description": defDescription("zoneName"),
 			"type":        "string",
 			"pattern":     zoneNameJSONPattern,
+		},
+		"contextName": map[string]any{
+			"description": defDescription("contextName"),
+			"type":        "string",
+			"pattern":     vocab.ContextNamePattern,
 		},
 		"protectedZone": map[string]any{
 			"description": defDescription("protectedZone"),
@@ -668,9 +674,10 @@ func zoneSchema() map[string]any {
 		"oneOf": []any{
 			map[string]any{"description": "A Zone's one glob in a repository ruleset, or its description in a Pattern file.", "type": "string", "minLength": 1},
 			map[string]any{"description": "A Zone's globs in a repository ruleset.", "type": "array", "minItems": 1, "uniqueItems": true, "items": schemaRef("glob")},
-			strictObjectSchema("A Zone object: paths and description in a repository ruleset; description and suggested paths in a Pattern file.", map[string]any{
+			strictObjectSchema("A Zone object: paths, description, and optional context in a repository ruleset; description and suggested paths in a Pattern file.", map[string]any{
 				"paths":       schemaRef("zonePaths"),
 				"description": map[string]any{"description": "Authoring description of the Zone.", "type": "string"},
+				"context":     schemaRef("contextName"),
 			}),
 		},
 	}
@@ -682,9 +689,10 @@ func repositoryZoneSchema() map[string]any {
 		"oneOf": []any{
 			schemaRef("glob"),
 			map[string]any{"description": "The Zone's globs.", "type": "array", "minItems": 1, "uniqueItems": true, "items": schemaRef("glob")},
-			strictObjectSchema("The Zone's paths and an optional description.", map[string]any{
+			strictObjectSchema("The Zone's paths, optional description, and optional bounded context affiliation.", map[string]any{
 				"paths":       schemaRef("zonePaths"),
 				"description": map[string]any{"description": "Authoring description of the Zone.", "type": "string"},
+				"context":     schemaRef("contextName"),
 			}, "paths"),
 		},
 	}

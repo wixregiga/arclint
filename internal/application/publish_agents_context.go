@@ -353,7 +353,11 @@ func writeZoneRules(b *strings.Builder, cfg rule.Configured) {
 		if p.Description != "" {
 			line += ": " + p.Description
 		}
-		b.WriteString(line + " (paths " + strings.Join(p.Paths, " ") + ")\n")
+		meta := "paths " + strings.Join(p.Paths, " ")
+		if p.Context != "" {
+			meta = "context " + p.Context + "; " + meta
+		}
+		b.WriteString(line + " (" + meta + ")\n")
 		if imports := importsLine(p); imports != "" {
 			b.WriteString("  - " + imports + "\n")
 		}

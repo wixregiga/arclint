@@ -508,6 +508,7 @@ type kindInUseJSON struct {
 type zonePolicyJSON struct {
 	Name               string   `json:"Name"`
 	Description        string   `json:"Description"`
+	Context            string   `json:"context,omitempty"`
 	Paths              []string `json:"Paths"`
 	Internal           []string `json:"Internal"`
 	InternalRestricted bool     `json:"InternalRestricted"`
@@ -636,14 +637,15 @@ type domainRelationKnowJSON struct {
 }
 
 type domainContextKnowJSON struct {
-	Name           string                        `json:"name"`
-	Aggregates     []domainAggregateKnowJSON     `json:"aggregates,omitempty"`
-	ValueObjects   []string                      `json:"valueObjects,omitempty"`
-	Invariants     []domainInvariantKnowJSON     `json:"invariants,omitempty"`
-	Assertions     []domainAssertionKnowJSON     `json:"assertions,omitempty"`
-	Specifications []domainSpecificationKnowJSON `json:"specifications,omitempty"`
-	Events         []string                      `json:"events,omitempty"`
-	Services       []string                      `json:"services,omitempty"`
+	Name            string                        `json:"name"`
+	AffiliatedZones []string                      `json:"affiliatedZones,omitempty"`
+	Aggregates      []domainAggregateKnowJSON     `json:"aggregates,omitempty"`
+	ValueObjects    []string                      `json:"valueObjects,omitempty"`
+	Invariants      []domainInvariantKnowJSON     `json:"invariants,omitempty"`
+	Assertions      []domainAssertionKnowJSON     `json:"assertions,omitempty"`
+	Specifications  []domainSpecificationKnowJSON `json:"specifications,omitempty"`
+	Events          []string                      `json:"events,omitempty"`
+	Services        []string                      `json:"services,omitempty"`
 }
 
 func contextDoc(c application.ArchitecturalContext) contextJSON {
@@ -658,6 +660,7 @@ func contextDoc(c application.ArchitecturalContext) contextJSON {
 		doc.Zones = append(doc.Zones, zonePolicyJSON{
 			Name:               m.Name,
 			Description:        m.Description,
+			Context:            m.Context,
 			Paths:              append([]string(nil), m.Paths...),
 			Internal:           append([]string(nil), m.Internal...),
 			InternalRestricted: m.InternalRestricted,
@@ -710,10 +713,11 @@ func domainKnowledgeDoc(d *application.DomainKnowledge) *domainKnowledgeJSON {
 	}
 	for _, ctx := range d.Contexts {
 		entry := domainContextKnowJSON{
-			Name:         ctx.Name,
-			ValueObjects: append([]string(nil), ctx.ValueObjects...),
-			Events:       append([]string(nil), ctx.Events...),
-			Services:     append([]string(nil), ctx.Services...),
+			Name:            ctx.Name,
+			AffiliatedZones: append([]string(nil), ctx.AffiliatedZones...),
+			ValueObjects:    append([]string(nil), ctx.ValueObjects...),
+			Events:          append([]string(nil), ctx.Events...),
+			Services:        append([]string(nil), ctx.Services...),
 		}
 		for _, a := range ctx.Aggregates {
 			entry.Aggregates = append(entry.Aggregates, domainAggregateKnowJSON{

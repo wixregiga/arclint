@@ -947,3 +947,61 @@ func TestJSONMapServeKeys(t *testing.T) {
 		t.Fatalf("doc = %v", doc)
 	}
 }
+
+func TestJSONContextIncludesZoneContextAffiliatedAndTerrain(t *testing.T) {
+	ctx := application.ArchitecturalContext{
+		Scope: "skill/app/install.go",
+		Zones: []application.ZonePolicy{
+			{Name: "skill_app", Context: "skill", Paths: []string{"skill/app/**"}, External: "allow", Stdlib: "allow"},
+			{Name: "shared", Paths: []string{"shared/**"}, External: "allow", Stdlib: "allow"},
+		},
+		Domain: &application.DomainKnowledge{
+			Source: "domain.arclint.yaml",
+			Counts: vocab.Counts{Contexts: 1},
+			Scoped: true,
+			Shown:  vocab.Counts{Contexts: 1},
+			Contexts: []application.DomainContextKnowledge{
+				{Name: "skill", AffiliatedZones: []string{"skill_app"}},
+			},
+		},
+		Dependencies: &application.ObservedDependencies{
+			Files: []application.DependencyFile{},
+			Edges: []application.DependencyImport{},
+			Terrain: []application.RuntimeTerrain{{
+				Runtime: "go", SourceFiles: 2, FilesWithImports: 2, Complete: true,
+				Contexts: []application.ContextFootprint{{
+					Context: "skill", Zones: []string{"skill_app"}, DirectoryRoots: []string{"skill/app"}, FileCount: 1,
+				}},
+				Unattributed: application.UnattributedTerrain{
+					Zones: []string{"shared"}, DirectoryRoots: []string{"shared"}, FileCount: 1,
+				},
+				ZoneConsumers: []application.ZoneConsumers{{
+					Zone: "shared", Consumers: []string{"skill_app"},
+				}},
+			}},
+		},
+	}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.ContextReport{Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	zones := doc["Zones"].([]any)
+	if zones[0].(map[string]any)["context"] != "skill" {
+		t.Fatalf("zone context missing: %v", zones[0])
+	}
+	if _, has := zones[1].(map[string]any)["context"]; has {
+		t.Fatalf("unaffiliated zone must omit context: %v", zones[1])
+	}
+	domCtx := doc["domain"].(map[string]any)["contexts"].([]any)[0].(map[string]any)
+	if az := domCtx["affiliatedZones"].([]any); len(az) != 1 || az[0] != "skill_app" {
+		t.Fatalf("affiliatedZones = %v", domCtx)
+	}
+	terrain := doc["dependencies"].(map[string]any)["terrain"].([]any)[0].(map[string]any)
+	if terrain["runtime"] != "go" || terrain["contexts"].([]any)[0].(map[string]any)["context"] != "skill" {
+		t.Fatalf("terrain = %v", terrain)
+	}
+}

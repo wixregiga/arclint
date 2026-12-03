@@ -2,9 +2,14 @@ package application
 
 import (
 	"fmt"
+	"path"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/wixregiga/arclint/internal/domain/conformance"
 	"github.com/wixregiga/arclint/internal/domain/rule"
+	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
 // ObservedDependencies projects native import facts, not declared permissions or
@@ -15,6 +20,44 @@ type ObservedDependencies struct {
 	Coverage    DependencyCoverage     `json:"coverage"`
 	Diagnostics []DependencyDiagnostic `json:"diagnostics"`
 	Limitations []string               `json:"limitations"`
+	Terrain     []RuntimeTerrain       `json:"terrain,omitempty"`
+}
+
+// RuntimeTerrain summarizes the observed context footprints and zone
+// consumers within a single configured source runtime.
+type RuntimeTerrain struct {
+	Runtime          string              `json:"runtime"`
+	SourceFiles      int                 `json:"sourceFiles"`
+	FilesWithImports int                 `json:"filesWithImports"`
+	Complete         bool                `json:"complete"`
+	Contexts         []ContextFootprint  `json:"contexts"`
+	Unattributed     UnattributedTerrain `json:"unattributed"`
+	ZoneConsumers    []ZoneConsumers     `json:"zoneConsumers"`
+}
+
+// ContextFootprint records the active zones and distinct directory roots
+// occupied by files affiliated with one bounded context in a runtime.
+type ContextFootprint struct {
+	Context        string   `json:"context"`
+	Zones          []string `json:"zones"`
+	DirectoryRoots []string `json:"directoryRoots"`
+	FileCount      int      `json:"fileCount"`
+}
+
+// UnattributedTerrain records active zones without context affiliation
+// and observed source files belonging to no context-affiliated zone.
+type UnattributedTerrain struct {
+	Zones          []string `json:"zones"`
+	DirectoryRoots []string `json:"directoryRoots"`
+	FileCount      int      `json:"fileCount"`
+}
+
+// ZoneConsumers lists the distinct zones observed importing a zone in
+// one runtime as a neutral factual set.
+type ZoneConsumers struct {
+	Zone      string   `json:"zone"`
+	Context   string   `json:"context,omitempty"`
+	Consumers []string `json:"consumers"`
 }
 
 // DependencyFile describes one observed file and every declared Zone containing it.
@@ -56,7 +99,7 @@ type DependencyDiagnostic struct {
 	Message string `json:"message"`
 }
 
-func dependenciesOf(facts conformance.Facts, cfg rule.Configured) *ObservedDependencies {
+func dependenciesOf(facts conformance.Facts, cfg rule.Configured, lang vocab.UbiquitousLanguage) *ObservedDependencies {
 	d := &ObservedDependencies{
 		Files: []DependencyFile{}, Edges: []DependencyImport{}, Diagnostics: []DependencyDiagnostic{},
 		Coverage: DependencyCoverage{Scope: "repository", Languages: []string{}, Complete: true},
@@ -126,7 +169,207 @@ func dependenciesOf(facts conformance.Facts, cfg rule.Configured) *ObservedDepen
 			d.Edges = append(d.Edges, edge)
 		}
 	}
+	d.Terrain = terrainOf(d, cfg, lang)
 	return d
+}
+
+// terrainOf computes per-runtime context footprints and neutral observed
+// zone consumers from declared zones and observed files/edges.
+func terrainOf(d *ObservedDependencies, cfg rule.Configured, lang vocab.UbiquitousLanguage) []RuntimeTerrain {
+	if len(cfg.Languages) == 0 {
+		return nil
+	}
+	zoneCtx := effectiveZoneContexts(cfg.Zones, lang)
+	out := make([]RuntimeTerrain, 0, len(cfg.Languages))
+	for _, rt := range cfg.Languages {
+		out = append(out, runtimeTerrainOf(d, string(rt), zoneCtx))
+	}
+	return out
+}
+
+func effectiveZoneContexts(zones []rule.Zone, lang vocab.UbiquitousLanguage) map[string]string {
+	out := make(map[string]string, len(zones))
+	zoneExists := make(map[string]bool, len(zones))
+	for _, z := range zones {
+		name := string(z.Name())
+		zoneExists[name] = true
+		if z.Context() != "" {
+			out[name] = z.Context()
+		}
+	}
+
+	exactResolved := make(map[string]bool, len(lang.Contexts))
+	for _, ctx := range lang.Contexts {
+		if zoneExists[ctx.Name] {
+			exactResolved[ctx.Name] = true
+			if out[ctx.Name] == "" {
+				out[ctx.Name] = ctx.Name
+			}
+		}
+	}
+
+	var unattributed []rule.ZoneName
+	for _, z := range zones {
+		if out[string(z.Name())] == "" {
+			unattributed = append(unattributed, z.Name())
+		}
+	}
+
+	flatClaims := map[string][]string{}
+	for _, ctx := range lang.Contexts {
+		if exactResolved[ctx.Name] {
+			continue
+		}
+		matched := conformance.ZonesNamedFor(ctx.Name, unattributed)
+		if len(matched) == 1 {
+			z := string(matched[0])
+			flatClaims[z] = append(flatClaims[z], ctx.Name)
+		}
+	}
+	for z, claims := range flatClaims {
+		if len(claims) == 1 {
+			out[z] = claims[0]
+		}
+	}
+	return out
+}
+
+func runtimeTerrainOf(d *ObservedDependencies, runtime string, zoneCtx map[string]string) RuntimeTerrain {
+	rt := RuntimeTerrain{
+		Runtime:       runtime,
+		Complete:      true,
+		Contexts:      []ContextFootprint{},
+		ZoneConsumers: []ZoneConsumers{},
+	}
+	fileSet := map[string]bool{}
+	activeZones := map[string]bool{}
+	ctxZones := map[string]map[string]bool{}
+	ctxFiles := map[string]map[string]bool{}
+	unattrZones := map[string]bool{}
+	unattrFiles := map[string]bool{}
+
+	for _, f := range d.Files {
+		if f.Language != runtime {
+			continue
+		}
+		rt.SourceFiles++
+		fileSet[f.Path] = true
+		if f.ImportsAvailable {
+			rt.FilesWithImports++
+		} else {
+			rt.Complete = false
+		}
+		affiliated := false
+		for _, z := range f.Zones {
+			activeZones[z] = true
+			ctx := zoneCtx[z]
+			if ctx == "" {
+				unattrZones[z] = true
+				continue
+			}
+			affiliated = true
+			if ctxZones[ctx] == nil {
+				ctxZones[ctx] = map[string]bool{}
+				ctxFiles[ctx] = map[string]bool{}
+			}
+			ctxZones[ctx][z] = true
+			ctxFiles[ctx][f.Path] = true
+		}
+		if !affiliated {
+			unattrFiles[f.Path] = true
+		}
+	}
+	for _, diag := range d.Diagnostics {
+		if diag.Code == "NO_LANGUAGES" || (diag.Path != "" && fileSet[diag.Path]) {
+			rt.Complete = false
+			break
+		}
+	}
+
+	ctxNames := sortedKeys(ctxZones)
+	for _, ctx := range ctxNames {
+		files := sortedKeys(ctxFiles[ctx])
+		rt.Contexts = append(rt.Contexts, ContextFootprint{
+			Context:        ctx,
+			Zones:          sortedKeys(ctxZones[ctx]),
+			DirectoryRoots: directoryRoots(files),
+			FileCount:      len(files),
+		})
+	}
+	unattrFileList := sortedKeys(unattrFiles)
+	rt.Unattributed = UnattributedTerrain{
+		Zones:          sortedKeys(unattrZones),
+		DirectoryRoots: directoryRoots(unattrFileList),
+		FileCount:      len(unattrFileList),
+	}
+
+	consumers := collectZoneConsumers(d.Edges, fileSet, activeZones)
+	for _, z := range sortedKeys(activeZones) {
+		rt.ZoneConsumers = append(rt.ZoneConsumers, ZoneConsumers{
+			Zone:      z,
+			Context:   zoneCtx[z],
+			Consumers: sortedKeys(consumers[z]),
+		})
+	}
+	return rt
+}
+
+func collectZoneConsumers(edges []DependencyImport, fileSet, activeZones map[string]bool) map[string]map[string]bool {
+	consumers := map[string]map[string]bool{}
+	for _, e := range edges {
+		if !fileSet[e.SourcePath] || e.Classification != conformance.ImportInternal || !e.TargetObserved {
+			continue
+		}
+		for _, tz := range e.TargetZones {
+			if !activeZones[tz] || slices.Contains(e.SourceZones, tz) {
+				continue
+			}
+			for _, sz := range e.SourceZones {
+				if sz == tz || slices.Contains(e.TargetZones, sz) {
+					continue
+				}
+				if consumers[tz] == nil {
+					consumers[tz] = map[string]bool{}
+				}
+				consumers[tz][sz] = true
+			}
+		}
+	}
+	return consumers
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func directoryRoots(paths []string) []string {
+	if len(paths) == 0 {
+		return []string{}
+	}
+	dirs := map[string]bool{}
+	for _, p := range paths {
+		dirs[path.Dir(p)] = true
+	}
+	sorted := sortedKeys(dirs)
+	out := make([]string, 0, len(sorted))
+	for _, d := range sorted {
+		covered := false
+		for _, parent := range out {
+			if parent != "." && strings.HasPrefix(d, parent+"/") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // This is a wire conversion only; membership is resolved by conformance.Facts.

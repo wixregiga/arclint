@@ -221,6 +221,12 @@ rules: {}
 		{"zone as a glob", "zones:\n  core: core/**\n", true},
 		{"zone as a glob list", "zones:\n  core: [\"core/**\", \"pkg/core/**\"]\n", true},
 		{"zone as an object", "zones:\n  core:\n    paths: core/**\n    description: \"The core.\"\n", true},
+		{"zone object with context", "zones:\n  app:\n    paths: app/**\n    description: \"App layer.\"\n    context: core\n", true},
+		{"zone object with paths and context", "zones:\n  app:\n    paths: [\"app/**\"]\n    context: core_domain-1\n", true},
+		{"zone object with empty context", "zones:\n  app:\n    paths: app/**\n    context: \"\"\n", false},
+		{"zone object with uppercase context", "zones:\n  app:\n    paths: app/**\n    context: Core\n", false},
+		{"zone object with digit-leading context", "zones:\n  app:\n    paths: app/**\n    context: 1core\n", false},
+		{"zone object with non-string context", "zones:\n  app:\n    paths: app/**\n    context: [core]\n", false},
 		{"zone object with a paths list", "zones:\n  core:\n    paths: [\"core/**\"]\n", true},
 		{"zone object without paths", "zones:\n  core:\n    description: \"The core.\"\n", false},
 		{"zone object with an unknown key", "zones:\n  core:\n    paths: core/**\n    globs: [\"core/**\"]\n", false},
@@ -830,6 +836,17 @@ rules:
 		{"pattern file zone with a blank description", header + `
 zones:
   core: " "
+rules:
+  core/stdlib-only:
+    on: core
+    imports:
+      internal: []
+`, false},
+		{"pattern file zone with context", header + `
+zones:
+  core:
+    description: "The domain core."
+    context: core
 rules:
   core/stdlib-only:
     on: core

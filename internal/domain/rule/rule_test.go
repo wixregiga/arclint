@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/domain/rule"
+	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
 func mustZoneScope(t *testing.T, names ...string) rule.Scope {
@@ -734,5 +735,83 @@ func TestRuleTestCompare(t *testing.T) {
 	}
 	if len(cmp.Unexpected) != 1 || cmp.Unexpected[0].Path != "a/y.go" {
 		t.Errorf("unexpected = %v", cmp.Unexpected)
+	}
+}
+
+func TestZoneContextAffiliationAndValidation(t *testing.T) {
+	glob, err := rule.NewGlob("internal/skill/app/**")
+	if err != nil {
+		t.Fatalf("NewGlob: %v", err)
+	}
+	z, err := rule.NewZone("skill_app", "application layer", []rule.Glob{glob})
+	if err != nil {
+		t.Fatalf("NewZone: %v", err)
+	}
+	if z.Context() != "" {
+		t.Fatalf("default Context() = %q, want empty", z.Context())
+	}
+	for _, bad := range []string{"", "Skill", "1bad", "skill/app", " skill"} {
+		if _, err := z.WithContext(bad); err == nil {
+			t.Errorf("WithContext(%q): expected error", bad)
+		}
+	}
+	affiliated, err := z.WithContext("skill")
+	if err != nil {
+		t.Fatalf("WithContext(skill): %v", err)
+	}
+	if affiliated.Context() != "skill" || z.Context() != "" {
+		t.Fatalf("WithContext mutated receiver or lost context: got %q, orig %q", affiliated.Context(), z.Context())
+	}
+	// When no domain recording is present, context affiliation is not rejected.
+	if err := affiliated.ValidateContext(vocab.UbiquitousLanguage{}); err != nil {
+		t.Errorf("ValidateContext on empty language = %v, want nil", err)
+	}
+	// An initialized domain recording with no contexts rejects unknown context ids.
+	emptyLang, err := vocab.NewUbiquitousLanguage("proj", "", nil, nil)
+	if err != nil {
+		t.Fatalf("NewUbiquitousLanguage: %v", err)
+	}
+	if err := affiliated.ValidateContext(emptyLang); err == nil || !strings.Contains(err.Error(), "none recorded yet") {
+		t.Errorf("ValidateContext on initialized recording without contexts = %v", err)
+	}
+	lang, err := vocab.NewUbiquitousLanguage("proj", "", []vocab.BoundedContext{
+		{Name: "skill", Definition: "Skills."},
+		{Name: "catalog", Definition: "Catalog."},
+		{Name: "order-line", Definition: "Order lines."},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewUbiquitousLanguage: %v", err)
+	}
+	if err := affiliated.ValidateContext(lang); err != nil {
+		t.Errorf("ValidateContext(skill) = %v, want nil", err)
+	}
+	badCtx, err := z.WithContext("ghost")
+	if err != nil {
+		t.Fatalf("WithContext(ghost): %v", err)
+	}
+	if err := badCtx.ValidateContext(lang); err == nil || !strings.Contains(err.Error(), "not a recorded bounded context") {
+		t.Errorf("ValidateContext(ghost) = %v", err)
+	}
+	// A Zone named for a context confirms it or contradicts another.
+	skillZone, err := rule.NewZone("skill", "skill domain", []rule.Glob{glob})
+	if err != nil {
+		t.Fatalf("NewZone: %v", err)
+	}
+	if same, err := skillZone.WithContext("skill"); err != nil || same.ValidateContext(lang) != nil {
+		t.Errorf("same-name confirmation failed: %v", err)
+	}
+	if contra, err := skillZone.WithContext("catalog"); err != nil {
+		t.Fatal(err)
+	} else if err := contra.ValidateContext(lang); err == nil || !strings.Contains(err.Error(), "matches bounded context") {
+		t.Errorf("exact contradiction = %v", err)
+	}
+	orderLineZone, err := rule.NewZone("order_line", "order line domain", []rule.Glob{glob})
+	if err != nil {
+		t.Fatalf("NewZone: %v", err)
+	}
+	if contra, err := orderLineZone.WithContext("catalog"); err != nil {
+		t.Fatal(err)
+	} else if err := contra.ValidateContext(lang); err == nil || !strings.Contains(err.Error(), "spells bounded context") {
+		t.Errorf("flatcase contradiction = %v", err)
 	}
 }

@@ -154,14 +154,10 @@ contexts:
         entities:
           Zone:
             definition: >-
-              A named group of folders and files an architecture speaks about,
-              such as domain or delivery. A Zone keeps its ZoneName while the
-              paths that belong to it change: a Rule says "on: domain" and never
-              repeats a folder. A Pattern lists its Zones with descriptions and
-              no paths; a repository ruleset gives every Zone its paths, either
-              directly or through a Binding. Recorded inside the Rule aggregate
-              because rules.arclint.yaml makes Rule the sole aggregate and Zone
-              lives in its home.
+              A named group of repository paths an architecture speaks about,
+              identified by its ZoneName. A repository Zone owns paths and may
+              affiliate with one bounded context; a Pattern Zone carries only a
+              description and suggested paths.
             identity: ZoneName
           Pattern:
             definition: >-

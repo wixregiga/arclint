@@ -61,6 +61,7 @@
     "web/browser-dependencies",
     "web/explicit-public-exports",
     "web/files-speak-their-purpose",
+    "web/launch-surfaces-present",
     "web/layers-point-downward",
     "web/public-interfaces",
     "web/pwa-lifecycle-is-opt-in",
@@ -125,12 +126,6 @@
       "count": 1
     },
     {
-      "ruleId": "aggregate/root-only-references",
-      "subject": "rule",
-      "message": "aggregate Rule: field domainScope.zones holds Zone, a member of aggregate Rule; outside the aggregate only its root is held",
-      "count": 1
-    },
-    {
       "ruleId": "bounded_context/code-held-by-one-context",
       "subject": "adoption",
       "message": "context adoption holds 4 file(s) that context rule holds too (internal/domain/rule/exclusion.go, internal/domain/rule/installation.go, internal/domain/rule/pattern.go, and 1 more), and the context map records no shared_kernel between them; a boundary two models straddle is not a boundary",
@@ -164,12 +159,6 @@
       "ruleId": "domain_recording/text-within-word-limit",
       "subject": "domain.arclint.yaml",
       "message": "entity \"Pattern\" of \"Rule\" in context \"rule\": the definition has 101 words, and a definition holds at most 40",
-      "count": 1
-    },
-    {
-      "ruleId": "domain_recording/text-within-word-limit",
-      "subject": "domain.arclint.yaml",
-      "message": "entity \"Zone\" of \"Rule\" in context \"rule\": the definition has 81 words, and a definition holds at most 40",
       "count": 1
     },
     {

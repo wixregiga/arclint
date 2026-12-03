@@ -66,3 +66,53 @@ func TestLipglossContextScopedDomainGrammarAndAnchorColors(t *testing.T) {
 		}
 	}
 }
+
+func TestLipglossContextRendersZoneContextAffiliatedDomainAndTerrain(t *testing.T) {
+	ctx := application.ArchitecturalContext{
+		Scope:     "skill/app/install.go",
+		Languages: []string{"go"},
+		RuleCount: 1,
+		Zones: []application.ZonePolicy{
+			{Name: "skill_app", Context: "skill", Paths: []string{"skill/app/**"}, External: "allow", Stdlib: "allow"},
+		},
+		Domain: &application.DomainKnowledge{
+			Source:  "domain.arclint.yaml",
+			Counts:  vocab.Counts{Contexts: 1, Aggregates: 1},
+			Scoped:  true,
+			Shown:   vocab.Counts{Contexts: 1, Aggregates: 1},
+			Located: true,
+			Contexts: []application.DomainContextKnowledge{{
+				Name:            "skill",
+				AffiliatedZones: []string{"skill_app"},
+				Aggregates:      []application.DomainAggregateRef{{Name: "Skill", Identity: "SkillID"}},
+			}},
+		},
+		Dependencies: &application.ObservedDependencies{
+			Coverage: application.DependencyCoverage{Scope: "repository", FilesWithImports: 1, SourceFiles: 1, Complete: true},
+			Terrain: []application.RuntimeTerrain{{
+				Runtime: "go", SourceFiles: 1, FilesWithImports: 1, Complete: true,
+				Contexts: []application.ContextFootprint{{
+					Context: "skill", Zones: []string{"skill_app"}, DirectoryRoots: []string{"skill/app"}, FileCount: 1,
+				}},
+				ZoneConsumers: []application.ZoneConsumers{{Zone: "skill_app", Consumers: []string{}}},
+			}},
+		},
+	}
+	var buf bytes.Buffer
+	if err := ansiRenderer().Render(&buf, cli.ContextReport{Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	out := stripANSI(buf.String())
+	for _, want := range []string{
+		"zone skill_app\n  context: skill\n  paths: skill/app/**\n",
+		"1 of 1 context, 1 of 1 aggregate affiliated here; --full shows the whole model",
+		"  affiliated context skill (via zone skill_app):\n",
+		"  terrain (go; 1/1 source files analyzed; complete within scan: true):\n",
+		"      skill: zones skill_app; roots skill/app (1 file)\n",
+		"      skill_app: none\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lipgloss context output lacks %q:\n%s", want, out)
+		}
+	}
+}
