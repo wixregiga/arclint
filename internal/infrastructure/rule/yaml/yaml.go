@@ -186,6 +186,7 @@ const (
 	keyBind          = "bind"
 	keyPaths         = "paths"
 	keyDescription   = "description"
+	keyContext       = "context"
 	keyRationale     = "rationale"
 	keySeverity      = "severity"
 	keyTimeLimit     = "time_limit"
@@ -240,6 +241,8 @@ type zoneEntry struct {
 	description string
 	paths       []rule.Glob
 	hasPaths    bool
+	context     string
+	hasContext  bool
 }
 
 // ruleEntry is one rules entry: a Rule (constraint set) or an Override
@@ -558,8 +561,21 @@ func parseZones(n *yaml.Node, inPattern bool) ([]zoneEntry, error) {
 			if err != nil {
 				return nil, err
 			}
-			if err := om.allow(keyPaths, keyDescription); err != nil {
+			accepted := []string{keyPaths, keyDescription, keyContext}
+			if inPattern {
+				if om.get(keyContext) != nil {
+					return nil, fmt.Errorf("%s.context: a pattern zone cannot declare a bounded context; pattern templates do not know repository bounded contexts", where)
+				}
+				accepted = []string{keyPaths, keyDescription}
+			}
+			if err := om.allow(accepted...); err != nil {
 				return nil, fmt.Errorf("%s: %v", where, err)
+			}
+			if cv := om.get(keyContext); cv != nil {
+				if entry.context, err = scalarString(cv, where+".context"); err != nil {
+					return nil, err
+				}
+				entry.hasContext = true
 			}
 			if dv := om.get(keyDescription); dv != nil {
 				if entry.description, err = scalarString(dv, where+".description"); err != nil {
@@ -954,6 +970,14 @@ func (d *document) repository(lang vocab.UbiquitousLanguage, available []rule.Pa
 		mod, err := rule.NewZone(m.name, m.description, m.paths)
 		if err != nil {
 			return fail("%s: %v", m.where, err)
+		}
+		if m.hasContext {
+			if mod, err = mod.WithContext(m.context); err != nil {
+				return fail("%s.context: %v", m.where, err)
+			}
+			if err := mod.ValidateContext(lang); err != nil {
+				return fail("%s.context: %v", m.where, err)
+			}
 		}
 		if _, dup := zoneIndex[m.name]; dup {
 			return fail("%s: zone %q is already bound by an extended pattern", m.where, m.name)

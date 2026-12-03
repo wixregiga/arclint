@@ -1218,3 +1218,93 @@ func TestDiscoverPath(t *testing.T) {
 		t.Errorf("expected discovery failure in an empty tree")
 	}
 }
+
+func TestLoadZoneContextAffiliationAndValidation(t *testing.T) {
+	lang, err := vocab.NewUbiquitousLanguage("bskilled", "", []vocab.BoundedContext{
+		{Name: "skill", Definition: "Skills."},
+		{Name: "catalog", Definition: "Catalog."},
+		{Name: "order-line", Definition: "Order lines."},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewUbiquitousLanguage: %v", err)
+	}
+
+	doc, err := yamlrule.Load([]byte(`
+runtime: [go]
+zones:
+  skill:
+    paths: internal/skill/domain/**
+    context: skill
+  skill_app:
+    paths: internal/skill/app/**
+    description: "Application layer for skill."
+    context: skill
+  shared:
+    paths: internal/shared/**
+`), "rules.arclint.yaml", lang, nil)
+	if err != nil {
+		t.Fatalf("Load valid context affiliations: %v", err)
+	}
+	gotCtx := map[string]string{}
+	for _, z := range doc.Configured.Zones {
+		gotCtx[string(z.Name())] = z.Context()
+	}
+	if gotCtx["skill"] != "skill" || gotCtx["skill_app"] != "skill" || gotCtx["shared"] != "" {
+		t.Fatalf("zone contexts = %v", gotCtx)
+	}
+
+	// Absent domain recording accepts valid context syntax without referential failure.
+	if _, err := yamlrule.Load([]byte("runtime: [go]\nzones:\n  skill_app:\n    paths: internal/skill/app/**\n    context: skill\n"), "rules.arclint.yaml", vocab.UbiquitousLanguage{}, nil); err != nil {
+		t.Fatalf("Load without domain recording: %v", err)
+	}
+
+	for name, src := range map[string]string{
+		"unknown context": `
+runtime: [go]
+zones:
+  skill_app:
+    paths: internal/skill/app/**
+    context: ghost
+`,
+		"exact zone name contradiction": `
+runtime: [go]
+zones:
+  skill:
+    paths: internal/skill/domain/**
+    context: catalog
+`,
+		"flatcase zone name contradiction": `
+runtime: [go]
+zones:
+  order_line:
+    paths: internal/order_line/**
+    context: catalog
+`,
+	} {
+		if _, err := yamlrule.Load([]byte(src), "rules.arclint.yaml", lang, nil); err == nil {
+			t.Errorf("%s: expected validation error", name)
+		}
+	}
+
+	patternDoc := `
+pattern:
+  namespace: acme
+  name: vertical
+  version: 1.0.0
+zones:
+  domain:
+    description: "Domain core."
+    context: skill
+rules:
+  domain/isolated:
+    on: domain
+    imports:
+      internal: []
+`
+	if _, err := yamlrule.Load([]byte(patternDoc), "pattern.yaml", lang, nil); err == nil || !strings.Contains(err.Error(), "pattern zone cannot declare a bounded context") {
+		t.Errorf("Load pattern with zone context = %v", err)
+	}
+	if _, err := yamlrule.LoadPattern([]byte(patternDoc), "pattern.yaml", nil); err == nil || !strings.Contains(err.Error(), "pattern zone cannot declare a bounded context") {
+		t.Errorf("LoadPattern with zone context = %v", err)
+	}
+}

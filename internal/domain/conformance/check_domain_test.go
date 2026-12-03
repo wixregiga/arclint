@@ -1543,3 +1543,98 @@ func TestConstructorAndCommandMatchingPrecision(t *testing.T) {
 		}
 	})
 }
+
+func TestAffiliatedNonDomainZonesAreNeverTreatedAsModelCode(t *testing.T) {
+	knowledge := oneContext(t, vocab.BoundedContext{
+		Name: "skill", Definition: "Skills.", Line: 1,
+		Aggregates: []vocab.Aggregate{{
+			Name: "Skill", Definition: "A skill.", Identity: "SkillID", Line: 2,
+		}},
+		ValueObjects: []vocab.ValueObject{{Name: "SkillID", Definition: "Skill id.", Line: 3}},
+	})
+	skillApp, err := mustZone(t, "skill_app", "internal/skill/app/**").WithContext("skill")
+	if err != nil {
+		t.Fatalf("WithContext: %v", err)
+	}
+	skillOutbound, err := mustZone(t, "skill_outbound", "internal/skill/outbound/**").WithContext("skill")
+	if err != nil {
+		t.Fatalf("WithContext: %v", err)
+	}
+	zones := []rule.Zone{
+		mustZone(t, "skill", "internal/skill/domain/**"),
+		skillApp,
+		skillOutbound,
+		mustZone(t, "shared", "internal/shared/**"),
+	}
+	files := observed(
+		"internal/skill/domain/skill.go",
+		"internal/skill/app/install.go",
+		"internal/skill/outbound/client.go",
+		"internal/shared/http.go",
+	)
+	baseFacts := func() map[string]conformance.LanguageFacts {
+		return map[string]conformance.LanguageFacts{
+			"internal/skill/domain/skill.go": {
+				Language: rule.LanguageGo, Package: "domain",
+				ImportsAvailable: true, DeclarationsAvailable: true,
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Skill", Exported: true, StartLine: 5},
+					{Kind: "type", Name: "SkillID", Exported: true, StartLine: 6},
+				},
+			},
+			// Affiliated adapter/app zones declare DTOs with the same names and import shared/external code.
+			"internal/skill/app/install.go": {
+				Language: rule.LanguageGo, Package: "app",
+				ImportsAvailable: true, DeclarationsAvailable: true,
+				Imports: []conformance.Import{
+					{Path: "example.com/mod/internal/skill/domain", Line: 3, Class: conformance.ImportInternal, TargetDir: "internal/skill/domain"},
+					{Path: "example.com/mod/internal/shared", Line: 4, Class: conformance.ImportInternal, TargetDir: "internal/shared"},
+				},
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Skill", Exported: true, StartLine: 8},
+				},
+			},
+			"internal/skill/outbound/client.go": {
+				Language: rule.LanguageGo, Package: "outbound",
+				ImportsAvailable: true, DeclarationsAvailable: true,
+				Imports: []conformance.Import{
+					{Path: "net/http", Line: 3, Class: conformance.ImportStdlib},
+					{Path: "example.com/mod/internal/shared", Line: 4, Class: conformance.ImportInternal, TargetDir: "internal/shared"},
+				},
+				Declarations: []conformance.Declaration{
+					{Kind: "struct", Name: "Skill", Exported: true, StartLine: 8},
+				},
+			},
+			"internal/shared/http.go": {
+				Language: rule.LanguageGo, Package: "shared",
+				ImportsAvailable: true, DeclarationsAvailable: true,
+			},
+		}
+	}
+
+	for _, id := range []string{
+		"domain_isolation/model-imports-nothing-outside-itself",
+		"ubiquitous_language/terms-declared-in-code",
+		"aggregate/root-declared",
+	} {
+		r := builtInRule(t, id)
+		a := runOne(t, r, zones, files, baseFacts(), knowledge)
+		if vs := a.Violations(); len(vs) != 0 {
+			t.Errorf("%s falsely flagged affiliated non-domain zones: %v", id, messagesOf(a))
+		}
+	}
+
+	// Conversely, if the real domain zone imports its own affiliated outbound zone,
+	// domain_isolation MUST still report it because outbound is not domain model code.
+	leakingFacts := baseFacts()
+	domainFile := leakingFacts["internal/skill/domain/skill.go"]
+	domainFile.Imports = []conformance.Import{
+		{Path: "example.com/mod/internal/skill/outbound", Line: 3, Class: conformance.ImportInternal, TargetDir: "internal/skill/outbound"},
+	}
+	leakingFacts["internal/skill/domain/skill.go"] = domainFile
+	r := builtInRule(t, "domain_isolation/model-imports-nothing-outside-itself")
+	a := runOne(t, r, zones, files, leakingFacts, knowledge)
+	if got := anchorsOf(a)[r.ID().Qualified()]; strings.Join(got, ",") != "internal/skill/domain/skill.go:3" {
+		t.Errorf("domain importing affiliated outbound zone = %v, want internal/skill/domain/skill.go:3", got)
+	}
+}

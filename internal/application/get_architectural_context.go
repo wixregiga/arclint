@@ -41,6 +41,7 @@ type KindInUse struct {
 type ZonePolicy struct {
 	Name        string
 	Description string
+	Context     string `json:"context,omitempty"`
 	Paths       []string
 	// Internal is the allow-list of other Zones; nil when
 	// unrestricted, empty when the Zone may import no other Zone.
@@ -153,14 +154,15 @@ type DomainRelationRef struct {
 // architectural context: canonical names only, with every recorded
 // contract.
 type DomainContextKnowledge struct {
-	Name           string                   `json:"name"`
-	Aggregates     []DomainAggregateRef     `json:"aggregates,omitempty"`
-	ValueObjects   []string                 `json:"valueObjects,omitempty"`
-	Invariants     []DomainInvariantRef     `json:"invariants,omitempty"`
-	Assertions     []DomainAssertionRef     `json:"assertions,omitempty"`
-	Specifications []DomainSpecificationRef `json:"specifications,omitempty"`
-	Events         []string                 `json:"events,omitempty"`
-	Services       []string                 `json:"services,omitempty"`
+	Name            string                   `json:"name"`
+	AffiliatedZones []string                 `json:"affiliatedZones,omitempty"`
+	Aggregates      []DomainAggregateRef     `json:"aggregates,omitempty"`
+	ValueObjects    []string                 `json:"valueObjects,omitempty"`
+	Invariants      []DomainInvariantRef     `json:"invariants,omitempty"`
+	Assertions      []DomainAssertionRef     `json:"assertions,omitempty"`
+	Specifications  []DomainSpecificationRef `json:"specifications,omitempty"`
+	Events          []string                 `json:"events,omitempty"`
+	Services        []string                 `json:"services,omitempty"`
 }
 
 // UnanchoredContract is one listed contract that no observed
@@ -344,7 +346,7 @@ func (uc GetArchitecturalContext) inspectContext(out *ArchitecturalContext, cfg 
 		return conformance.Carriers{}, fmt.Errorf("prepare context facts: %w", err)
 	}
 	if dependencies {
-		out.Dependencies = dependenciesOf(facts, cfg)
+		out.Dependencies = dependenciesOf(facts, cfg, lang)
 	}
 	if !found {
 		return conformance.Carriers{}, nil
@@ -467,6 +469,7 @@ func zonePolicy(m rule.Zone, rules []rule.Rule) ZonePolicy {
 	p := ZonePolicy{
 		Name:        string(m.Name()),
 		Description: m.Description(),
+		Context:     m.Context(),
 		External:    string(rule.ImportAllow),
 		Stdlib:      string(rule.ImportAllow),
 	}

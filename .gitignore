@@ -18,3 +18,4 @@ coverage.html
 
 # Bytecode from running the skill scripts without -B
 __pycache__/
+.pr-explainer/

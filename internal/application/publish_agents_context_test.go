@@ -442,3 +442,35 @@ func TestPublishAgentsContextStatesASharedRuleOnce(t *testing.T) {
 			zonesAt, sharedAt, repositoryAt, block)
 	}
 }
+
+func TestPublishAgentsContextShowsAffiliatedZoneContext(t *testing.T) {
+	cfg := contextFixture(t)
+	glob, err := rule.NewGlob("internal/skill/app/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := rule.NewZone("skill_app", "Skill application layer.", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err = z.WithContext("skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Zones = append(cfg.Zones, z)
+	publish, err := application.NewPublishAgentsContext(
+		fakeRepository{cfg}, emptyKnowledge(), fakeExtensionInventory{}, &fakePublisher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := publish.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(block, "- **skill_app**: Skill application layer. (context skill; paths internal/skill/app/**)\n") {
+		t.Errorf("affiliated zone line missing:\n%s", block)
+	}
+	if !strings.Contains(block, "- **m**: test zone (paths m/**)\n") {
+		t.Errorf("unaffiliated zone format changed:\n%s", block)
+	}
+}

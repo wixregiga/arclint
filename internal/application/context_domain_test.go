@@ -442,3 +442,120 @@ func TestArchitecturalContextFullStillListsUses(t *testing.T) {
 		t.Fatalf("full listing with uses: scoped %t, used %+v", ctx.Domain.Scoped, ctx.Domain.Used)
 	}
 }
+
+func TestArchitecturalContextAffiliatedNonDomainZoneSurfacesContextAndPolicy(t *testing.T) {
+	cfg, knowledge, obs := domainFixture(t)
+	appGlob, err := rule.NewGlob("catalog/app/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appZone, err := rule.NewZone("catalog_app", "Catalog application handlers.", []rule.Glob{appGlob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appZone, err = appZone.WithContext("catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Zones = append(cfg.Zones, appZone)
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, knowledge)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Repository scope surfaces Context on ZonePolicy.
+	repoCtx, err := uc.WithObservations(obs).Execute(application.ContextRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPolicy string
+	for _, zp := range repoCtx.Zones {
+		if zp.Name == "catalog_app" {
+			gotPolicy = zp.Context
+		}
+	}
+	if gotPolicy != "catalog" {
+		t.Fatalf("ZonePolicy.Context for catalog_app = %q, want catalog", gotPolicy)
+	}
+
+	// Path worksite in affiliated non-domain zone surfaces whole catalog context
+	// with AffiliatedZones set and retains real domain anchors.
+	for _, req := range []application.ContextRequest{
+		{Paths: []string{"catalog/app/publish.go"}},
+		{Zones: []string{"catalog_app"}},
+	} {
+		ctx, err := uc.WithObservations(obs).Execute(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dk := ctx.Domain
+		if !dk.Scoped || len(dk.Contexts) != 1 || dk.Contexts[0].Name != "catalog" {
+			t.Fatalf("req %+v: contexts = %+v", req, dk.Contexts)
+		}
+		cat := dk.Contexts[0]
+		if !slices.Equal(cat.AffiliatedZones, []string{"catalog_app"}) {
+			t.Fatalf("req %+v: AffiliatedZones = %v, want [catalog_app]", req, cat.AffiliatedZones)
+		}
+		if len(cat.Aggregates) != 1 || len(cat.ValueObjects) != 2 || len(cat.Invariants) != 4 {
+			t.Fatalf("req %+v: affiliated context must carry full catalog domain, got %+v", req, cat)
+		}
+		var anchoredPublished bool
+		for _, inv := range cat.Invariants {
+			if inv.Key == "published-frozen" && inv.Anchor == application.AnchorFound && inv.Source == "catalog/event/event.go:90" {
+				anchoredPublished = true
+			}
+		}
+		if !anchoredPublished {
+			t.Fatalf("req %+v: real domain anchor lost: %+v", req, cat.Invariants)
+		}
+	}
+
+	// File worksite inside the domain zone itself keeps file-level narrowing (no AffiliatedZones).
+	domCtx, err := uc.WithObservations(obs).Execute(application.ContextRequest{Paths: []string{"catalog/event/venue.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domCtx.Domain.Contexts) != 1 || len(domCtx.Domain.Contexts[0].AffiliatedZones) != 0 || len(domCtx.Domain.Contexts[0].ValueObjects) != 0 {
+		t.Fatalf("domain file narrowing broken: %+v", domCtx.Domain.Contexts)
+	}
+}
+
+func TestArchitecturalContextExplicitContextPreventsFlatcaseLeakage(t *testing.T) {
+	glob, err := rule.NewGlob("foobar/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := rule.NewZone("foobar", "Foobar domain.", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err = z.WithContext("foobar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := rule.Configured{Languages: []rule.Language{rule.LanguageGo}, Zones: []rule.Zone{z}}
+	lang, err := vocab.NewUbiquitousLanguage("leakcheck", "", []vocab.BoundedContext{
+		{Name: "foo_bar", Definition: "Flatcase sibling.", ValueObjects: []vocab.ValueObject{{Name: "FooBarVal", Definition: "Sibling value."}}},
+		{Name: "foobar", Definition: "Exact match.", ValueObjects: []vocab.ValueObject{{Name: "FoobarVal", Definition: "Exact value."}}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "foobar/a.go"}}, map[string]conformance.LanguageFacts{
+		"foobar/a.go": {Language: rule.LanguageGo, DeclarationsAvailable: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, &fakeKnowledge{lang: lang, found: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := uc.WithObservations(&fakeObservations{obs: obs}).Execute(application.ContextRequest{Zones: []string{"foobar"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Domain == nil || len(ctx.Domain.Contexts) != 1 || ctx.Domain.Contexts[0].Name != "foobar" {
+		t.Fatalf("--zone foobar with explicit context leaked sibling context: %+v", ctx.Domain)
+	}
+}

@@ -222,6 +222,11 @@
       ],
       "type": "object"
     },
+    "contextName": {
+      "description": "Bounded context name from the project's domain recording: lowercase, starting with a letter, then letters, digits, underscore, and hyphen.",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "type": "string"
+    },
     "excludedPaths": {
       "description": "Files the Rule no longer judges: one glob or a non-empty list of globs.",
       "oneOf": [
@@ -695,7 +700,7 @@
       "type": "string"
     },
     "repositoryZone": {
-      "description": "One repository Zone: its paths as a glob or a list of globs, or an object with paths and an optional description.",
+      "description": "One repository Zone: its paths as a glob or a list of globs, or an object with paths, optional description, and optional bounded context affiliation.",
       "oneOf": [
         {
           "$ref": "#/$defs/glob",
@@ -713,8 +718,12 @@
         },
         {
           "additionalProperties": false,
-          "description": "The Zone's paths and an optional description.",
+          "description": "The Zone's paths, optional description, and optional bounded context affiliation.",
           "properties": {
+            "context": {
+              "$ref": "#/$defs/contextName",
+              "description": "Bounded context name from the project's domain recording: lowercase, starting with a letter, then letters, digits, underscore, and hyphen."
+            },
             "description": {
               "description": "Authoring description of the Zone.",
               "type": "string"
@@ -1030,8 +1039,12 @@
         },
         {
           "additionalProperties": false,
-          "description": "A Zone object: paths and description in a repository ruleset; description and suggested paths in a Pattern file.",
+          "description": "A Zone object: paths, description, and optional context in a repository ruleset; description and suggested paths in a Pattern file.",
           "properties": {
+            "context": {
+              "$ref": "#/$defs/contextName",
+              "description": "Bounded context name from the project's domain recording: lowercase, starting with a letter, then letters, digits, underscore, and hyphen."
+            },
             "description": {
               "description": "Authoring description of the Zone.",
               "type": "string"
@@ -1079,9 +1092,9 @@
       "zones": {
         "additionalProperties": {
           "$ref": "#/$defs/repositoryZone",
-          "description": "One repository Zone: its paths as a glob or a list of globs, or an object with paths and an optional description."
+          "description": "One repository Zone: its paths as a glob or a list of globs, or an object with paths, optional description, and optional bounded context affiliation."
         },
-        "description": "Declared Zones keyed by name, each a glob, a list of globs, or an object with paths and description.",
+        "description": "Declared Zones keyed by name, each a glob, a list of globs, or an object with paths, optional description, and optional context.",
         "propertyNames": {
           "$ref": "#/$defs/zoneName",
           "description": "Zone name: lowercase letters, digits, underscore, and hyphen."
@@ -1261,7 +1274,7 @@
         "$ref": "#/$defs/zone",
         "description": "One Zone: a glob, a list of globs, or an object in a repository ruleset; a description or an object in a Pattern file."
       },
-      "description": "Declared Zones keyed by name. In a repository ruleset a Zone is a glob, a list of globs, or an object with paths and description. In a Pattern file a Zone is its description, or an object with description and the paths it suggests for the Binding.",
+      "description": "Declared Zones keyed by name. In a repository ruleset a Zone is a glob, a list of globs, or an object with paths, optional description, and optional context. In a Pattern file a Zone is its description, or an object with description and the paths it suggests for the Binding.",
       "propertyNames": {
         "$ref": "#/$defs/zoneName",
         "description": "Zone name: lowercase letters, digits, underscore, and hyphen."

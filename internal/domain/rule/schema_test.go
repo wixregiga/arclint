@@ -168,6 +168,16 @@ func TestSchemaRejectsUnknownKeys(t *testing.T) {
 			t.Errorf("a pattern file must not accept an override")
 		}
 	}
+	patternZoneBranches := dig(t, doc, "$defs", "patternZone", "oneOf").([]any)
+	patternZoneProps := patternZoneBranches[1].(map[string]any)["properties"].(map[string]any)
+	if _, ok := patternZoneProps["context"]; ok {
+		t.Errorf("patternZone must not accept context")
+	}
+	repoZoneBranches := dig(t, doc, "$defs", "repositoryZone", "oneOf").([]any)
+	repoZoneProps := repoZoneBranches[2].(map[string]any)["properties"].(map[string]any)
+	if _, ok := repoZoneProps["context"]; !ok {
+		t.Errorf("repositoryZone must accept optional context")
+	}
 }
 
 func containsString(list []any, want string) bool {

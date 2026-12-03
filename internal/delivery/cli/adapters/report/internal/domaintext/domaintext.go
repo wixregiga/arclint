@@ -854,7 +854,15 @@ func Knowledge(p *out.Printer, st Style, d *application.DomainKnowledge) {
 		heading = "declared here, context"
 	}
 	for _, ctx := range d.Contexts {
-		p.Printf("  %s %s:\n", st.Bold(heading), st.Bold(ctx.Name))
+		if d.Scoped && len(ctx.AffiliatedZones) > 0 {
+			zoneWord := "zone"
+			if len(ctx.AffiliatedZones) > 1 {
+				zoneWord = "zones"
+			}
+			p.Printf("  %s %s (via %s %s):\n", st.Bold("affiliated context"), st.Bold(ctx.Name), zoneWord, strings.Join(ctx.AffiliatedZones, ", "))
+		} else {
+			p.Printf("  %s %s:\n", st.Bold(heading), st.Bold(ctx.Name))
+		}
 		if len(ctx.Aggregates) > 0 {
 			names := make([]string, len(ctx.Aggregates))
 			for i, a := range ctx.Aggregates {
@@ -1083,11 +1091,28 @@ func headline(d *application.DomainKnowledge) string {
 		}
 		return fmt.Sprintf("nothing recorded is declared here; %s; --full shows the whole model (%s)", uses, CountsLine(d.Counts))
 	}
-	declared := shownPhrase(d) + " declared here"
+	declared := shownPhrase(d) + " " + scopedContextPhrase(d.Contexts)
 	if uses != "" {
 		declared += "; " + uses
 	}
 	return declared + "; --full shows the whole model"
+}
+
+func scopedContextPhrase(contexts []application.DomainContextKnowledge) string {
+	affiliated := 0
+	for _, ctx := range contexts {
+		if len(ctx.AffiliatedZones) > 0 {
+			affiliated++
+		}
+	}
+	switch {
+	case affiliated == 0:
+		return "declared here"
+	case affiliated == len(contexts):
+		return "affiliated here"
+	default:
+		return "in scope"
+	}
 }
 
 // usesPhrase counts the entries the worksite uses and the references
