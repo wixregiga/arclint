@@ -31,7 +31,8 @@ type Carriers struct {
 	terms []usedTerm
 	// observed is every inspected file, so a worksite file its language
 	// supplied no facts for is told apart from one with no references.
-	observed []string
+	observed             []string
+	unevaluatedRelations []UnevaluatedRelation
 }
 
 // NewCarriers locates recorded language through the same prepared Facts queries
@@ -52,11 +53,29 @@ func NewCarriers(facts Facts, knowledge vocab.UbiquitousLanguage) (Carriers, err
 // carriersOf indexes the contexts of resolved domain code by name, and
 // every located term with the facts its uses are read from.
 func carriersOf(code domainCode) Carriers {
-	c := Carriers{contexts: map[string]contextCode{}, all: code.all, terms: usedTerms(code.contexts)}
+	c := Carriers{
+		contexts:             map[string]contextCode{},
+		all:                  code.all,
+		terms:                usedTerms(code.contexts),
+		unevaluatedRelations: code.unevaluatedRelations(),
+	}
 	for _, cc := range code.contexts {
 		c.contexts[cc.ctx.Name] = cc
 	}
 	return c
+}
+
+// UnevaluatedRelations returns the context-map relations that cannot be
+// evaluated because one or both contexts hold no code in this repository.
+func (c Carriers) UnevaluatedRelations() []UnevaluatedRelation {
+	return copyUnevaluatedRelations(c.unevaluatedRelations)
+}
+
+// ContextHoldsNoCode reports whether the named bounded context holds no code
+// in this repository.
+func (c Carriers) ContextHoldsNoCode(name string) bool {
+	cc, ok := c.contexts[name]
+	return ok && cc.holdsNoCode()
 }
 
 // TypeFiles lists every file declaring a candidate for the term in the

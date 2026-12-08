@@ -89,10 +89,12 @@ func Run(req Request) (Assessment, error) {
 			es, err = evaluateContent(r, facts)
 		case r.Type() == rule.TypeExtension:
 			es, ruleDiags, err = evaluateExtensionRule(r, facts, req.Extensions, req.Knowledge)
-		case r.Type() == rule.TypeLayers, r.Type() == rule.TypeProtected, r.Type() == rule.TypeIndependence, r.Type() == rule.TypeAcyclic:
+		case r.Type() == rule.TypeIndependence:
+			es, ruleDiags, err = evaluateIndependence(r, facts)
+		case r.Type() == rule.TypeLayers, r.Type() == rule.TypeProtected, r.Type() == rule.TypeAcyclic:
 			es, err = evaluateGraph(r, facts)
 		case r.Type() == rule.TypeDomain:
-			es, err = evaluateDomain(r, facts, req.Knowledge)
+			es, ruleDiags, err = evaluateDomain(r, facts, req.Knowledge)
 		case r.Type() == rule.ConstraintKindWordLimit:
 			es, err = evaluateWordLimit(r, req.Knowledge)
 		default:
@@ -138,6 +140,22 @@ func Run(req Request) (Assessment, error) {
 		a.contractContexts = append(a.contractContexts, ctx.Name)
 	}
 	sort.Strings(a.contractContexts)
+	if len(req.Knowledge.Contexts) > 0 {
+		inspectionFacts := source.prepare([]rule.Fact{rule.FactFileTree, rule.FactDeclarations},
+			func(string, []rule.ZoneName) bool { return true },
+			func(string) bool { return false })
+		code, err := resolveDomain(inspectionFacts, req.Knowledge)
+		if err != nil {
+			return Assessment{}, err
+		}
+		for _, cc := range code.contexts {
+			if cc.holdsNoCode() {
+				a.codeLessContexts = append(a.codeLessContexts, cc.ctx.Name)
+			}
+		}
+		sort.Strings(a.codeLessContexts)
+		a.unevaluatedRelations = code.unevaluatedRelations()
+	}
 	return a, nil
 }
 

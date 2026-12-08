@@ -94,28 +94,28 @@ var domainChecks = map[string]domainCheck{
 // for it; a context whose scope yields none of the facts the invariant
 // reads is unsupported, and a check that needs Zones is not applicable
 // while the ruleset declares none.
-func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage) ([]Evaluation, error) {
+func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage) ([]Evaluation, []Diagnostic, error) {
 	p, ok := r.Params().(rule.DomainParams)
 	if !ok {
-		return nil, fmt.Errorf("rule %s: domain rule with %T params", r.ID(), r.Params())
+		return nil, nil, fmt.Errorf("rule %s: domain rule with %T params", r.ID(), r.Params())
 	}
 	inv, err := p.BlockInvariant()
 	if err != nil {
-		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+		return nil, nil, fmt.Errorf("rule %s: %w", r.ID(), err)
 	}
 	check, ok := domainChecks[inv.ID]
 	if !ok {
-		return nil, fmt.Errorf("rule %s: no evaluator for block invariant %s", r.ID(), inv.ID)
+		return nil, nil, fmt.Errorf("rule %s: no evaluator for block invariant %s", r.ID(), inv.ID)
 	}
 	code, err := resolveDomain(facts, knowledge)
 	if err != nil {
-		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+		return nil, nil, fmt.Errorf("rule %s: %w", r.ID(), err)
 	}
 	var out []Evaluation
 	for _, cc := range code.contexts {
 		subject, err := rule.ContextSubject(cc.ctx.Name)
 		if err != nil {
-			return nil, fmt.Errorf("domain: %w", err)
+			return nil, nil, fmt.Errorf("domain: %w", err)
 		}
 		outcome, undecided := cc.undecidable(inv.Enforcement.Facts)
 		if check.readsTests {
@@ -129,10 +129,13 @@ func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage
 		if check.needsZones && len(facts.zoneNames()) == 0 {
 			outcome, undecided = OutcomeNotApplicable, true
 		}
+		if !undecided && inv.ID == RelationCoverageRuleID && cc.holdsNoCode() {
+			outcome, undecided = OutcomeNotApplicable, true
+		}
 		if undecided {
 			e, err := simpleEvaluation(r, subject, outcome)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out = append(out, e)
 			continue
@@ -145,15 +148,25 @@ func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage
 			vs, err = check.run(r, subject, cc, code)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+			return nil, nil, fmt.Errorf("rule %s: %w", r.ID(), err)
 		}
 		e, err := judgedEvaluation(r, subject, vs, unresolved)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	var diags []Diagnostic
+	if inv.ID == RelationCoverageRuleID {
+		for _, ur := range code.unevaluatedRelations() {
+			diag, err := NewCoverage(r.ID().Qualified(), ur.Message)
+			if err != nil {
+				return nil, nil, err
+			}
+			diags = append(diags, diag)
+		}
+	}
+	return out, diags, nil
 }
 
 // domainCode is the recorded domain located in the code: each context

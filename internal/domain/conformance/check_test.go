@@ -322,37 +322,101 @@ func TestIndependenceForbidsSiblingImports(t *testing.T) {
 			t.Errorf("zone-owned folder produced a violation: %s", v.Path())
 		}
 	}
+	for _, d := range a.Diagnostics() {
+		if d.Kind() == conformance.DiagnosticCoverage && d.RuleID() == "t/p:features/independent" {
+			t.Errorf("evaluated independence emitted unexpected coverage diagnostic: %+v", d)
+		}
+	}
 }
 
-func TestIndependenceIsVacuousWithOneMember(t *testing.T) {
-	files := []conformance.ObservedFile{
-		{Path: "internal/order/application/create.go"},
+func TestIndependenceIsNotApplicableWithFewerThanTwoMembers(t *testing.T) {
+	assertNotApplicable := func(t *testing.T, name string, zones []rule.Zone, files []conformance.ObservedFile, glob, wantMsg string) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			facts := make(map[string]conformance.LanguageFacts, len(files))
+			for _, f := range files {
+				facts[f.Path] = conformance.LanguageFacts{Language: rule.LanguageGo, ImportsAvailable: true}
+			}
+			obs, err := conformance.NewObservations(files, facts)
+			if err != nil {
+				t.Fatalf("NewObservations: %v", err)
+			}
+			r := mustRule(t, rule.Spec{
+				ID:     "t/p:features/independent",
+				Type:   rule.TypeIndependence,
+				Params: rule.IndependenceParams{Folders: []rule.Glob{mustGlob(t, glob)}},
+				Scope:  repoScope(t),
+			})
+			a, err := conformance.Run(conformance.Request{
+				Rules: []rule.Rule{r}, Zones: zones, Observations: obs, UnknownImports: rule.UnknownImportsWarn,
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(a.ActiveViolations()) != 0 {
+				t.Errorf("unevaluated independence produced violations %v", violationKeys(a.ActiveViolations()))
+			}
+			if len(a.Evaluations()) != 1 || a.Evaluations()[0].Outcome() != conformance.OutcomeNotApplicable {
+				t.Errorf("unevaluated independence must emit one not_applicable evaluation, got %+v", a.Evaluations())
+			}
+			var coverage []string
+			for _, d := range a.Diagnostics() {
+				if d.Kind() == conformance.DiagnosticCoverage && d.RuleID() == "t/p:features/independent" {
+					coverage = append(coverage, d.Message())
+				}
+			}
+			if len(coverage) != 1 || coverage[0] != wantMsg {
+				t.Errorf("coverage diagnostics = %q, want [%q]", coverage, wantMsg)
+			}
+		})
 	}
-	facts := map[string]conformance.LanguageFacts{
-		"internal/order/application/create.go": {Language: rule.LanguageGo, ImportsAvailable: true},
-	}
-	obs, err := conformance.NewObservations(files, facts)
-	if err != nil {
-		t.Fatalf("NewObservations: %v", err)
-	}
-	r := mustRule(t, rule.Spec{
-		ID:     "t/p:features/independent",
-		Type:   rule.TypeIndependence,
-		Params: rule.IndependenceParams{Folders: []rule.Glob{mustGlob(t, "internal/*")}},
-		Scope:  repoScope(t),
-	})
-	a, err := conformance.Run(conformance.Request{
-		Rules: []rule.Rule{r}, Observations: obs, UnknownImports: rule.UnknownImportsWarn,
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(a.ActiveViolations()) != 0 {
-		t.Errorf("vacuous independence produced violations %v", violationKeys(a.ActiveViolations()))
-	}
-	if len(a.Evaluations()) != 1 || a.Evaluations()[0].Outcome() != conformance.OutcomeConforms {
-		t.Errorf("vacuous independence must emit one conforms evaluation")
-	}
+
+	assertNotApplicable(t, "one member and no skipped zones",
+		nil,
+		[]conformance.ObservedFile{{Path: "internal/order/application/create.go"}},
+		"internal/*",
+		"rule t/p:features/independent: not evaluated: matched 1 sibling folder(s); at least 2 are required",
+	)
+
+	assertNotApplicable(t, "zero members when glob matches nothing",
+		nil,
+		[]conformance.ObservedFile{{Path: "src/order/create.go"}},
+		"internal/*",
+		"rule t/p:features/independent: not evaluated: matched 0 sibling folder(s); at least 2 are required",
+	)
+
+	assertNotApplicable(t, "zero members because single declared zone owns all candidates",
+		[]rule.Zone{mustZone(t, "outbound", "src/adapters/outbound/**")},
+		[]conformance.ObservedFile{
+			{Path: "src/adapters/outbound/sources/simplex/adapter.go"},
+			{Path: "src/adapters/outbound/sources/directory/adapter.go"},
+		},
+		"src/adapters/outbound/sources/*",
+		`rule t/p:features/independent: not evaluated: matched 0 sibling folder(s) (at least 2 required); 2 candidate folder(s) skipped because declared Zone(s) ["outbound"] own them`,
+	)
+
+	assertNotApplicable(t, "zero members skipped by multiple overlapping zones sorted deterministically",
+		[]rule.Zone{
+			mustZone(t, "source", "src/adapters/outbound/sources/**"),
+			mustZone(t, "outbound", "src/adapters/outbound/**"),
+		},
+		[]conformance.ObservedFile{
+			{Path: "src/adapters/outbound/sources/simplex/adapter.go"},
+			{Path: "src/adapters/outbound/sources/directory/adapter.go"},
+		},
+		"src/adapters/outbound/sources/*",
+		`rule t/p:features/independent: not evaluated: matched 0 sibling folder(s) (at least 2 required); 2 candidate folder(s) skipped because declared Zone(s) ["outbound", "source"] own them`,
+	)
+
+	assertNotApplicable(t, "one member remaining and one skipped by zone",
+		[]rule.Zone{mustZone(t, "shared", "internal/shared/**")},
+		[]conformance.ObservedFile{
+			{Path: "internal/order/create.go"},
+			{Path: "internal/shared/log.go"},
+		},
+		"internal/*",
+		`rule t/p:features/independent: not evaluated: matched 1 sibling folder(s) (at least 2 required); 1 candidate folder(s) skipped because declared Zone(s) ["shared"] own them`,
+	)
 }
 
 func TestFingerprintIsLineIndependent(t *testing.T) {

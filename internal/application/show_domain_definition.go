@@ -20,17 +20,18 @@ type DomainEntryView struct {
 	Owner   string
 	Name    string
 
-	BoundedContext vocab.BoundedContext
-	Relations      []vocab.ContextRelation
-	Aggregate      vocab.Aggregate
-	Entity         vocab.Entity
-	ValueObject    vocab.ValueObject
-	Invariant      vocab.Invariant
-	Assertion      vocab.Assertion
-	Event          vocab.DomainEvent
-	Service        vocab.DomainService
-	Specification  vocab.Specification
-	Question       vocab.Question
+	BoundedContext   vocab.BoundedContext
+	Relations        []vocab.ContextRelation
+	RelationCoverage []string
+	Aggregate        vocab.Aggregate
+	Entity           vocab.Entity
+	ValueObject      vocab.ValueObject
+	Invariant        vocab.Invariant
+	Assertion        vocab.Assertion
+	Event            vocab.DomainEvent
+	Service          vocab.DomainService
+	Specification    vocab.Specification
+	Question         vocab.Question
 
 	// Rules is what the entry records about its invariants and
 	// assertions; nil for a concept that records none.
@@ -113,6 +114,9 @@ func (uc ShowDomainDefinition) Execute(concept, context, owner, name string) (Do
 	view.Rules = recordedRules(lang, view)
 	if view.Rules != nil && len(view.Rules.Checks) > 0 {
 		uc.judge(view.Context, view.Rules)
+	}
+	if view.Concept == vocab.ConceptBoundedContext && len(view.Relations) > 0 {
+		uc.judgeRelations(&view)
 	}
 	return view, nil
 }

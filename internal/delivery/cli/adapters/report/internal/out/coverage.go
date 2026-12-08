@@ -26,6 +26,10 @@ func ContractCoverage(p *Printer, a conformance.Assessment) {
 				checked++
 			}
 		}
+		if invariants+assertions == 0 && a.ContextHoldsNoCode(context) {
+			p.Printf("contracts: %s: holds no code in this repository\n", context)
+			continue
+		}
 		p.Printf("contracts: %s: %d invariant(s), %d assertion(s); %d structurally checked\n", context, invariants, assertions, checked)
 		if invariants+assertions == 0 {
 			p.Printf("  no named contracts to check; coverage is not established\n")

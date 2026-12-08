@@ -653,8 +653,11 @@ func showContext(p *out.Printer, st Style, v application.DomainEntryView) {
 	})
 	if len(v.Relations) > 0 {
 		p.Println(st.Bold("Relations:"))
-		for _, rel := range v.Relations {
+		for i, rel := range v.Relations {
 			p.Printf("  %s\n", relationLine(rel))
+			if i < len(v.RelationCoverage) && v.RelationCoverage[i] != "" {
+				p.Printf("    %s %s\n", st.Muted("coverage:"), v.RelationCoverage[i])
+			}
 		}
 	}
 }
@@ -902,6 +905,9 @@ func Knowledge(p *out.Printer, st Style, d *application.DomainKnowledge) {
 	}
 	for _, rel := range d.Relations {
 		p.Printf("  relation: %s -[%s]-> %s\n", rel.From, rel.Kind, rel.To)
+		if rel.Coverage != "" {
+			p.Printf("    %s %s\n", st.Muted("coverage:"), rel.Coverage)
+		}
 	}
 	writeUsed(p, st, d)
 	writeUndetermined(p, st, d)
