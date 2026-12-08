@@ -11,6 +11,7 @@ import (
 	sj "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/wixregiga/arclint/internal/domain/conformance"
+	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
 // RuleType is one extension-registered rule type with a compiled program
@@ -19,6 +20,7 @@ type RuleType struct {
 	Name        string
 	Description string // one-line summary from defineRule
 	Capability  string // exact | structural | heuristic | advisory
+	Facts       []rule.Fact
 	SourcePath  string // repo-relative extension file
 	RawSchema   map[string]any
 
@@ -195,10 +197,31 @@ func (r *Registry) registerProgram(sourcePath string, prog *sobek.Program, opts 
 		if err != nil {
 			return fmt.Errorf("extension %s: rule %q: %w", sourcePath, name, err)
 		}
+		var declaredFacts []rule.Fact
+		if rawFacts := d.Get("facts"); rawFacts != nil && !sobek.IsUndefined(rawFacts) && !sobek.IsNull(rawFacts) {
+			items, ok := rawFacts.Export().([]any)
+			if !ok {
+				return fmt.Errorf("extension %s: rule %q: facts must be an array of fact class names", sourcePath, name)
+			}
+			parsed := make([]rule.Fact, 0, len(items))
+			for _, item := range items {
+				s, ok := item.(string)
+				if !ok {
+					return fmt.Errorf("extension %s: rule %q: facts entries must be strings", sourcePath, name)
+				}
+				parsed = append(parsed, rule.Fact(s))
+			}
+			enforcement, err := rule.ExtensionEnforcement(parsed)
+			if err != nil {
+				return fmt.Errorf("extension %s: rule %q: %w", sourcePath, name, err)
+			}
+			declaredFacts = enforcement.Facts()
+		}
 		rt := &RuleType{
 			Name:            name,
 			Description:     d.Get("description").String(),
 			Capability:      d.Get("capability").String(),
+			Facts:           declaredFacts,
 			SourcePath:      sourcePath,
 			RawSchema:       rawSchema,
 			schema:          schema,

@@ -207,3 +207,29 @@ export default defineRule({type: "host-contract", description: "contract", capab
 		t.Fatalf("host wire shapes differ:\ngot  %s\nwant %s", got[1].Message, wantJSON)
 	}
 }
+
+func TestPublishedSDKDocumentsLanguageSemanticsScopeAndAssurance(t *testing.T) {
+	published, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".arclint", "extensions", "arclint.d.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(published)
+	for _, fact := range rule.Facts() {
+		if !strings.Contains(text, `"`+string(fact)+`"`) {
+			t.Errorf("published arclint.d.ts omits FactClass member %q", fact)
+		}
+	}
+	for _, required := range []string{
+		"export type FactClass =",
+		"facts?: FactClass[];",
+		"TypeScript/JS, Python, and Rust",
+		"pub use",
+		"mod declarations",
+		"filtered to\n     * files selected by the rule's on: / files: scope (after exclusions)",
+		"always evaluates\n     * extensions at heuristic assurance",
+	} {
+		if !strings.Contains(text, required) {
+			t.Errorf("published arclint.d.ts lacks contract documentation %q", required)
+		}
+	}
+}

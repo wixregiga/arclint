@@ -51,6 +51,7 @@ export default [
     type: "web-source-layout",
     description: "Web source belongs to an FSD layer and code lives in purposeful segments",
     capability: "structural",
+    facts: ["file_tree"],
     check(ctx) {
       for (const file of ctx.files()) {
         const parts = sourceParts(file.path);
@@ -73,6 +74,7 @@ export default [
     type: "web-slice-isolation",
     description: "Web slices on the same FSD layer cannot import each other",
     capability: "structural",
+    facts: ["file_tree", "imports"],
     check(ctx) {
       importsOf(ctx, (file, target, line) => {
         const from = sliceOf(file);
@@ -87,6 +89,7 @@ export default [
     type: "web-public-interfaces",
     description: "Web slices and Shared modules expose explicit public entry files",
     capability: "structural",
+    facts: ["file_tree", "imports"],
     check(ctx) {
       const files = ctx.files();
       const paths = new Set(files.map((file) => file.path));

@@ -28,9 +28,20 @@ export interface FileInfo {
 }
 /**
  * ImportInfo is one classified import occurrence as exposed to
- * ctx.imports(path) and ctx.facts(path).imports, for every active language target.
+ * ctx.imports(path) and ctx.facts(path).imports, for every active language target:
+ * Go (package-granular, including blank _ imports), TypeScript/JS (relative,
+ * workspace, and tsconfig paths/baseUrl), Python (dotted/relative modules and
+ * PEP 420 package directories), and Rust (use trees, extern crate, out-of-line
+ * mod declarations appearing as internal imports, and unshadowed root-qualified
+ * inline paths; pub use re-exports unwrap to their declaring module files and
+ * re-exported stdlib entries, while #[cfg(test)] items are omitted).
  */
 export interface ImportInfo {
+  /**
+   * Path is the import specifier as written (for Rust stdlib/external imports,
+   * the normalized stdlib module path or Cargo crate name; for Rust mod
+   * declarations, the module name).
+   */
   path: string;
   line: number /* int */;
   /**
@@ -38,13 +49,17 @@ export interface ImportInfo {
    */
   class: string;
   /**
-   * TargetDir is the repo-relative package directory for internal
-   * imports resolved into the tree, else "".
+   * TargetDir is the repo-relative package or containing directory for
+   * internal imports resolved into the tree (package directory for Go;
+   * target file's directory or package/crate directory fallback for
+   * TypeScript/JS, Python, and Rust), else "".
    */
   targetDir: string;
   /**
    * TargetFile is the repo-relative file an internal import resolves to
-   * for file-granular languages (JS/TS, Python), else "".
+   * for file-granular languages (TypeScript/JS, Python, and Rust), else ""
+   * (always "" for Go, and "" when a Python package directory or Rust
+   * crate target does not resolve to one file).
    */
   targetFile: string;
   /**
@@ -187,11 +202,12 @@ export interface FactsInfo {
    */
   zones: string[];
   /**
-   * Package is the Go package clause; "" for other languages.
+   * Package is the Go package clause or Rust crate identifier; "" for other languages.
    */
   package: string;
   /**
-   * ImportsAvailable is false when imports are unsupported or parsing failed.
+   * ImportsAvailable is false when imports are unsupported, parsing failed,
+   * or the extension's facts declaration omitted "imports".
    */
   importsAvailable: boolean;
   /**
@@ -201,26 +217,31 @@ export interface FactsInfo {
   imports: ImportInfo[];
   /**
    * Dependencies preserves incoming and outgoing evidence involving this
-   * subject. A directory target is never an exact file dependency.
+   * subject. A directory target is never an exact file dependency. Empty when
+   * "imports" was omitted from facts.
    */
   dependencies: DependencyInfo[];
   /**
-   * DeclarationsAvailable is false when declarations were not supplied or parsing failed.
+   * DeclarationsAvailable is false when declarations were not supplied,
+   * parsing failed, or the extension's facts declaration omitted "declarations".
    */
   declarationsAvailable: boolean;
   decls: DeclInfo[];
   /**
    * FieldTypesAvailable is true when every field declaration carries
-   * the declarations it holds.
+   * the declarations it holds (false when "field_types" was omitted from facts
+   * or unavailable).
    */
   fieldTypesAvailable: boolean;
   /**
-   * CallsAvailable is false when calls were not supplied or parsing failed.
+   * CallsAvailable is false when calls were not supplied, parsing failed,
+   * or the extension's facts declaration omitted "calls".
    */
   callsAvailable: boolean;
   calls: CallInfo[];
   /**
-   * ResolvedCallsAvailable is true when every call carries its target.
+   * ResolvedCallsAvailable is true when every call carries its target (false
+   * when "resolved_calls" was omitted from facts or unavailable).
    */
   resolvedCallsAvailable: boolean;
   parseError?: string;

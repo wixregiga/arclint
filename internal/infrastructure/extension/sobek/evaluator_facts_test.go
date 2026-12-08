@@ -1,6 +1,7 @@
 package sobekextension_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/domain/conformance"
@@ -212,5 +213,125 @@ export default defineRule({type: "mutate", check(ctx) {
 	}
 	if knowledge.Contexts[0].ValueObjects[0].Aliases[0] != "original" {
 		t.Fatal("extension mutated project knowledge")
+	}
+}
+
+func TestEvaluatorRequiredFactsAndGating(t *testing.T) {
+	root := writeExtensions(t, map[string]string{"facts_decl.ts": `
+import { defineRule } from "arclint";
+export default [
+  defineRule({
+    type: "narrow-tree-imports",
+    facts: ["imports", "file_tree"],
+    check(ctx) {
+      function assert(ok: boolean, msg: string) { if (!ok) throw new Error(msg); }
+      assert(ctx.files().length === 1, "file_tree must be available");
+      assert(ctx.zones().src.length === 1, "zones must be available");
+      assert(ctx.imports("src/order.go").length === 1, "imports must be available");
+      const f = ctx.facts("src/order.go")!;
+      assert(f.importsAvailable === true, "importsAvailable");
+      assert(f.declarationsAvailable === false && f.decls.length === 0, "declarations gated");
+      assert(f.callsAvailable === false && f.calls.length === 0, "calls gated");
+      assert(f.resolvedCallsAvailable === false, "resolvedCalls gated");
+      assert(f.fieldTypesAvailable === false, "fieldTypes gated");
+      ctx.report({ path: "src/order.go", message: "narrow-tree-imports ok" });
+    },
+  }),
+  defineRule({
+    type: "narrow-imports-only",
+    facts: ["imports"],
+    check(ctx) {
+      function assert(ok: boolean, msg: string) { if (!ok) throw new Error(msg); }
+      assert(ctx.files().length === 0, "file_tree must be gated");
+      assert(Object.keys(ctx.zones()).length === 0, "zones must be gated");
+      assert(ctx.imports("src/order.go").length === 1, "imports must be available");
+      const f = ctx.facts("src/order.go")!;
+      assert(f.importsAvailable && !f.declarationsAvailable && !f.callsAvailable, "facts flags");
+      ctx.report({ path: "src/order.go", message: "narrow-imports-only ok" });
+    },
+  }),
+  defineRule({
+    type: "default-all",
+    check() {},
+  }),
+];
+`})
+	evaluator, err := sobekextension.NewEvaluator(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gotTreeImports, declared, err := evaluator.RequiredFacts("narrow-tree-imports")
+	if err != nil || !declared || !reflect.DeepEqual(gotTreeImports, []rule.Fact{rule.FactFileTree, rule.FactImports}) {
+		t.Fatalf("RequiredFacts(narrow-tree-imports) = %v, %v, %v; want [file_tree imports], true, nil", gotTreeImports, declared, err)
+	}
+	if gotDefault, declaredDefault, err := evaluator.RequiredFacts("default-all"); err != nil || declaredDefault || gotDefault != nil {
+		t.Fatalf("RequiredFacts(default-all) = %v, %v, %v; want nil, false, nil", gotDefault, declaredDefault, err)
+	}
+	if gotMissing, declaredMissing, err := evaluator.RequiredFacts("missing"); err != nil || declaredMissing || gotMissing != nil {
+		t.Fatalf("RequiredFacts(missing) = %v, %v, %v; want nil, false, nil", gotMissing, declaredMissing, err)
+	}
+
+	glob, err := rule.NewGlob("src/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := rule.NewZone("src", "", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"src"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "src/order.go"}}, map[string]conformance.LanguageFacts{
+		"src/order.go": {
+			Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true,
+			CallsAvailable: true, ResolvedCallsAvailable: true, FieldTypesAvailable: true,
+			Imports:      []conformance.Import{{Path: "fmt", Line: 2, Class: conformance.ImportStdlib}},
+			Declarations: []conformance.Declaration{{Kind: "func", Name: "Place"}},
+			Calls: []conformance.Call{{
+				Callee: "Println", Line: 3, Enclosing: "Place",
+				Target: conformance.Reference{Resolution: conformance.ResolutionExternal, Package: "fmt", Name: "Println"},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		ext  string
+		want string
+	}{
+		{"narrow-tree-imports", "narrow-tree-imports ok"},
+		{"narrow-imports-only", "narrow-imports-only ok"},
+	} {
+		r, err := rule.New(rule.Spec{
+			ID: "src/" + tc.ext, Type: rule.TypeExtension,
+			Params: rule.ExtensionParams{Uses: tc.ext}, Scope: scope,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		declaredFacts, ok, err := evaluator.RequiredFacts(tc.ext)
+		if err != nil || !ok {
+			t.Fatalf("RequiredFacts(%s) = %v, %v, %v", tc.ext, declaredFacts, ok, err)
+		}
+		narrowed, err := r.WithExtensionFacts(declaredFacts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts, err := conformance.NewFacts(narrowed, []rule.Zone{zone}, obs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings, err := evaluate(evaluator, tc.ext, nil, facts, vocab.UbiquitousLanguage{})
+		if err != nil {
+			t.Fatalf("%s Evaluate: %v", tc.ext, err)
+		}
+		if len(findings) != 1 || findings[0].Message != tc.want {
+			t.Fatalf("%s findings = %+v, want %q", tc.ext, findings, tc.want)
+		}
 	}
 }

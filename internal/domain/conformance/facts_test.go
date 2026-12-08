@@ -115,3 +115,76 @@ func TestUnconstructedFactsGrantsNoAccess(t *testing.T) {
 		t.Fatal("unconstructed Rule accepted")
 	}
 }
+
+func TestFactsGatesZonesAndClassesWhenOmittedFromExtensionFacts(t *testing.T) {
+	zones := []rule.Zone{mustZone(t, "src", "src/**")}
+	langFacts := conformance.LanguageFacts{
+		Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true,
+		CallsAvailable: true, ResolvedCallsAvailable: true, FieldTypesAvailable: true,
+		Imports:      []conformance.Import{{Path: "fmt", Line: 2, Class: conformance.ImportStdlib}},
+		Declarations: []conformance.Declaration{{Kind: "func", Name: "Run"}},
+		Calls: []conformance.Call{{
+			Callee: "Println", Line: 3, Enclosing: "Run",
+			Target: conformance.Reference{Resolution: conformance.ResolutionExternal, Package: "fmt", Name: "Println"},
+		}},
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "src/run.go"}}, map[string]conformance.LanguageFacts{
+		"src/run.go": langFacts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRule := mustRule(t, rule.Spec{
+		ID: "test/narrow", Type: rule.TypeExtension,
+		Params: rule.ExtensionParams{Uses: "probe"},
+		Scope:  zoneScope(t, "src"),
+	})
+
+	importsOnlyRule, err := baseRule.WithExtensionFacts([]rule.Fact{rule.FactImports})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importsFacts, err := conformance.NewFacts(importsOnlyRule, zones, obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := importsFacts.Files(); len(files) != 0 {
+		t.Errorf("Files() without file_tree = %v, want empty", files)
+	}
+	if z := importsFacts.Zones(); len(z) != 0 {
+		t.Errorf("Zones() without file_tree = %v, want empty map", z)
+	}
+	got, ok := importsFacts.FactsFor("src/run.go")
+	if !ok || !got.ImportsAvailable || len(got.Imports) != 1 {
+		t.Fatalf("imports should be available: ok=%v %+v", ok, got)
+	}
+	if got.DeclarationsAvailable || got.CallsAvailable || got.ResolvedCallsAvailable || got.FieldTypesAvailable ||
+		len(got.Declarations) != 0 || len(got.Calls) != 0 {
+		t.Errorf("undeclared fact classes leaked: %+v", got)
+	}
+
+	fileTreeOnlyRule, err := baseRule.WithExtensionFacts([]rule.Fact{rule.FactFileTree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	treeFacts, err := conformance.NewFacts(fileTreeOnlyRule, zones, obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files := treeFacts.Files(); len(files) != 1 || files[0].Path != "src/run.go" {
+		t.Errorf("Files() with file_tree = %v, want [src/run.go]", files)
+	}
+	if z := treeFacts.Zones(); len(z["src"]) != 1 || z["src"][0] != "src/run.go" {
+		t.Errorf("Zones() with file_tree = %v, want src:[src/run.go]", z)
+	}
+	if imps := treeFacts.ImportsFor("src/run.go"); len(imps) != 0 {
+		t.Errorf("ImportsFor without imports = %v, want empty", imps)
+	}
+	if deps := treeFacts.DependenciesFor("src/run.go"); len(deps) != 0 {
+		t.Errorf("DependenciesFor without imports = %v, want empty", deps)
+	}
+	gotTree, _ := treeFacts.FactsFor("src/run.go")
+	if gotTree.ImportsAvailable || len(gotTree.Imports) != 0 {
+		t.Errorf("imports leaked without FactImports: %+v", gotTree)
+	}
+}

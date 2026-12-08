@@ -86,11 +86,21 @@ func (uc AssessConformance) Execute(req AssessConformanceRequest) (conformance.A
 	if err != nil {
 		return conformance.Assessment{}, fmt.Errorf("load configured rules: %w", err)
 	}
-	rules := cfg.Rules
+	rules := append([]rule.Rule(nil), cfg.Rules...)
 	if len(req.Only) > 0 || len(req.Exclude) > 0 {
 		if rules, err = selectRules(rules, req.Only, req.Exclude); err != nil {
 			return conformance.Assessment{}, err
 		}
+	}
+	for i, r := range rules {
+		if r.Disabled() {
+			continue
+		}
+		resolved, err := conformance.ResolveExtensionFacts(r, uc.extensions)
+		if err != nil {
+			return conformance.Assessment{}, fmt.Errorf("resolve extension facts: %w", err)
+		}
+		rules[i] = resolved
 	}
 	// Missing domain model is an empty Ubiquitous Language; load
 	// failure is a configuration error, same class as an unreadable

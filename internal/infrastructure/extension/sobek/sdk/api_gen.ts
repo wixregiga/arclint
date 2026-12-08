@@ -11,6 +11,18 @@ import type {
 
 export type Capability = "exact" | "structural" | "heuristic" | "advisory";
 
+/** Stage 1 fact classes an extension may request in defineRule({ facts }).
+ * When facts is omitted, all six classes are supplied for backwards
+ * compatibility. "resolved_calls" requires "calls", and "field_types"
+ * requires "declarations". */
+export type FactClass =
+  | "file_tree"
+  | "imports"
+  | "declarations"
+  | "calls"
+  | "resolved_calls"
+  | "field_types";
+
 /** Published TermCases: renderings of a recorded vocabulary term as a
  * path or identifier segment. The same closed set rules.arclint.yaml accepts in
  * {name:<case>} placeholders. */
@@ -22,19 +34,28 @@ export type TermCase =
   | "PascalCase";
 
 export interface Ctx {
-  /** Repository files, optionally filtered by a doublestar glob. */
+  /** Repository files selected by the rule's scope, optionally filtered
+   * by a doublestar glob. Empty when "file_tree" is omitted from facts. */
   files(glob?: string): FileInfo[];
-  /** Read one file's content. Throws on unreadable paths. */
+  /** Read one file's content. Throws on unreadable paths or paths outside Scope. */
   read(path: string): string;
-  /** Classified imports of one file, for every active language target. */
+  /** Classified imports of one selected file across Go, TypeScript/JS,
+   * Python, and Rust (including Rust pub use re-export unwrapping and
+   * out-of-line mod declarations). Empty when out of scope, "imports" is
+   * omitted from facts, or import analysis is unavailable. */
   imports(path: string): ImportInfo[];
-  /** Declared zone names to their member file paths. */
+  /** Declared zone names mapped to their member file paths, filtered to
+   * files selected by the rule's on: / files: scope (after exclusions).
+   * Zones with no selected files map to []; empty map when "file_tree" is
+   * omitted from facts. */
   zones(): Record<string, string[]>;
-  /** Already-observed declarations, imports, and Zone memberships for one
-   * selected subject, including incident dependencies; null outside Scope.
-   * Check availability flags before treating empty arrays as observations. */
+  /** Already-observed declarations, imports, calls, and Zone memberships
+   * for one selected subject, including incident dependencies; null outside
+   * Scope. Check availability flags before treating empty arrays as
+   * observations; fact classes omitted from RuleDef.facts report false
+   * availability flags and empty arrays. */
   facts(path: string): FactsInfo | null;
-  /** The sorted zone names a file belongs to. */
+  /** The sorted zone names a file belongs to (empty outside Scope). */
   zoneOf(path: string): string[];
   /** The project's recorded domain model, read from the domain file
    * named by domain.file in rules.arclint.yaml, else the first of
@@ -75,10 +96,21 @@ export interface RuleDef {
   type: string;
   /** One-line summary shown by arclint rules. */
   description?: string;
-  /** How this rule enforces its claim: exact (imports/syntax facts),
-   * structural (paths/declarations), heuristic (names/regex/complexity),
-   * advisory (guidance only). Default: heuristic, the conservative claim. */
+  /** Author claim for how this rule enforces its constraint: exact
+   * (imports/syntax facts), structural (paths/declarations), heuristic
+   * (names/regex/complexity), advisory (guidance only). Default:
+   * heuristic. Regardless of capability, the engine always evaluates
+   * extensions at heuristic assurance: findings are suspected violations
+   * (still gating at error severity), and absence of findings evaluates
+   * undetermined, never conformance. */
   capability?: Capability;
+  /** Optional Stage 1 fact classes required by check(). Omit to request
+   * all six classes for backwards compatibility. Declaring a subset avoids
+   * unnecessary Stage 1 extraction (such as calls or type resolution) and
+   * gates undeclared classes from ctx.files(), ctx.zones(), ctx.imports(),
+   * and ctx.facts(). Cannot be empty when provided; "resolved_calls"
+   * requires "calls" and "field_types" requires "declarations". */
+  facts?: FactClass[];
   /** Params schema; YAML params are host-validated against it. */
   params?: Schema;
   check(ctx: Ctx, params: Record<string, unknown>): void;

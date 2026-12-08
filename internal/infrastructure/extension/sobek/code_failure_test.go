@@ -346,3 +346,27 @@ export default defineRule({ type: "late", check() { defineRule({ type: "x", chec
 		t.Fatalf("Check error = %v (%T), want a configuration error naming the definition", err, err)
 	}
 }
+
+func TestMalformedFactsAreDefinitionErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ facts, want string }{
+		"empty array":             {`[]`, "defineRule: facts must not be empty"},
+		"non-array string":        {`"imports" as any`, "defineRule: facts must be an array"},
+		"null":                    {`null as any`, "defineRule: facts must be an array"},
+		"unknown class":           {`["bogus" as any]`, `defineRule: invalid fact class "bogus"`},
+		"duplicate class":         {`["imports", "imports"]`, `defineRule: duplicate fact class "imports"`},
+		"resolved_calls no calls": {`["resolved_calls"]`, `defineRule: fact "resolved_calls" requires "calls"`},
+		"field_types no decls":    {`["field_types"]`, `defineRule: fact "field_types" requires "declarations"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := writeExtensions(t, map[string]string{"facts.ts": `
+import { defineRule } from "arclint";
+export default defineRule({ type: "bad-facts", facts: ` + tc.facts + `, check() {} });
+`})
+			_, err := sobekextension.LoadDir(root, sobekextension.Options{})
+			var failed *sobekextension.CodeFailure
+			if err == nil || errors.As(err, &failed) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("LoadDir error = %v (%T), want configuration error containing %q", err, err, tc.want)
+			}
+		})
+	}
+}

@@ -434,3 +434,56 @@ func TestInitializeRepositoryEscapesAControlCharacterInTheDomainFile(t *testing.
 		}
 	}
 }
+
+func TestArchitecturalContextProjectsExtensionWithAndRationale(t *testing.T) {
+	cfg, _ := fixture(t, "m/ok.go")
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, err := rule.New(rule.Spec{
+		ID:        "m/no-io",
+		Type:      rule.TypeExtension,
+		Rationale: "Domain performs no I/O.",
+		Params: rule.ExtensionParams{
+			Uses: "forbid-imports",
+			With: map[string]any{"packages": []any{"net/http", "os"}, "threshold": 2},
+		},
+		Scope: scope,
+	})
+	if err != nil {
+		t.Fatalf("rule.New: %v", err)
+	}
+	cfg.Rules = append(cfg.Rules, ext)
+
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, emptyKnowledge())
+	if err != nil {
+		t.Fatalf("NewGetArchitecturalContext: %v", err)
+	}
+	ctx, err := uc.Execute(application.ContextRequest{Paths: []string{"m/ok.go"}})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	byID := map[string]application.RuleSummary{}
+	for _, r := range ctx.Rules {
+		byID[r.Summary.ID] = r.Summary
+	}
+	extSum, ok := byID["m/no-io"]
+	if !ok {
+		t.Fatalf("extension rule missing from context rules: %v", byID)
+	}
+	if extSum.Rationale != "Domain performs no I/O." {
+		t.Errorf("Rationale = %q, want %q", extSum.Rationale, "Domain performs no I/O.")
+	}
+	if got, want := extSum.FormatWith(), "packages: [net/http, os], threshold: 2"; got != want {
+		t.Errorf("FormatWith() = %q, want %q", got, want)
+	}
+	// Mutating the projected With map/slice must not mutate the rule's own Params.
+	extSum.With["packages"].([]any)[0] = "changed"
+	if orig := ext.Params().(rule.ExtensionParams).With["packages"].([]any)[0]; orig != "net/http" {
+		t.Errorf("mutating projected RuleSummary.With mutated rule params: %v", orig)
+	}
+	if namingSum := byID["t/p:m/snake"]; len(namingSum.With) != 0 || namingSum.FormatWith() != "" {
+		t.Errorf("non-extension rule should carry no With parameters: %+v", namingSum)
+	}
+}

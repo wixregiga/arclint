@@ -63,7 +63,7 @@ func Run(req Request) (Assessment, error) {
 	var evals []Evaluation
 	var diags []Diagnostic
 	var applied, patternBound []string
-	for _, r := range rules {
+	for i, r := range rules {
 		if d, ok := r.Disablement(); ok {
 			diag, err := NewCoverage(r.ID().Qualified(),
 				fmt.Sprintf("rule %s is disabled: %s; not evaluated", r.ID(), d.Reason()))
@@ -73,6 +73,11 @@ func Run(req Request) (Assessment, error) {
 			diags = append(diags, diag)
 			continue
 		}
+		r, err = ResolveExtensionFacts(r, req.Extensions)
+		if err != nil {
+			return Assessment{}, err
+		}
+		rules[i] = r
 		facts := source.forRule(r)
 		var es []Evaluation
 		var ruleDiags []Diagnostic

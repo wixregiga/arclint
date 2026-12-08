@@ -1,6 +1,7 @@
 package rule_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -813,5 +814,81 @@ func TestZoneContextAffiliationAndValidation(t *testing.T) {
 		t.Fatal(err)
 	} else if err := contra.ValidateContext(lang); err == nil || !strings.Contains(err.Error(), "spells bounded context") {
 		t.Errorf("flatcase contradiction = %v", err)
+	}
+}
+
+func TestExtensionEnforcementAndWithExtensionFacts(t *testing.T) {
+	defaultEnf, err := rule.ExtensionEnforcement(nil)
+	if err != nil {
+		t.Fatalf("ExtensionEnforcement(nil) unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(defaultEnf.Facts(), rule.Facts()) {
+		t.Errorf("ExtensionEnforcement(nil).Facts() = %v, want %v", defaultEnf.Facts(), rule.Facts())
+	}
+	if defaultEnf.Assurance() != rule.AssuranceHeuristic {
+		t.Errorf("Assurance = %q, want %q", defaultEnf.Assurance(), rule.AssuranceHeuristic)
+	}
+
+	narrowEnf, err := rule.ExtensionEnforcement([]rule.Fact{rule.FactImports, rule.FactFileTree})
+	if err != nil {
+		t.Fatalf("ExtensionEnforcement(imports, file_tree): %v", err)
+	}
+	wantNarrow := []rule.Fact{rule.FactFileTree, rule.FactImports}
+	if !reflect.DeepEqual(narrowEnf.Facts(), wantNarrow) {
+		t.Errorf("canonical facts = %v, want %v", narrowEnf.Facts(), wantNarrow)
+	}
+	if narrowEnf.Assurance() != rule.AssuranceHeuristic {
+		t.Errorf("narrowed assurance = %q, want %q", narrowEnf.Assurance(), rule.AssuranceHeuristic)
+	}
+
+	for name, bad := range map[string][]rule.Fact{
+		"empty slice":             {},
+		"unknown fact":            {rule.Fact("bogus")},
+		"duplicate fact":          {rule.FactImports, rule.FactImports},
+		"resolved_calls no calls": {rule.FactResolvedCalls},
+		"field_types no decls":    {rule.FactFieldTypes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := rule.ExtensionEnforcement(bad); err == nil {
+				t.Fatalf("ExtensionEnforcement(%v) expected error, got nil", bad)
+			}
+		})
+	}
+
+	extRule, err := rule.New(rule.Spec{
+		ID:     "m/ext",
+		Type:   rule.TypeExtension,
+		Params: rule.ExtensionConstraint{Uses: "probe"},
+		Scope:  mustZoneScope(t, "m"),
+	})
+	if err != nil {
+		t.Fatalf("rule.New extension: %v", err)
+	}
+	narrowed, err := extRule.WithExtensionFacts([]rule.Fact{rule.FactImports, rule.FactFileTree})
+	if err != nil {
+		t.Fatalf("WithExtensionFacts: %v", err)
+	}
+	if !reflect.DeepEqual(narrowed.Enforcement().Facts(), wantNarrow) {
+		t.Errorf("narrowed.Enforcement().Facts() = %v, want %v", narrowed.Enforcement().Facts(), wantNarrow)
+	}
+	if !reflect.DeepEqual(extRule.Enforcement().Facts(), rule.Facts()) {
+		t.Errorf("WithExtensionFacts mutated original rule: got %v", extRule.Enforcement().Facts())
+	}
+
+	snake, err := rule.NewCaseSpec("snake_case")
+	if err != nil {
+		t.Fatal(err)
+	}
+	namingRule, err := rule.New(rule.Spec{
+		ID:     "m/snake",
+		Type:   rule.TypeNaming,
+		Params: rule.NamingConstraint{Case: snake},
+		Scope:  mustZoneScope(t, "m"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := namingRule.WithExtensionFacts([]rule.Fact{rule.FactFileTree}); err == nil {
+		t.Errorf("WithExtensionFacts on non-extension rule expected error, got nil")
 	}
 }

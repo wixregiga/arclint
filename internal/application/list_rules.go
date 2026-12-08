@@ -32,6 +32,8 @@ type RuleSummary struct {
 	Origin         string
 	Disabled       bool
 	DisabledReason string
+	// With holds validated parameters for an extension Rule when set.
+	With map[string]any
 }
 
 // Text returns the authored explanation when supplied, otherwise the
@@ -41,6 +43,15 @@ func (s RuleSummary) Text() string {
 		return s.Rationale
 	}
 	return s.Proposition
+}
+
+// FormatWith renders validated extension parameters deterministically as
+// "key: value, ..."; empty when the Rule carries no parameters.
+func (s RuleSummary) FormatWith() string {
+	if len(s.With) == 0 {
+		return ""
+	}
+	return formatExtensionParams(s.With)
 }
 
 // builtInOrigin is how a listing says a Rule is built in: the phrase

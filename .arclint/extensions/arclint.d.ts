@@ -32,9 +32,20 @@ declare module "arclint" {
   }
   /**
    * ImportInfo is one classified import occurrence as exposed to
-   * ctx.imports(path) and ctx.facts(path).imports, for every active language target.
+   * ctx.imports(path) and ctx.facts(path).imports, for every active language target:
+   * Go (package-granular, including blank _ imports), TypeScript/JS (relative,
+   * workspace, and tsconfig paths/baseUrl), Python (dotted/relative modules and
+   * PEP 420 package directories), and Rust (use trees, extern crate, out-of-line
+   * mod declarations appearing as internal imports, and unshadowed root-qualified
+   * inline paths; pub use re-exports unwrap to their declaring module files and
+   * re-exported stdlib entries, while #[cfg(test)] items are omitted).
    */
   export interface ImportInfo {
+    /**
+     * Path is the import specifier as written (for Rust stdlib/external imports,
+     * the normalized stdlib module path or Cargo crate name; for Rust mod
+     * declarations, the module name).
+     */
     path: string;
     line: number /* int */;
     /**
@@ -42,13 +53,17 @@ declare module "arclint" {
      */
     class: string;
     /**
-     * TargetDir is the repo-relative package directory for internal
-     * imports resolved into the tree, else "".
+     * TargetDir is the repo-relative package or containing directory for
+     * internal imports resolved into the tree (package directory for Go;
+     * target file's directory or package/crate directory fallback for
+     * TypeScript/JS, Python, and Rust), else "".
      */
     targetDir: string;
     /**
      * TargetFile is the repo-relative file an internal import resolves to
-     * for file-granular languages (JS/TS, Python), else "".
+     * for file-granular languages (TypeScript/JS, Python, and Rust), else ""
+     * (always "" for Go, and "" when a Python package directory or Rust
+     * crate target does not resolve to one file).
      */
     targetFile: string;
     /**
@@ -191,11 +206,12 @@ declare module "arclint" {
      */
     zones: string[];
     /**
-     * Package is the Go package clause; "" for other languages.
+     * Package is the Go package clause or Rust crate identifier; "" for other languages.
      */
     package: string;
     /**
-     * ImportsAvailable is false when imports are unsupported or parsing failed.
+     * ImportsAvailable is false when imports are unsupported, parsing failed,
+     * or the extension's facts declaration omitted "imports".
      */
     importsAvailable: boolean;
     /**
@@ -205,26 +221,31 @@ declare module "arclint" {
     imports: ImportInfo[];
     /**
      * Dependencies preserves incoming and outgoing evidence involving this
-     * subject. A directory target is never an exact file dependency.
+     * subject. A directory target is never an exact file dependency. Empty when
+     * "imports" was omitted from facts.
      */
     dependencies: DependencyInfo[];
     /**
-     * DeclarationsAvailable is false when declarations were not supplied or parsing failed.
+     * DeclarationsAvailable is false when declarations were not supplied,
+     * parsing failed, or the extension's facts declaration omitted "declarations".
      */
     declarationsAvailable: boolean;
     decls: DeclInfo[];
     /**
      * FieldTypesAvailable is true when every field declaration carries
-     * the declarations it holds.
+     * the declarations it holds (false when "field_types" was omitted from facts
+     * or unavailable).
      */
     fieldTypesAvailable: boolean;
     /**
-     * CallsAvailable is false when calls were not supplied or parsing failed.
+     * CallsAvailable is false when calls were not supplied, parsing failed,
+     * or the extension's facts declaration omitted "calls".
      */
     callsAvailable: boolean;
     calls: CallInfo[];
     /**
-     * ResolvedCallsAvailable is true when every call carries its target.
+     * ResolvedCallsAvailable is true when every call carries its target (false
+     * when "resolved_calls" was omitted from facts or unavailable).
      */
     resolvedCallsAvailable: boolean;
     parseError?: string;
@@ -416,6 +437,18 @@ declare module "arclint" {
 
   export type Capability = "exact" | "structural" | "heuristic" | "advisory";
 
+  /** Stage 1 fact classes an extension may request in defineRule({ facts }).
+   * When facts is omitted, all six classes are supplied for backwards
+   * compatibility. "resolved_calls" requires "calls", and "field_types"
+   * requires "declarations". */
+  export type FactClass =
+    | "file_tree"
+    | "imports"
+    | "declarations"
+    | "calls"
+    | "resolved_calls"
+    | "field_types";
+
   /** Published TermCases: renderings of a recorded vocabulary term as a
    * path or identifier segment. The same closed set rules.arclint.yaml accepts in
    * {name:<case>} placeholders. */
@@ -427,19 +460,28 @@ declare module "arclint" {
     | "PascalCase";
 
   export interface Ctx {
-    /** Repository files, optionally filtered by a doublestar glob. */
+    /** Repository files selected by the rule's scope, optionally filtered
+     * by a doublestar glob. Empty when "file_tree" is omitted from facts. */
     files(glob?: string): FileInfo[];
-    /** Read one file's content. Throws on unreadable paths. */
+    /** Read one file's content. Throws on unreadable paths or paths outside Scope. */
     read(path: string): string;
-    /** Classified imports of one file, for every active language target. */
+    /** Classified imports of one selected file across Go, TypeScript/JS,
+     * Python, and Rust (including Rust pub use re-export unwrapping and
+     * out-of-line mod declarations). Empty when out of scope, "imports" is
+     * omitted from facts, or import analysis is unavailable. */
     imports(path: string): ImportInfo[];
-    /** Declared zone names to their member file paths. */
+    /** Declared zone names mapped to their member file paths, filtered to
+     * files selected by the rule's on: / files: scope (after exclusions).
+     * Zones with no selected files map to []; empty map when "file_tree" is
+     * omitted from facts. */
     zones(): Record<string, string[]>;
-    /** Already-observed declarations, imports, and Zone memberships for one
-     * selected subject, including incident dependencies; null outside Scope.
-     * Check availability flags before treating empty arrays as observations. */
+    /** Already-observed declarations, imports, calls, and Zone memberships
+     * for one selected subject, including incident dependencies; null outside
+     * Scope. Check availability flags before treating empty arrays as
+     * observations; fact classes omitted from RuleDef.facts report false
+     * availability flags and empty arrays. */
     facts(path: string): FactsInfo | null;
-    /** The sorted zone names a file belongs to. */
+    /** The sorted zone names a file belongs to (empty outside Scope). */
     zoneOf(path: string): string[];
     /** The project's recorded domain model, read from the domain file
      * named by domain.file in rules.arclint.yaml, else the first of
@@ -480,10 +522,21 @@ declare module "arclint" {
     type: string;
     /** One-line summary shown by arclint rules. */
     description?: string;
-    /** How this rule enforces its claim: exact (imports/syntax facts),
-     * structural (paths/declarations), heuristic (names/regex/complexity),
-     * advisory (guidance only). Default: heuristic, the conservative claim. */
+    /** Author claim for how this rule enforces its constraint: exact
+     * (imports/syntax facts), structural (paths/declarations), heuristic
+     * (names/regex/complexity), advisory (guidance only). Default:
+     * heuristic. Regardless of capability, the engine always evaluates
+     * extensions at heuristic assurance: findings are suspected violations
+     * (still gating at error severity), and absence of findings evaluates
+     * undetermined, never conformance. */
     capability?: Capability;
+    /** Optional Stage 1 fact classes required by check(). Omit to request
+     * all six classes for backwards compatibility. Declaring a subset avoids
+     * unnecessary Stage 1 extraction (such as calls or type resolution) and
+     * gates undeclared classes from ctx.files(), ctx.zones(), ctx.imports(),
+     * and ctx.facts(). Cannot be empty when provided; "resolved_calls"
+     * requires "calls" and "field_types" requires "declarations". */
+    facts?: FactClass[];
     /** Params schema; YAML params are host-validated against it. */
     params?: Schema;
     check(ctx: Ctx, params: Record<string, unknown>): void;

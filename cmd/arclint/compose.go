@@ -167,6 +167,7 @@ func run(args []string) int {
 	if err != nil {
 		return configError(err)
 	}
+	showRule = showRule.WithExtensionFacts(extensions)
 	assess, err := application.NewAssessConformance(repository, observations, baselines, extensions, knowledge)
 	if err != nil {
 		return configError(err)

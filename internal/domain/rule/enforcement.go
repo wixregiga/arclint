@@ -258,6 +258,42 @@ func (e Enforcement) SupportsLanguage(l Language) bool {
 // IsZero reports an unconstructed Enforcement.
 func (e Enforcement) IsZero() bool { return e.evidence == "" }
 
+// ExtensionEnforcement builds the Enforcement for an Extension Rule with the
+// declared fact classes, or all six fact classes when facts is nil.
+// Extension enforcement always carries Heuristic assurance regardless of any
+// extension-level claim.
+func ExtensionEnforcement(facts []Fact) (Enforcement, error) {
+	if facts == nil {
+		return NewEnforcement(nil, Facts(),
+			"TypeScript extension executed in the sandboxed SDK runtime",
+			AssuranceHeuristic,
+			[]string{"the engine treats extension evidence as heuristic regardless of the extension's own declaration"}, true)
+	}
+	if len(facts) == 0 {
+		return Enforcement{}, fmt.Errorf("enforcement: no fact requirements declared")
+	}
+	seen := make(map[Fact]bool, len(facts))
+	for _, f := range facts {
+		if !f.Valid() {
+			return Enforcement{}, fmt.Errorf("enforcement: fact %q invalid", f)
+		}
+		if seen[f] {
+			return Enforcement{}, fmt.Errorf("enforcement: duplicate fact %q", f)
+		}
+		seen[f] = true
+	}
+	ordered := make([]Fact, 0, len(facts))
+	for _, canonical := range Facts() {
+		if seen[canonical] {
+			ordered = append(ordered, canonical)
+		}
+	}
+	return NewEnforcement(nil, ordered,
+		"TypeScript extension executed in the sandboxed SDK runtime",
+		AssuranceHeuristic,
+		[]string{"the engine treats extension evidence as heuristic regardless of the extension's own declaration"}, true)
+}
+
 // BuiltinEnforcement is the canonical Enforcement of each Rule Type in
 // this build of the target engine. Import-fact Rules cover Go only for
 // now; expression Rules are declared but not yet evaluable, so they
@@ -295,10 +331,7 @@ func BuiltinEnforcement(t Type) Enforcement {
 			"word count of every recorded text against the word limit of its kind", AssuranceExact, nil, true)
 		return e
 	case TypeExtension:
-		e, _ := NewEnforcement(nil, []Fact{FactFileTree, FactImports, FactDeclarations, FactCalls, FactResolvedCalls, FactFieldTypes},
-			"TypeScript extension executed in the sandboxed SDK runtime",
-			AssuranceHeuristic,
-			[]string{"the engine treats extension evidence as heuristic regardless of the extension's own declaration"}, true)
+		e, _ := ExtensionEnforcement(nil)
 		return e
 	}
 	return Enforcement{}

@@ -1005,3 +1005,72 @@ func TestJSONContextIncludesZoneContextAffiliatedAndTerrain(t *testing.T) {
 		t.Fatalf("terrain = %v", terrain)
 	}
 }
+
+func TestJSONContextAndRuleSummaryIncludeExtensionWith(t *testing.T) {
+	with := map[string]any{"packages": []any{"os", "net"}}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.ContextReport{
+		Context: application.ArchitecturalContext{
+			Scope: "domain/order.go",
+			Rules: []application.AppliedRule{
+				{
+					Summary: application.RuleSummary{
+						ID: "domain/no-io", Type: "extension", Severity: "error",
+						Proposition: "satisfies extension rule \"forbid-imports\"",
+						Rationale:   "Domain performs no I/O.",
+						With:        with,
+					},
+					Reason: "selects the file through Zone(s) domain",
+				},
+				{
+					Summary: application.RuleSummary{
+						ID: "web/layout", Type: "extension", Severity: "error",
+						Proposition: "satisfies extension rule \"web-source-layout\"",
+					},
+					Reason: "selects the file through Zone(s) web_source",
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ctxDoc struct {
+		Rules []struct {
+			Summary map[string]any
+		}
+	}
+	if err := json.Unmarshal(buf.Bytes(), &ctxDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(ctxDoc.Rules) != 2 {
+		t.Fatalf("rules = %+v", ctxDoc.Rules)
+	}
+	first := ctxDoc.Rules[0].Summary
+	if first["Rationale"] != "Domain performs no I/O." {
+		t.Errorf("Rationale = %v", first["Rationale"])
+	}
+	pkgs, ok := first["With"].(map[string]any)["packages"].([]any)
+	if !ok || len(pkgs) != 2 || pkgs[0] != "os" || pkgs[1] != "net" {
+		t.Errorf("With = %v", first["With"])
+	}
+	if _, present := ctxDoc.Rules[1].Summary["With"]; present {
+		t.Errorf("empty With must be omitted: %v", ctxDoc.Rules[1].Summary)
+	}
+
+	buf.Reset()
+	if err := New().Render(&buf, cli.RuleListReport{
+		Rules: []application.RuleSummary{{
+			ID: "domain/no-io", Type: "extension", Severity: "error",
+			Proposition: "p", Assurance: "heuristic", With: with,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var listDocs []map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &listDocs); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := listDocs[0]["with"].(map[string]any); !ok {
+		t.Errorf("rule summary JSON missing lowerCamel with: %v", listDocs[0])
+	}
+}

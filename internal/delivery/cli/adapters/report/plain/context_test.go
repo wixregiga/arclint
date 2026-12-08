@@ -342,3 +342,60 @@ func TestPlainContextRendersZoneContextAffiliatedDomainAndTerrain(t *testing.T) 
 		}
 	}
 }
+
+func TestPlainContextRendersExtensionWithAndRationale(t *testing.T) {
+	ctx := application.ArchitecturalContext{
+		Scope: "domain/order.go",
+		Rules: []application.AppliedRule{
+			{
+				Summary: application.RuleSummary{
+					ID:             "domain/no-io",
+					Type:           "extension",
+					Severity:       "error",
+					AssuranceLabel: "heuristic",
+					Rationale:      "Domain performs no I/O; adapters do.",
+					With:           map[string]any{"packages": []any{"os", "net"}, "limit": 1},
+				},
+				Reason: "selects the file through Zone(s) domain",
+			},
+			{
+				Summary: application.RuleSummary{
+					ID:             "web/layout",
+					Type:           "extension",
+					Severity:       "error",
+					AssuranceLabel: "heuristic",
+					Rationale:      "Layout follows FSD.",
+				},
+				Reason: "selects the file repository-wide",
+			},
+			{
+				Summary: application.RuleSummary{
+					ID:             "source/snake-case",
+					Type:           "naming",
+					Severity:       "error",
+					AssuranceLabel: "exact",
+					Rationale:      "Go files use snake_case.",
+				},
+				Reason: "selects the file through Zone(s) source",
+			},
+		},
+	}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.ContextReport{Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"",
+		"applicable rules:",
+		"  domain/no-io [extension/error/heuristic]: selects the file through Zone(s) domain",
+		"    with: limit: 1, packages: [os, net]",
+		"    rationale: Domain performs no I/O; adapters do.",
+		"  web/layout [extension/error/heuristic]: selects the file repository-wide",
+		"    rationale: Layout follows FSD.",
+		"  source/snake-case [naming/error/exact]: selects the file through Zone(s) source",
+		"",
+	}, "\n")
+	if !strings.HasSuffix(buf.String(), want) {
+		t.Fatalf("got:\n%s\nwant suffix:\n%s", buf.String(), want)
+	}
+}

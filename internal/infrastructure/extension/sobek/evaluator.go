@@ -81,6 +81,21 @@ func SuppliedSourceName(ext rule.ConfiguredExtension) string {
 	return ext.Pattern.String() + "/extensions/" + ext.Extension.FileName()
 }
 
+// RequiredFacts implements conformance.ExtensionFactRequirements: returns the
+// declared Stage 1 fact classes for extension, or (nil, false, nil) when the
+// extension omitted facts or is not registered.
+func (e *Evaluator) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+	e.load()
+	if e.loadErr != nil {
+		return nil, false, extensionFailure(e.loadErr)
+	}
+	ruleType := e.registry.Get(extension)
+	if ruleType == nil || len(ruleType.Facts) == 0 {
+		return nil, false, nil
+	}
+	return append([]rule.Fact(nil), ruleType.Facts...), true, nil
+}
+
 // Evaluate runs one extension rule over the selected subjects.
 func (e *Evaluator) Evaluate(extension string, params map[string]any, limit rule.TimeLimit,
 	facts conformance.Facts, knowledge vocab.UbiquitousLanguage,
@@ -206,7 +221,7 @@ func (e *Evaluator) host(supplied conformance.Facts, knowledge vocab.UbiquitousL
 		Imports: func(path string) []ImportInfo {
 			facts, ok := supplied.FactsFor(path)
 			if !ok || !facts.Supports(rule.FactImports) {
-				return nil
+				return []ImportInfo{}
 			}
 			return imports(path)
 		},

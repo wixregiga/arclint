@@ -71,7 +71,8 @@ export default defineRule({
 | `type` | yes | Registered extension name; `uses` in rules.arclint.yaml |
 | `check` | yes | `(ctx, params) => void` |
 | `description` | no | One-line summary |
-| `capability` | no | Author claim: `exact` \| `structural` \| `heuristic` \| `advisory` (default `heuristic`) |
+| `capability` | no | Author claim: `exact` \| `structural` \| `heuristic` \| `advisory` (default `heuristic`; engine always evaluates extensions at `heuristic` assurance) |
+| `facts` | no | Optional Stage 1 fact classes (`file_tree`, `imports`, `declarations`, `calls`, `resolved_calls`, `field_types`); omits defaults to all six |
 | `params` | no | Schema built with `s`; default empty object, no additional properties |
 
 Default-export one `defineRule(...)` result, or an array of them. Duplicate
@@ -140,10 +141,10 @@ globals.
 
 | call | returns |
 |---|---|
-| `ctx.files(glob?)` | selected subjects as `FileInfo`, optionally filtered by a doublestar glob |
+| `ctx.files(glob?)` | selected subjects as `FileInfo`, optionally filtered by a doublestar glob (empty unless `"file_tree"` is in `facts`) |
 | `ctx.read(path)` | one selected file's content; throws when out of scope or unreadable |
-| `ctx.imports(path)` | classified imports (`stdlib` \| `internal` \| `external` \| `unknown` \| `cgo`) with `targetDir` / `targetFile` when resolved |
-| `ctx.zones()` | declared Zone names to their **selected** member paths |
+| `ctx.imports(path)` | classified imports (`stdlib` \| `internal` \| `external` \| `unknown` \| `cgo`) with `targetDir` / `targetFile` when resolved (empty unless `"imports"` is in `facts`) |
+| `ctx.zones()` | declared Zone names to their **selected** member paths, filtered to the rule's `on:` / `files:` scope (empty map unless `"file_tree"` is in `facts`) |
 | `ctx.facts(path)` | available declarations, outgoing imports, incident dependencies, and Zone memberships for a selected subject; `null` outside Scope |
 | `ctx.zoneOf(path)` | sorted Zone names containing the path (empty when out of scope) |
 | `ctx.report(v)` | record one finding |
@@ -264,9 +265,19 @@ no findings evaluate undetermined, never conformance.
 
 Go, TypeScript, Python, and Rust supply observations through the same scoped Facts
 contract and the same SDK methods. The observations retain language-specific
-precision: a Go package target remains a directory, while a resolved TypeScript,
-Python, or Rust file target retains its exact path (falling back to a crate or
-module directory when unresolved to a single file).
+precision: a Go package target remains a directory (`targetFile` is always `""`),
+while a resolved TypeScript, Python, or Rust file target retains its exact path
+(`targetFile`), falling back to a package or crate directory (`targetDir`) when
+unresolved to a single file. In Rust, out-of-line `mod` declarations appear as
+`internal` imports and `pub use` re-exports unwrap to their declaring module
+file(s) and re-exported standard-library entries, while `#[cfg(test)]` items are
+omitted from production imports.
+
+Declare `facts` on `defineRule(...)` (for example `facts: ["file_tree", "imports"]`)
+when an extension needs only a subset of fact classes; Stage 1 then skips
+extracting declarations, calls, or type resolution for that extension and gates
+undeclared classes behind false availability flags and empty arrays. Extensions
+that omit `facts` continue receiving all six classes.
 
 `ctx.facts(path)` includes already-collected imports by default alongside
 `decls`. No opt-in, command, second query, or additional parse is needed.

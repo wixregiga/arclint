@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -521,5 +522,103 @@ func TestAssessConformanceAsksForTheNamedTestFiles(t *testing.T) {
 	}
 	if got := observations.namedTests; len(got) != 0 {
 		t.Errorf("named test files without the rule judging tests = %v, want none", got)
+	}
+}
+
+type stubExtensionEvaluator struct {
+	facts map[string][]rule.Fact
+}
+
+func (s stubExtensionEvaluator) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+	declared, ok := s.facts[extension]
+	if !ok {
+		return nil, false, nil
+	}
+	return append([]rule.Fact(nil), declared...), true, nil
+}
+
+func (s stubExtensionEvaluator) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts, vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {
+	return conformance.ExtensionRun{}, nil
+}
+
+func TestAssessConformanceAndShowRuleUseDeclaredExtensionFacts(t *testing.T) {
+	glob, err := rule.NewGlob("m/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := rule.NewZone("m", "test zone", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowRule, err := rule.New(rule.Spec{
+		ID: "m/narrow", Type: rule.TypeExtension, Params: rule.ExtensionParams{Uses: "imports-only"}, Scope: scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultRule, err := rule.New(rule.Spec{
+		ID: "m/default", Type: rule.TypeExtension, Params: rule.ExtensionParams{Uses: "all-facts"}, Scope: scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "m/ok.go"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := stubExtensionEvaluator{facts: map[string][]rule.Fact{
+		"imports-only": {rule.FactFileTree, rule.FactImports},
+	}}
+
+	narrowCfg := rule.Configured{Rules: []rule.Rule{narrowRule}, Zones: []rule.Zone{zone}, Languages: []rule.Language{rule.LanguageGo}}
+	narrowObs := &fakeObservations{obs: obs}
+	assessNarrow, err := application.NewAssessConformance(fakeRepository{narrowCfg}, narrowObs, &fakeBaselineSource{}, ext, emptyKnowledge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assessNarrow.Execute(application.AssessConformanceRequest{}); err != nil {
+		t.Fatalf("Execute narrow: %v", err)
+	}
+	wantNarrow := []rule.Fact{rule.FactFileTree, rule.FactImports}
+	if !reflect.DeepEqual(narrowObs.facts, wantNarrow) {
+		t.Errorf("narrow extension Stage 1 facts = %v, want %v", narrowObs.facts, wantNarrow)
+	}
+
+	defaultCfg := rule.Configured{Rules: []rule.Rule{defaultRule}, Zones: []rule.Zone{zone}, Languages: []rule.Language{rule.LanguageGo}}
+	defaultObs := &fakeObservations{obs: obs}
+	assessDefault, err := application.NewAssessConformance(fakeRepository{defaultCfg}, defaultObs, &fakeBaselineSource{}, ext, emptyKnowledge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assessDefault.Execute(application.AssessConformanceRequest{}); err != nil {
+		t.Fatalf("Execute default: %v", err)
+	}
+	if len(defaultObs.facts) != len(rule.Facts()) {
+		t.Errorf("omitted facts should request all 6 classes, got %v", defaultObs.facts)
+	}
+
+	bothCfg := rule.Configured{Rules: []rule.Rule{narrowRule, defaultRule}, Zones: []rule.Zone{zone}, Languages: []rule.Language{rule.LanguageGo}}
+	show, err := application.NewShowRule(fakeRepository{bothCfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	show = show.WithExtensionFacts(ext)
+	narrowDetail, err := show.Execute("m/narrow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(narrowDetail.Facts, []string{"file_tree", "imports"}) {
+		t.Errorf("ShowRule m/narrow facts = %v, want [file_tree imports]", narrowDetail.Facts)
+	}
+	defaultDetail, err := show.Execute("m/default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(defaultDetail.Facts) != len(rule.Facts()) {
+		t.Errorf("ShowRule m/default facts = %v, want all 6", defaultDetail.Facts)
 	}
 }

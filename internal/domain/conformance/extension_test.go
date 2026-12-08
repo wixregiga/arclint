@@ -16,12 +16,25 @@ type fakeExtensions struct {
 	elapsed  time.Duration
 	source   string
 	err      error
+	facts    map[string][]rule.Fact
+	reqErr   error
 	saw      struct {
 		extension string
 		params    map[string]any
 		limit     rule.TimeLimit
 		subjects  []string
 	}
+}
+
+func (f *fakeExtensions) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+	if f.reqErr != nil {
+		return nil, false, f.reqErr
+	}
+	declared, ok := f.facts[extension]
+	if !ok {
+		return nil, false, nil
+	}
+	return append([]rule.Fact(nil), declared...), true, nil
 }
 
 func (f *fakeExtensions) Evaluate(extension string, params map[string]any, limit rule.TimeLimit, facts conformance.Facts,
@@ -273,4 +286,85 @@ func diagKeys(a conformance.Assessment) []string {
 		out = append(out, string(d.Kind())+"|"+d.RuleID()+"|"+d.Path()+"|"+d.Message())
 	}
 	return out
+}
+
+type factsObservingExtension struct {
+	facts       map[string][]rule.Fact
+	reqErr      error
+	evalErr     error
+	sawImports  bool
+	sawDecls    bool
+	sawFilesLen int
+}
+
+func (f *factsObservingExtension) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+	if f.reqErr != nil {
+		return nil, false, f.reqErr
+	}
+	declared, ok := f.facts[extension]
+	if !ok {
+		return nil, false, nil
+	}
+	return append([]rule.Fact(nil), declared...), true, nil
+}
+
+func (f *factsObservingExtension) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, facts conformance.Facts, _ vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {
+	if f.evalErr != nil {
+		return conformance.ExtensionRun{}, f.evalErr
+	}
+	f.sawFilesLen = len(facts.Files())
+	if lf, ok := facts.FactsFor("m/dirty.go"); ok {
+		f.sawImports = lf.ImportsAvailable
+		f.sawDecls = lf.DeclarationsAvailable
+	}
+	return conformance.ExtensionRun{}, nil
+}
+
+func TestConformanceRunResolvesDeclaredExtensionFacts(t *testing.T) {
+	zones := []rule.Zone{mustZone(t, "m", "m/**")}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "m/dirty.go"}}, map[string]conformance.LanguageFacts{
+		"m/dirty.go": {
+			Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true,
+			Imports:      []conformance.Import{{Path: "fmt", Line: 1, Class: conformance.ImportStdlib}},
+			Declarations: []conformance.Declaration{{Kind: "func", Name: "Dirty"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := mustRule(t, rule.Spec{
+		ID:     "m/ext",
+		Type:   rule.TypeExtension,
+		Params: rule.ExtensionParams{Uses: "imports-only"},
+		Scope:  zoneScope(t, "m"),
+	})
+
+	ext := &factsObservingExtension{facts: map[string][]rule.Fact{"imports-only": {rule.FactImports}}}
+	if _, err := conformance.Run(conformance.Request{Rules: []rule.Rule{r}, Zones: zones, Observations: obs, Extensions: ext}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !ext.sawImports || ext.sawDecls || ext.sawFilesLen != 0 {
+		t.Errorf("Run did not narrow facts: sawImports=%v sawDecls=%v sawFilesLen=%d", ext.sawImports, ext.sawDecls, ext.sawFilesLen)
+	}
+
+	failure, err := conformance.NewExtensionFailure(conformance.ExtensionFailureSpec{
+		Source: ".arclint/extensions/broken.ts", Phase: conformance.PhaseRegistration,
+		Limit: rule.DefaultTimeLimit.Duration(), Raised: "boom",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := &factsObservingExtension{reqErr: failure, evalErr: failure}
+	a, err := conformance.Run(conformance.Request{Rules: []rule.Rule{r}, Zones: zones, Observations: obs, Extensions: stopped})
+	if err != nil {
+		t.Fatalf("Run with registration ExtensionFailure should emit not_evaluated, got error: %v", err)
+	}
+	if len(a.Diagnostics()) == 0 || a.Diagnostics()[0].Kind() != conformance.DiagnosticNotEvaluated {
+		t.Errorf("expected DiagnosticNotEvaluated, got %v", diagKeys(a))
+	}
+
+	hardErr := &factsObservingExtension{reqErr: errors.New("bad facts declaration")}
+	if _, err := conformance.Run(conformance.Request{Rules: []rule.Rule{r}, Zones: zones, Observations: obs, Extensions: hardErr}); err == nil {
+		t.Errorf("expected hard RequiredFacts error to stop conformance.Run")
+	}
 }

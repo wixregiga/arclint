@@ -3,6 +3,7 @@ package application
 import (
 	"fmt"
 
+	"github.com/wixregiga/arclint/internal/domain/conformance"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
@@ -36,7 +37,8 @@ type RuleDetail struct {
 // ShowRule shows one configured Rule, its schema, provenance, and
 // enforcement limitations.
 type ShowRule struct {
-	rules rule.Repository
+	rules          rule.Repository
+	extensionFacts conformance.ExtensionFactRequirements
 }
 
 // NewShowRule requires the Rule repository port.
@@ -47,11 +49,21 @@ func NewShowRule(rules rule.Repository) (ShowRule, error) {
 	return ShowRule{rules: rules}, nil
 }
 
+// WithExtensionFacts lends the extension fact-requirement lookup so
+// ShowRule reports declared facts for Extension Rules.
+func (uc ShowRule) WithExtensionFacts(extensionFacts conformance.ExtensionFactRequirements) ShowRule {
+	uc.extensionFacts = extensionFacts
+	return uc
+}
+
 // Execute resolves one Rule by its qualified identity.
 func (uc ShowRule) Execute(id string) (RuleDetail, error) {
 	r, err := findRule(uc.rules, id)
 	if err != nil {
 		return RuleDetail{}, err
+	}
+	if resolved, err := conformance.ResolveExtensionFacts(r, uc.extensionFacts); err == nil {
+		r = resolved
 	}
 	detail := RuleDetail{
 		Summary:          summarize(r),
@@ -132,5 +144,33 @@ func summarize(r rule.Rule) RuleSummary {
 		s.Disabled = true
 		s.DisabledReason = d.Reason()
 	}
+	if params, ok := r.Params().(rule.ExtensionParams); ok && len(params.With) > 0 {
+		s.With = cloneParamsMap(params.With)
+	}
 	return s
+}
+
+func cloneParamsMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneParamValue(v)
+	}
+	return out
+}
+
+func cloneParamValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneParamsMap(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = cloneParamValue(elem)
+		}
+		return cp
+	case []string:
+		return append([]string(nil), val...)
+	default:
+		return v
+	}
 }

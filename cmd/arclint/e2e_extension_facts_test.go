@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -319,5 +320,135 @@ export default defineRule({
 	}
 	if operational != 0 || violations != 1 {
 		t.Fatalf("wanted 0 operational and 1 violation, got %d operational and %d violations:\n%s", operational, violations, stdout)
+	}
+}
+
+func TestExtensionDeclarativeFactsEndToEnd(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+zones:
+  src: src/**
+rules:
+  src/narrow:
+    on: src
+    uses: narrow-probe
+  src/omitted:
+    on: src
+    uses: default-probe
+`)
+	write(t, root, "go.mod", "module example.test/facts\n\ngo 1.24\n")
+	write(t, root, "src/order.go", `package src
+import "fmt"
+func Place() { fmt.Println("ok") }
+`)
+	write(t, root, ".arclint/extensions/probes.ts", `import { defineRule } from "arclint";
+export default [
+  defineRule({
+    type: "narrow-probe",
+    facts: ["file_tree", "imports"],
+    check(ctx) {
+      const f = ctx.facts("src/order.go");
+      if (!f) throw new Error("missing facts");
+      ctx.report({
+        path: "src/order.go",
+        message: JSON.stringify({
+          files: ctx.files().length,
+          zones: ctx.zones().src.length,
+          imp: f.importsAvailable,
+          decl: f.declarationsAvailable,
+          calls: f.callsAvailable,
+          res: f.resolvedCallsAvailable,
+          ft: f.fieldTypesAvailable,
+          declsLen: f.decls.length,
+          callsLen: f.calls.length,
+        }),
+      });
+    },
+  }),
+  defineRule({
+    type: "default-probe",
+    check(ctx) {
+      const f = ctx.facts("src/order.go");
+      if (!f) throw new Error("missing facts");
+      ctx.report({
+        path: "src/order.go",
+        message: JSON.stringify({
+          imp: f.importsAvailable,
+          decl: f.declarationsAvailable,
+          calls: f.callsAvailable,
+          res: f.resolvedCallsAvailable,
+          ft: f.fieldTypesAvailable,
+          declsLen: f.decls.length,
+          callsLen: f.calls.length,
+        }),
+      });
+    },
+  }),
+];
+`)
+
+	narrowRuleOut, stderr, code := runBin(t, root, os.Environ(), "rules", "src/narrow", "--no-color")
+	if code != 0 || !strings.Contains(narrowRuleOut, "facts:       file_tree, imports\n") {
+		t.Fatalf("rules src/narrow: exit %d\nstdout:\n%s\nstderr:\n%s", code, narrowRuleOut, stderr)
+	}
+	defaultRuleOut, stderr, code := runBin(t, root, os.Environ(), "rules", "src/omitted", "--no-color")
+	if code != 0 || !strings.Contains(defaultRuleOut, "facts:       file_tree, imports, declarations, calls, resolved_calls, field_types\n") {
+		t.Fatalf("rules src/omitted: exit %d\nstdout:\n%s\nstderr:\n%s", code, defaultRuleOut, stderr)
+	}
+
+	stdout, stderr, code := runBin(t, root, os.Environ(), "check", "--format", "json")
+	if code != 1 {
+		t.Fatalf("check: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	var diagnostics []diagnosticDoc
+	if err := json.Unmarshal([]byte(stdout), &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	gotByRule := map[string]string{}
+	for _, d := range diagnostics {
+		if d.Kind == "violation" {
+			gotByRule[d.RuleID] = d.Message
+		}
+	}
+	wantNarrow := `{"files":1,"zones":1,"imp":true,"decl":false,"calls":false,"res":false,"ft":false,"declsLen":0,"callsLen":0}`
+	if gotByRule["src/narrow"] != wantNarrow {
+		t.Errorf("src/narrow reported %s, want %s", gotByRule["src/narrow"], wantNarrow)
+	}
+	wantDefault := `{"imp":true,"decl":true,"calls":true,"res":true,"ft":true,"declsLen":1,"callsLen":1}`
+	if gotByRule["src/omitted"] != wantDefault {
+		t.Errorf("src/omitted reported %s, want %s", gotByRule["src/omitted"], wantDefault)
+	}
+
+	// Rule Test harness must observe the fixture with the same declared facts.
+	fixture, err := json.Marshal(map[string]any{
+		"rule": "src/narrow",
+		"files": map[string]string{
+			"src/order.go": "package src\nimport \"fmt\"\nfunc Place() { fmt.Println(\"ok\") }\n",
+		},
+		"expect": []map[string]any{{
+			"kind":    "violation",
+			"path":    "src/order.go",
+			"message": wantNarrow,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ".arclint/tests/narrow.yaml", string(fixture))
+	stdout, stderr, code = runBin(t, root, os.Environ(), "rules", "test", "--format", "json")
+	if code != 0 {
+		t.Fatalf("rules test: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+
+	// Invalid facts declaration fails at registration as a configuration error (exit 2).
+	write(t, root, ".arclint/extensions/probes.ts", `import { defineRule } from "arclint";
+export default [
+  defineRule({ type: "narrow-probe", facts: ["resolved_calls"], check() {} }),
+  defineRule({ type: "default-probe", check() {} }),
+];
+`)
+	_, stderr, code = runBin(t, root, os.Environ(), "check")
+	if code != 2 || !strings.Contains(stderr, `fact "resolved_calls" requires "calls"`) {
+		t.Fatalf("invalid facts exit = %d, stderr = %s; want exit 2 naming prerequisite", code, stderr)
 	}
 }

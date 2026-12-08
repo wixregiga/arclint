@@ -7,6 +7,7 @@ import (
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli/adapters/report/internal/domaintext"
 	"github.com/wixregiga/arclint/internal/delivery/cli/adapters/report/internal/out"
+	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
 func writeContext(w io.Writer, c application.ArchitecturalContext) error {
@@ -72,9 +73,22 @@ func writeContext(w io.Writer, c application.ArchitecturalContext) error {
 				via = " (via " + strings.Join(r.Via, ", ") + ")"
 			}
 			p.Printf("  %s [%s/%s/%s]: %s%s\n", r.Summary.ID, r.Summary.Type, r.Summary.Severity, r.Summary.AssuranceLabel, r.Reason, via)
+			writeExtensionSummaryMeta(p, r.Summary)
 		}
 	}
 	return p.Err
+}
+
+func writeExtensionSummaryMeta(p *out.Printer, s application.RuleSummary) {
+	if s.Type != string(rule.TypeExtension) {
+		return
+	}
+	if with := s.FormatWith(); with != "" {
+		p.Printf("    with: %s\n", with)
+	}
+	if s.Rationale != "" {
+		p.Printf("    rationale: %s\n", s.Rationale)
+	}
 }
 
 // writeDomainKnowledge prints the project domain block after the

@@ -9,7 +9,7 @@
 
 import type * as API from "./api_gen";
 import type { Schema, RuleDef } from "./api_gen";
-export type { Capability, Ctx, RuleDef, Schema, TermCase } from "./api_gen";
+export type { Capability, Ctx, FactClass, RuleDef, Schema, TermCase } from "./api_gen";
 export type * from "./types_gen";
 
 interface SchemaState {
@@ -114,6 +114,15 @@ export const s: typeof API.s = {
   },
 };
 
+const validFacts = new Set<string>([
+  "file_tree",
+  "imports",
+  "declarations",
+  "calls",
+  "resolved_calls",
+  "field_types",
+]);
+
 export const defineRule: typeof API.defineRule = (def: RuleDef) => {
   if (!def || typeof def.type !== "string" || def.type.length === 0) {
     throw new DefinitionError("defineRule: type is required and must be a non-empty string");
@@ -136,6 +145,33 @@ export const defineRule: typeof API.defineRule = (def: RuleDef) => {
   ) {
     throw new DefinitionError(`defineRule: invalid capability "${capability}"`);
   }
+  let facts: string[] | undefined;
+  if (def.facts !== undefined) {
+    if (!Array.isArray(def.facts)) {
+      throw new DefinitionError("defineRule: facts must be an array of fact class names");
+    }
+    if (def.facts.length === 0) {
+      throw new DefinitionError("defineRule: facts must not be empty; omit facts to request all fact classes");
+    }
+    const seen = new Set<string>();
+    facts = [];
+    for (const item of def.facts) {
+      if (typeof item !== "string" || !validFacts.has(item)) {
+        throw new DefinitionError(`defineRule: invalid fact class "${String(item)}"`);
+      }
+      if (seen.has(item)) {
+        throw new DefinitionError(`defineRule: duplicate fact class "${item}"`);
+      }
+      seen.add(item);
+      facts.push(item);
+    }
+    if (seen.has("resolved_calls") && !seen.has("calls")) {
+      throw new DefinitionError('defineRule: fact "resolved_calls" requires "calls"');
+    }
+    if (seen.has("field_types") && !seen.has("declarations")) {
+      throw new DefinitionError('defineRule: fact "field_types" requires "declarations"');
+    }
+  }
   const paramsSchema = def.params != null
     ? schemaOf(def.params, "defineRule: params").toJSON()
     : { type: "object", properties: {}, additionalProperties: false };
@@ -144,6 +180,7 @@ export const defineRule: typeof API.defineRule = (def: RuleDef) => {
     type: def.type,
     description: def.description ?? "",
     capability,
+    facts,
     paramsSchema,
     check: def.check,
   };

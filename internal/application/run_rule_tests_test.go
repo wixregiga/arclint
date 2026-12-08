@@ -232,6 +232,10 @@ type failingExtensions struct {
 	err error
 }
 
+func (f failingExtensions) RequiredFacts(string) ([]rule.Fact, bool, error) {
+	return nil, false, nil
+}
+
 func (f failingExtensions) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts,
 	vocab.UbiquitousLanguage,
 ) (conformance.ExtensionRun, error) {
@@ -347,6 +351,10 @@ func TestRunRuleTestsReportsStoppedExtensionAsTheTestsError(t *testing.T) {
 // slowExtensions finishes with no findings after most of its limit.
 type slowExtensions struct{ elapsed time.Duration }
 
+func (s slowExtensions) RequiredFacts(string) ([]rule.Fact, bool, error) {
+	return nil, false, nil
+}
+
 func (s slowExtensions) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts,
 	vocab.UbiquitousLanguage,
 ) (conformance.ExtensionRun, error) {
@@ -393,6 +401,14 @@ func TestRunRuleTestsIgnoresTheNearTimeLimitNote(t *testing.T) {
 // so tests can prove fixture knowledge reaches ctx.domain().
 type recordingExtensions struct {
 	knowledge vocab.UbiquitousLanguage
+	facts     map[string][]rule.Fact
+}
+
+func (r *recordingExtensions) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+	if declared, ok := r.facts[extension]; ok {
+		return append([]rule.Fact(nil), declared...), true, nil
+	}
+	return nil, false, nil
 }
 
 func (r *recordingExtensions) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, _ conformance.Facts,
@@ -734,5 +750,24 @@ func TestRunRuleTestsReadsAFixtureRulesetSpelledUncleaned(t *testing.T) {
 	}
 	if string(recordings.content) != ruleset || string(vocabulary.content) != authored {
 		t.Errorf("read ruleset %q and vocabulary %q, want the fixture's ruleset and the file it names", recordings.content, vocabulary.content)
+	}
+}
+
+func TestRunRuleTestsObservesOnlyDeclaredExtensionFacts(t *testing.T) {
+	repo, source := extensionCase(t, []rule.TestFile{{Path: "m/all_good.go"}})
+	observer := &fakeFixtureObserver{}
+	ext := &recordingExtensions{facts: map[string][]rule.Fact{
+		"domain-probe": {rule.FactFileTree, rule.FactImports},
+	}}
+	uc, err := application.NewRunRuleTests(repo, source, observer, ext, &fakeVocabularySource{}, &fakeRecordingSource{})
+	if err != nil {
+		t.Fatalf("NewRunRuleTests: %v", err)
+	}
+	run, err := uc.Execute()
+	if err != nil || len(run.Results) != 1 || !run.Results[0].Passed() {
+		t.Fatalf("Execute = %+v, %v", run, err)
+	}
+	if len(observer.facts) != 2 || observer.facts[0] != rule.FactFileTree || observer.facts[1] != rule.FactImports {
+		t.Errorf("fixture observer facts = %v, want [file_tree imports]", observer.facts)
 	}
 }

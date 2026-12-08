@@ -331,18 +331,19 @@ type sdkInitDoc struct {
 // --- rules (lowerCamel) ---
 
 type ruleSummaryDoc struct {
-	ID             string `json:"id"`
-	Type           string `json:"type"`
-	Severity       string `json:"severity"`
-	Proposition    string `json:"proposition"`
-	Rationale      string `json:"rationale,omitempty"`
-	Assurance      string `json:"assurance"`
-	AssuranceLabel string `json:"assuranceLabel"`
-	Provenance     string `json:"provenance,omitempty"`
-	BuiltIn        bool   `json:"builtIn,omitempty"`
-	Origin         string `json:"origin,omitempty"`
-	Disabled       bool   `json:"disabled,omitempty"`
-	DisabledReason string `json:"disabledReason,omitempty"`
+	ID             string         `json:"id"`
+	Type           string         `json:"type"`
+	Severity       string         `json:"severity"`
+	Proposition    string         `json:"proposition"`
+	Rationale      string         `json:"rationale,omitempty"`
+	With           map[string]any `json:"with,omitempty"`
+	Assurance      string         `json:"assurance"`
+	AssuranceLabel string         `json:"assuranceLabel"`
+	Provenance     string         `json:"provenance,omitempty"`
+	BuiltIn        bool           `json:"builtIn,omitempty"`
+	Origin         string         `json:"origin,omitempty"`
+	Disabled       bool           `json:"disabled,omitempty"`
+	DisabledReason string         `json:"disabledReason,omitempty"`
 }
 
 func ruleSummaryDocOf(s application.RuleSummary) ruleSummaryDoc {
@@ -352,6 +353,7 @@ func ruleSummaryDocOf(s application.RuleSummary) ruleSummaryDoc {
 		Severity:       s.Severity,
 		Proposition:    s.Proposition,
 		Rationale:      s.Rationale,
+		With:           s.With,
 		Assurance:      s.Assurance,
 		AssuranceLabel: s.AssuranceLabel,
 		Provenance:     s.Provenance,
@@ -524,18 +526,19 @@ type appliedRuleJSON struct {
 
 // ruleSummaryPassthrough matches the established untagged RuleSummary marshal.
 type ruleSummaryPassthrough struct {
-	ID             string `json:"ID"`
-	Type           string `json:"Type"`
-	Severity       string `json:"Severity"`
-	Proposition    string `json:"Proposition"`
-	Rationale      string `json:"Rationale,omitempty"`
-	Assurance      string `json:"Assurance"`
-	AssuranceLabel string `json:"AssuranceLabel"`
-	Provenance     string `json:"Provenance"`
-	BuiltIn        bool   `json:"BuiltIn"`
-	Origin         string `json:"Origin,omitempty"`
-	Disabled       bool   `json:"Disabled"`
-	DisabledReason string `json:"DisabledReason"`
+	ID             string         `json:"ID"`
+	Type           string         `json:"Type"`
+	Severity       string         `json:"Severity"`
+	Proposition    string         `json:"Proposition"`
+	Rationale      string         `json:"Rationale,omitempty"`
+	With           map[string]any `json:"With,omitempty"`
+	Assurance      string         `json:"Assurance"`
+	AssuranceLabel string         `json:"AssuranceLabel"`
+	Provenance     string         `json:"Provenance"`
+	BuiltIn        bool           `json:"BuiltIn"`
+	Origin         string         `json:"Origin,omitempty"`
+	Disabled       bool           `json:"Disabled"`
+	DisabledReason string         `json:"DisabledReason"`
 }
 
 type domainKnowledgeJSON struct {
@@ -676,6 +679,7 @@ func contextDoc(c application.ArchitecturalContext) contextJSON {
 				Severity:       r.Summary.Severity,
 				Proposition:    r.Summary.Proposition,
 				Rationale:      r.Summary.Rationale,
+				With:           r.Summary.With,
 				Assurance:      r.Summary.Assurance,
 				AssuranceLabel: r.Summary.AssuranceLabel,
 				Provenance:     r.Summary.Provenance,
