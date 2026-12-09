@@ -351,8 +351,8 @@ func (uc ShowDomainDefinition) judgeRelations(view *DomainEntryView) {
 	anySet := false
 	for i, rel := range view.Relations {
 		for _, ur := range unevaluated {
-			if ur.From == rel.From && ur.To == rel.To && ur.Kind == rel.Kind {
-				coverage[i] = ur.Message
+			if ur.From() == rel.From && ur.To() == rel.To && ur.Kind() == rel.Kind {
+				coverage[i] = ur.Message()
 				anySet = true
 				break
 			}

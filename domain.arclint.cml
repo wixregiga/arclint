@@ -246,7 +246,7 @@ BoundedContext adoption {
 }
 
 BoundedContext conformance {
-  domainVisionStatement = "Judging code against Rules: every assessment derives its Violations fresh from the observed repository."
+  domainVisionStatement = "Judging code against Rules: every assessment derives its Violations fresh from the observed repository. A Rule or context-map relation with nothing in this repository to evaluate is reported as not applicable with its reason, never as silent conformance."
   Module conformance {
     "The checks performed for one recorded invariant or assertion, together with checks not performed and their reasons, and the file and line of the declaration that carries the contract when a check located it."
     ValueObject ContractCoverage {
@@ -327,6 +327,14 @@ BoundedContext conformance {
     ValueObject UndeterminedUse {
       "An UndeterminedUse always states why resolution cannot confirm whether its reference reaches a recorded term."
       def void ensureStatesItsReason();
+    }
+
+    "A recorded context-map relation that arclint cannot check because one or both bounded contexts hold no code in this repository. It is reported as a coverage gap rather than silent conformance."
+    ValueObject UnevaluatedRelation {
+      "An UnevaluatedRelation always names at least one side of the relation that holds no code in this repository, and never names a context outside that relation."
+      def void ensureNamesItsMissingContexts();
+      "An UnevaluatedRelation arises only when a context genuinely holds no code in this repository, never when its code was excluded, failed to parse, or lacked language observations."
+      def void ensureMissingCodeIsNotExcludedOrUnobserved() hint = "arclint.verified_by=internal/domain/conformance/relation_coverage_test.go:TestCodeLessDistinguishesEmptyZoneFromUnsupportedOrExcluded,arclint.verified_by=internal/domain/conformance/relation_coverage_test.go:TestCodeLessNotReportedWhenDeclarationsWereNotObserved";
     }
   }
 }

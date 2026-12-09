@@ -158,8 +158,12 @@ func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage
 	}
 	var diags []Diagnostic
 	if inv.ID == RelationCoverageRuleID {
-		for _, ur := range code.unevaluatedRelations() {
-			diag, err := NewCoverage(r.ID().Qualified(), ur.Message)
+		unevaluated, err := code.unevaluatedRelations()
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, ur := range unevaluated {
+			diag, err := NewCoverage(r.ID().Qualified(), ur.Message())
 			if err != nil {
 				return nil, nil, err
 			}

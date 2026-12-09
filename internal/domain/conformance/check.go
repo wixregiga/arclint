@@ -154,7 +154,10 @@ func Run(req Request) (Assessment, error) {
 			}
 		}
 		sort.Strings(a.codeLessContexts)
-		a.unevaluatedRelations = code.unevaluatedRelations()
+		a.unevaluatedRelations, err = code.unevaluatedRelations()
+		if err != nil {
+			return Assessment{}, err
+		}
 	}
 	return a, nil
 }

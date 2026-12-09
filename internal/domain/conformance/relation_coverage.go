@@ -15,12 +15,77 @@ const RelationCoverageRuleID = "context_relation/imports-follow-influence"
 // UnevaluatedRelation records one context-map relation that arclint cannot
 // evaluate because one or both contexts hold no code in this repository.
 type UnevaluatedRelation struct {
-	From            string
-	To              string
-	Kind            vocab.RelationKind
-	MissingContexts []string
-	Message         string
+	from            string
+	to              string
+	kind            vocab.RelationKind
+	missingContexts []string
+	message         string
 }
+
+// NewUnevaluatedRelation validates and constructs an UnevaluatedRelation,
+// enforcing that at least one side of the relation holds no code and no context
+// outside the relation is named.
+func NewUnevaluatedRelation(from, to string, kind vocab.RelationKind, missing []string) (UnevaluatedRelation, error) {
+	if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+		return UnevaluatedRelation{}, fmt.Errorf("unevaluated relation: upstream and downstream context names are required")
+	}
+	parsedKind, err := vocab.ParseRelationKind(string(kind))
+	if err != nil {
+		return UnevaluatedRelation{}, fmt.Errorf("unevaluated relation: %w", err)
+	}
+	if len(missing) == 0 {
+		return UnevaluatedRelation{}, fmt.Errorf("unevaluated relation: at least one missing context is required")
+	}
+	hasFrom, hasTo := false, false
+	for _, ctx := range missing {
+		switch ctx {
+		case from:
+			hasFrom = true
+		case to:
+			hasTo = true
+		default:
+			return UnevaluatedRelation{}, fmt.Errorf("unevaluated relation: missing context %q is outside relation %s -> %s", ctx, from, to)
+		}
+	}
+	ordered := make([]string, 0, 2)
+	if hasFrom {
+		ordered = append(ordered, from)
+	}
+	if hasTo && to != from {
+		ordered = append(ordered, to)
+	}
+	msg := fmt.Sprintf("relation %s -> %s (%s) is not evaluated: context %s holds no code in this repository",
+		from, to, parsedKind, ordered[0])
+	if len(ordered) == 2 {
+		msg = fmt.Sprintf("relation %s -> %s (%s) is not evaluated: contexts %s and %s hold no code in this repository",
+			from, to, parsedKind, ordered[0], ordered[1])
+	}
+	return UnevaluatedRelation{
+		from:            from,
+		to:              to,
+		kind:            parsedKind,
+		missingContexts: ordered,
+		message:         msg,
+	}, nil
+}
+
+// From returns the upstream context name of the unevaluated relation.
+func (r UnevaluatedRelation) From() string { return r.from }
+
+// To returns the downstream context name of the unevaluated relation.
+func (r UnevaluatedRelation) To() string { return r.to }
+
+// Kind returns the recorded context-map relation kind.
+func (r UnevaluatedRelation) Kind() vocab.RelationKind { return r.kind }
+
+// MissingContexts returns a defensive copy of the relation contexts that hold
+// no code in this repository, ordered upstream then downstream.
+func (r UnevaluatedRelation) MissingContexts() []string {
+	return append([]string(nil), r.missingContexts...)
+}
+
+// Message returns the human-readable coverage diagnostic for the relation.
+func (r UnevaluatedRelation) Message() string { return r.message }
 
 // holdsNoCode reports whether a resolved bounded context genuinely holds no
 // code in this repository, rather than merely lacking analyzed facts or having
@@ -44,7 +109,7 @@ func (cc contextCode) hasLocatableTerms() bool {
 
 // unevaluatedRelations lists every recorded context-map relation whose
 // upstream, downstream, or both contexts hold no code in this repository.
-func (code domainCode) unevaluatedRelations() []UnevaluatedRelation {
+func (code domainCode) unevaluatedRelations() ([]UnevaluatedRelation, error) {
 	noCode := map[string]bool{}
 	for _, cc := range code.contexts {
 		if cc.holdsNoCode() {
@@ -63,21 +128,13 @@ func (code domainCode) unevaluatedRelations() []UnevaluatedRelation {
 		if len(missing) == 0 {
 			continue
 		}
-		msg := fmt.Sprintf("relation %s -> %s (%s) is not evaluated: context %s holds no code in this repository",
-			rel.From, rel.To, rel.Kind, missing[0])
-		if len(missing) == 2 {
-			msg = fmt.Sprintf("relation %s -> %s (%s) is not evaluated: contexts %s hold no code in this repository",
-				rel.From, rel.To, rel.Kind, strings.Join(missing, " and "))
+		ur, err := NewUnevaluatedRelation(rel.From, rel.To, rel.Kind, missing)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, UnevaluatedRelation{
-			From:            rel.From,
-			To:              rel.To,
-			Kind:            rel.Kind,
-			MissingContexts: missing,
-			Message:         msg,
-		})
+		out = append(out, ur)
 	}
-	return out
+	return out, nil
 }
 
 func copyUnevaluatedRelations(in []UnevaluatedRelation) []UnevaluatedRelation {
@@ -86,7 +143,7 @@ func copyUnevaluatedRelations(in []UnevaluatedRelation) []UnevaluatedRelation {
 	}
 	out := make([]UnevaluatedRelation, len(in))
 	for i, ur := range in {
-		ur.MissingContexts = append([]string(nil), ur.MissingContexts...)
+		ur.missingContexts = append([]string(nil), ur.missingContexts...)
 		out[i] = ur
 	}
 	return out

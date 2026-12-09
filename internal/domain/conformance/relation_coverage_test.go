@@ -91,9 +91,10 @@ func TestCodeLessContextRelationsEmitCoverageAndNotViolations(t *testing.T) {
 	if len(urs) != 3 {
 		t.Fatalf("UnevaluatedRelations() = %+v, want 3", urs)
 	}
-	// Defensive copies on Assessment slices.
-	urs[0].MissingContexts[0] = "mutated"
-	if a.UnevaluatedRelations()[0].MissingContexts[0] == "mutated" {
+	// Defensive copies on Assessment and UnevaluatedRelation slices.
+	gotMissing := urs[0].MissingContexts()
+	gotMissing[0] = "mutated"
+	if a.UnevaluatedRelations()[0].MissingContexts()[0] == "mutated" {
 		t.Error("Assessment.UnevaluatedRelations mutated internal slice")
 	}
 
@@ -219,7 +220,7 @@ func TestCodeLessDistinguishesEmptyZoneFromUnsupportedOrExcluded(t *testing.T) {
 	if a.ContextHoldsNoCode("unobserved_lang") || a.ContextHoldsNoCode("excluded_ctx") {
 		t.Errorf("unobserved_lang or excluded_ctx falsely marked code-less: %v", a.CodeLessContexts())
 	}
-	if len(a.UnevaluatedRelations()) != 1 || a.UnevaluatedRelations()[0].From != "empty_zone" {
+	if len(a.UnevaluatedRelations()) != 1 || a.UnevaluatedRelations()[0].From() != "empty_zone" {
 		t.Errorf("UnevaluatedRelations() = %+v, want only empty_zone", a.UnevaluatedRelations())
 	}
 }
@@ -242,4 +243,74 @@ func TestCodeLessNotReportedWhenDeclarationsWereNotObserved(t *testing.T) {
 	if a.ContextHoldsNoCode("ordering") {
 		t.Errorf("ordering falsely marked code-less when declarations were not observed: %v", a.CodeLessContexts())
 	}
+}
+
+func TestNewUnevaluatedRelationEnforcesInvariants(t *testing.T) {
+	t.Run("validates endpoints, kind, and missing contexts", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			from    string
+			to      string
+			kind    vocab.RelationKind
+			missing []string
+		}{
+			{"blank from", "  ", "core", vocab.RelationConformist, []string{"core"}},
+			{"blank to", "upstream", "\t", vocab.RelationConformist, []string{"upstream"}},
+			{"invalid kind", "upstream", "core", vocab.RelationKind("unknown"), []string{"upstream"}},
+			{"empty missing", "upstream", "core", vocab.RelationConformist, nil},
+			{"context outside relation", "upstream", "core", vocab.RelationConformist, []string{"other"}},
+			{"blank missing beside valid", "upstream", "core", vocab.RelationConformist, []string{"upstream", ""}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if got, err := conformance.NewUnevaluatedRelation(tc.from, tc.to, tc.kind, tc.missing); err == nil {
+					t.Fatalf("expected error, got %+v", got)
+				}
+			})
+		}
+	})
+
+	t.Run("deduplicates, orders upstream then downstream, and isolates slices", func(t *testing.T) {
+		input := []string{"core", "upstream", "core"}
+		ur, err := conformance.NewUnevaluatedRelation("upstream", "core", vocab.RelationConformist, input)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		input[0] = "tampered"
+
+		if ur.From() != "upstream" || ur.To() != "core" || ur.Kind() != vocab.RelationConformist {
+			t.Fatalf("unexpected fields: from=%q to=%q kind=%q", ur.From(), ur.To(), ur.Kind())
+		}
+		wantMissing := []string{"upstream", "core"}
+		if got := ur.MissingContexts(); !reflect.DeepEqual(got, wantMissing) {
+			t.Fatalf("MissingContexts() = %v, want %v", got, wantMissing)
+		}
+		got := ur.MissingContexts()
+		got[0] = "mutated"
+		if !reflect.DeepEqual(ur.MissingContexts(), wantMissing) {
+			t.Fatalf("MissingContexts() was mutated through returned slice: %v", ur.MissingContexts())
+		}
+		wantMsg := "relation upstream -> core (conformist) is not evaluated: contexts upstream and core hold no code in this repository"
+		if ur.Message() != wantMsg {
+			t.Errorf("Message() = %q, want %q", ur.Message(), wantMsg)
+		}
+
+		downstreamOnly, err := conformance.NewUnevaluatedRelation("core", "downstream", vocab.RelationCustomerSupplier, []string{"downstream"})
+		if err != nil {
+			t.Fatalf("downstream-only error: %v", err)
+		}
+		if got := downstreamOnly.Message(); got != "relation core -> downstream (customer_supplier) is not evaluated: context downstream holds no code in this repository" {
+			t.Errorf("downstream-only Message() = %q", got)
+		}
+
+		selfRel, err := conformance.NewUnevaluatedRelation("ext", "ext", vocab.RelationPartnership, []string{"ext", "ext"})
+		if err != nil {
+			t.Fatalf("self-relation error: %v", err)
+		}
+		if !reflect.DeepEqual(selfRel.MissingContexts(), []string{"ext"}) {
+			t.Errorf("self-relation MissingContexts() = %v, want [ext]", selfRel.MissingContexts())
+		}
+		if got := selfRel.Message(); got != "relation ext -> ext (partnership) is not evaluated: context ext holds no code in this repository" {
+			t.Errorf("self-relation Message() = %q", got)
+		}
+	})
 }

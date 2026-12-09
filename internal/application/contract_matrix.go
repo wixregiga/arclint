@@ -72,8 +72,8 @@ func locateDomainContracts(dk *DomainKnowledge, carriers conformance.Carriers) e
 	unevaluated := carriers.UnevaluatedRelations()
 	for i, rel := range dk.Relations {
 		for _, ur := range unevaluated {
-			if ur.From == rel.From && ur.To == rel.To && string(ur.Kind) == rel.Kind {
-				dk.Relations[i].Coverage = ur.Message
+			if ur.From() == rel.From && ur.To() == rel.To && string(ur.Kind()) == rel.Kind {
+				dk.Relations[i].Coverage = ur.Message()
 				break
 			}
 		}

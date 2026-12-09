@@ -45,24 +45,31 @@ func NewCarriers(facts Facts, knowledge vocab.UbiquitousLanguage) (Carriers, err
 	if err != nil {
 		return Carriers{}, err
 	}
-	c := carriersOf(code)
+	c, err := carriersOf(code)
+	if err != nil {
+		return Carriers{}, err
+	}
 	c.observed = facts.paths()
 	return c, nil
 }
 
 // carriersOf indexes the contexts of resolved domain code by name, and
 // every located term with the facts its uses are read from.
-func carriersOf(code domainCode) Carriers {
+func carriersOf(code domainCode) (Carriers, error) {
+	unevaluated, err := code.unevaluatedRelations()
+	if err != nil {
+		return Carriers{}, err
+	}
 	c := Carriers{
 		contexts:             map[string]contextCode{},
 		all:                  code.all,
 		terms:                usedTerms(code.contexts),
-		unevaluatedRelations: code.unevaluatedRelations(),
+		unevaluatedRelations: unevaluated,
 	}
 	for _, cc := range code.contexts {
 		c.contexts[cc.ctx.Name] = cc
 	}
-	return c
+	return c, nil
 }
 
 // UnevaluatedRelations returns the context-map relations that cannot be
