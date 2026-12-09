@@ -15,21 +15,21 @@ type membership struct {
 	names    []rule.ZoneName // sorted
 	declared map[rule.ZoneName]bool
 	files    []string // sorted repo-relative paths
-	// ownedFolders holds every folder above an observed file that a Zone
-	// contains.
-	ownedFolders map[string]bool
-	fileZones    map[string][]rule.ZoneName // sorted per file
-	zoneFiles    map[rule.ZoneName][]string // path order
-	dirZones     map[string][]rule.ZoneName // sorted per directory
+	// ownedFolderZones holds every declared Zone containing a folder
+	// above an observed file, sorted by ZoneName.
+	ownedFolderZones map[string][]rule.ZoneName
+	fileZones        map[string][]rule.ZoneName // sorted per file
+	zoneFiles        map[rule.ZoneName][]string // path order
+	dirZones         map[string][]rule.ZoneName // sorted per directory
 }
 
 func newMembership(zones []rule.Zone, obs Observations) (membership, error) {
 	mem := membership{
-		declared:     map[rule.ZoneName]bool{},
-		ownedFolders: map[string]bool{},
-		fileZones:    map[string][]rule.ZoneName{},
-		zoneFiles:    map[rule.ZoneName][]string{},
-		dirZones:     map[string][]rule.ZoneName{},
+		declared:         map[rule.ZoneName]bool{},
+		ownedFolderZones: map[string][]rule.ZoneName{},
+		fileZones:        map[string][]rule.ZoneName{},
+		zoneFiles:        map[rule.ZoneName][]string{},
+		dirZones:         map[string][]rule.ZoneName{},
 	}
 	byName := map[rule.ZoneName]rule.Zone{}
 	for _, m := range zones {
@@ -67,10 +67,9 @@ func newMembership(zones []rule.Zone, obs Observations) (membership, error) {
 		}
 	}
 	for folder := range folders {
-		for _, m := range zones {
-			if m.Contains(folder) {
-				mem.ownedFolders[folder] = true
-				break
+		for _, name := range mem.names {
+			if byName[name].Contains(folder) {
+				mem.ownedFolderZones[folder] = append(mem.ownedFolderZones[folder], name)
 			}
 		}
 	}
@@ -267,15 +266,23 @@ func (f Facts) zoneEdges() ([]edge, error) {
 	return out, nil
 }
 
+type independentSelection struct {
+	members      []string
+	skippedCount int
+	skippedZones []rule.ZoneName
+}
+
 // independentFolders supplies the observed sibling identities needed to judge
-// independence. An excluded file can establish a Folder's existence without
-// becoming readable or contributing its outgoing imports.
-func (f Facts) independentFolders(p rule.IndependenceParams) ([]string, error) {
+// independence, along with how many candidate folders were skipped because
+// declared Zones own them. An excluded file can establish a Folder's existence
+// without becoming readable or contributing its outgoing imports.
+func (f Facts) independentFolders(p rule.IndependenceParams) (independentSelection, error) {
 	if f.source == nil || f.constraint != rule.TypeIndependence || !f.required[rule.FactImports] {
-		return nil, fmt.Errorf("facts: sibling Folder evidence was not prepared for constraint %q", f.constraint)
+		return independentSelection{}, fmt.Errorf("facts: sibling Folder evidence was not prepared for constraint %q", f.constraint)
 	}
 	seen := map[string]bool{}
-	var out []string
+	skippedZones := map[rule.ZoneName]bool{}
+	var sel independentSelection
 	for _, g := range p.Folders {
 		n := len(strings.Split(g.String(), "/"))
 		for _, file := range f.source.membership.files {
@@ -284,19 +291,33 @@ func (f Facts) independentFolders(p rule.IndependenceParams) ([]string, error) {
 				continue
 			}
 			candidate := strings.Join(parts[:n], "/")
-			if seen[candidate] || !g.Match(candidate) || f.zoneOwnsFolder(candidate) {
+			if seen[candidate] || !g.Match(candidate) {
 				continue
 			}
 			seen[candidate] = true
-			out = append(out, candidate)
+			if owners := f.folderOwningZones(candidate); len(owners) > 0 {
+				sel.skippedCount++
+				for _, z := range owners {
+					skippedZones[z] = true
+				}
+				continue
+			}
+			sel.members = append(sel.members, candidate)
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(sel.members)
+	for z := range skippedZones {
+		sel.skippedZones = append(sel.skippedZones, z)
+	}
+	sort.Slice(sel.skippedZones, func(i, j int) bool { return sel.skippedZones[i] < sel.skippedZones[j] })
+	return sel, nil
 }
 
-func (f Facts) zoneOwnsFolder(folder string) bool {
-	return f.source != nil && f.source.membership.ownedFolders[folder]
+func (f Facts) folderOwningZones(folder string) []rule.ZoneName {
+	if f.source == nil {
+		return nil
+	}
+	return f.source.membership.ownedFolderZones[folder]
 }
 
 // sameCodeZones identifies nesting from complete memberships, not a restricted

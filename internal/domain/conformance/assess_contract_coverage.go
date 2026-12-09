@@ -190,7 +190,10 @@ func assessContractCoverage(req Request, prepared map[string]Facts) ([]ContractC
 			}
 			carriers, cached := carriersByRule[id]
 			if !cached {
-				carriers = carriersOf(code)
+				carriers, err = carriersOf(code)
+				if err != nil {
+					return nil, err
+				}
 				carriersByRule[id] = carriers
 			}
 			if spec.Carrier == nil {

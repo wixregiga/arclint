@@ -145,9 +145,10 @@ type DomainSpecificationRef struct {
 
 // DomainRelationRef is one context-map edge.
 type DomainRelationRef struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Kind string `json:"kind"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Kind     string `json:"kind"`
+	Coverage string `json:"coverage,omitempty"`
 }
 
 // DomainContextKnowledge is one bounded context projected into
