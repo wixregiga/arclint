@@ -146,7 +146,7 @@ globals.
 | `ctx.imports(path)` | classified imports (`stdlib` \| `internal` \| `external` \| `unknown` \| `cgo`) with `targetDir` / `targetFile` when resolved (empty unless `"imports"` is in `facts`) |
 | `ctx.zones()` | declared Zone names to their **selected** member paths, filtered to the rule's `on:` / `files:` scope (empty map unless `"file_tree"` is in `facts`) |
 | `ctx.facts(path)` | available declarations, outgoing imports, incident dependencies, and Zone memberships for a selected subject; `null` outside Scope |
-| `ctx.zoneOf(path)` | sorted Zone names containing the path (empty when out of scope) |
+| `ctx.zoneOf(path)` | sorted Zone names containing path when selected by this rule's scope; `[]` otherwise |
 | `ctx.report(v)` | record one finding |
 | `ctx.domain()` | the project's recorded domain model (`DomainInfo`); empty `contexts` and `relations` when none is recorded |
 
@@ -273,10 +273,10 @@ unresolved to a single file. In Rust, out-of-line `mod` declarations appear as
 file(s) and re-exported standard-library entries, while `#[cfg(test)]` items are
 omitted from production imports.
 
-Declare `facts` on `defineRule(...)` (for example `facts: ["file_tree", "imports"]`)
-when an extension needs only a subset of fact classes; Stage 1 then skips
+Request `facts` on `defineRule(...)` (for example `facts: ["file_tree", "imports"]`)
+when an extension requires only a subset of fact classes; Stage 1 then skips
 extracting declarations, calls, or type resolution for that extension and gates
-undeclared classes behind false availability flags and empty arrays. Extensions
+unrequested classes behind false availability flags and empty arrays. Extensions
 that omit `facts` continue receiving all six classes.
 
 `ctx.facts(path)` includes already-collected imports by default alongside

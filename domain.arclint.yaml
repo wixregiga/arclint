@@ -495,9 +495,12 @@ contexts:
           empty-is-not-unavailable: >-
             Facts distinguishes an observed empty result from unavailable
             observations and from a parse failure.
-          only-required-facts: >-
-            Facts supplied to a Rule contains no fact class that its enforcement
-            does not require.
+          only-required-facts:
+            statement: >-
+              Facts supplied to a Rule contains no fact class that its
+              enforcement does not require.
+            verified_by:
+              - internal/domain/conformance/facts_test.go:TestFactsGatesZonesAndClassesWhenOmittedFromExtensionFacts
           scope-bounds-file-access: >-
             Facts supplied to a Rule exposes content and declarations only for
             files selected by its Scope after file Exclusions.

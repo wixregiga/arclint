@@ -258,17 +258,18 @@ func (e Enforcement) SupportsLanguage(l Language) bool {
 // IsZero reports an unconstructed Enforcement.
 func (e Enforcement) IsZero() bool { return e.evidence == "" }
 
-// ExtensionEnforcement builds the Enforcement for an Extension Rule with the
-// declared fact classes, or all six fact classes when facts is nil.
-// Extension enforcement always carries Heuristic assurance regardless of any
-// extension-level claim.
+const extensionEvidenceMethod EvidenceMethod = "TypeScript extension executed in the sandboxed SDK runtime"
+
+const extensionLimitation = "the engine treats extension evidence as heuristic regardless of the extension's own declaration"
+
+// DefaultExtensionEnforcement returns Extension Enforcement requesting all fact classes.
+func DefaultExtensionEnforcement() Enforcement {
+	e, _ := NewEnforcement(nil, Facts(), extensionEvidenceMethod, AssuranceHeuristic, []string{extensionLimitation}, true)
+	return e
+}
+
+// ExtensionEnforcement builds Extension Enforcement for an explicit non-empty subset of facts.
 func ExtensionEnforcement(facts []Fact) (Enforcement, error) {
-	if facts == nil {
-		return NewEnforcement(nil, Facts(),
-			"TypeScript extension executed in the sandboxed SDK runtime",
-			AssuranceHeuristic,
-			[]string{"the engine treats extension evidence as heuristic regardless of the extension's own declaration"}, true)
-	}
 	if len(facts) == 0 {
 		return Enforcement{}, fmt.Errorf("enforcement: no fact requirements declared")
 	}
@@ -288,10 +289,7 @@ func ExtensionEnforcement(facts []Fact) (Enforcement, error) {
 			ordered = append(ordered, canonical)
 		}
 	}
-	return NewEnforcement(nil, ordered,
-		"TypeScript extension executed in the sandboxed SDK runtime",
-		AssuranceHeuristic,
-		[]string{"the engine treats extension evidence as heuristic regardless of the extension's own declaration"}, true)
+	return NewEnforcement(nil, ordered, extensionEvidenceMethod, AssuranceHeuristic, []string{extensionLimitation}, true)
 }
 
 // BuiltinEnforcement is the canonical Enforcement of each Rule Type in
@@ -331,8 +329,7 @@ func BuiltinEnforcement(t Type) Enforcement {
 			"word count of every recorded text against the word limit of its kind", AssuranceExact, nil, true)
 		return e
 	case TypeExtension:
-		e, _ := ExtensionEnforcement(nil)
-		return e
+		return DefaultExtensionEnforcement()
 	}
 	return Enforcement{}
 }

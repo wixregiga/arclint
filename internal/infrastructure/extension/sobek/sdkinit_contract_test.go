@@ -221,12 +221,13 @@ func TestPublishedSDKDocumentsLanguageSemanticsScopeAndAssurance(t *testing.T) {
 	}
 	for _, required := range []string{
 		"export type FactClass =",
-		"facts?: FactClass[];",
+		"facts?: readonly [FactClass, ...FactClass[]];",
 		"TypeScript/JS, Python, and Rust",
 		"pub use",
 		"mod declarations",
 		"filtered to\n     * files selected by the rule's on: / files: scope (after exclusions)",
 		"always evaluates\n     * extensions at heuristic assurance",
+		"Sorted zone names containing path when selected by this rule's scope; [] otherwise.",
 	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("published arclint.d.ts lacks contract documentation %q", required)

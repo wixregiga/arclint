@@ -279,7 +279,7 @@ BoundedContext conformance {
       "Facts distinguishes an observed empty result from unavailable observations and from a parse failure."
       def void ensureEmptyIsNotUnavailable();
       "Facts supplied to a Rule contains no fact class that its enforcement does not require."
-      def void ensureOnlyRequiredFacts();
+      def void ensureOnlyRequiredFacts() hint = "arclint.verified_by=internal/domain/conformance/facts_test.go:TestFactsGatesZonesAndClassesWhenOmittedFromExtensionFacts";
       "Facts supplied to a Rule exposes content and declarations only for files selected by its Scope after file Exclusions."
       def void ensureScopeBoundsFileAccess();
       "Facts supplies dependency evidence according to the Rule's Constraint, retaining incoming and outgoing evidence when the Constraint needs it. Excluding a file from evaluation does not erase the existence of its Folder as dependency evidence. An unsupported evidence query is not an observed empty result."

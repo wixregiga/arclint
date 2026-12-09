@@ -232,8 +232,8 @@ type failingExtensions struct {
 	err error
 }
 
-func (f failingExtensions) RequiredFacts(string) ([]rule.Fact, bool, error) {
-	return nil, false, nil
+func (f failingExtensions) RequestedFacts(string) (conformance.ExtensionFactRequest, error) {
+	return conformance.DefaultExtensionFacts(), nil
 }
 
 func (f failingExtensions) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts,
@@ -351,8 +351,8 @@ func TestRunRuleTestsReportsStoppedExtensionAsTheTestsError(t *testing.T) {
 // slowExtensions finishes with no findings after most of its limit.
 type slowExtensions struct{ elapsed time.Duration }
 
-func (s slowExtensions) RequiredFacts(string) ([]rule.Fact, bool, error) {
-	return nil, false, nil
+func (s slowExtensions) RequestedFacts(string) (conformance.ExtensionFactRequest, error) {
+	return conformance.DefaultExtensionFacts(), nil
 }
 
 func (s slowExtensions) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts,
@@ -404,11 +404,11 @@ type recordingExtensions struct {
 	facts     map[string][]rule.Fact
 }
 
-func (r *recordingExtensions) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
-	if declared, ok := r.facts[extension]; ok {
-		return append([]rule.Fact(nil), declared...), true, nil
+func (r *recordingExtensions) RequestedFacts(extension string) (conformance.ExtensionFactRequest, error) {
+	if requested, ok := r.facts[extension]; ok {
+		return conformance.RequestedExtensionFacts(requested), nil
 	}
-	return nil, false, nil
+	return conformance.DefaultExtensionFacts(), nil
 }
 
 func (r *recordingExtensions) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, _ conformance.Facts,

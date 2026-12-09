@@ -72,8 +72,8 @@ func TestExcludedTargetRetainsIndependenceEvidence(t *testing.T) {
 	}
 }
 
-func (p incomingFactsProbe) RequiredFacts(string) ([]rule.Fact, bool, error) {
-	return nil, false, nil
+func (p incomingFactsProbe) RequestedFacts(string) (conformance.ExtensionFactRequest, error) {
+	return conformance.DefaultExtensionFacts(), nil
 }
 
 func (p incomingFactsProbe) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, facts conformance.Facts,

@@ -29,12 +29,38 @@ type ExtensionRun struct {
 	Source   string
 }
 
-// ExtensionFactRequirements reports the Stage 1 fact classes an extension
-// rule declared in defineRule({ facts }). A nil slice with declared == false
-// means the extension omitted facts (defaulting to all six classes) or is
-// not registered.
+// ExtensionFactRequest represents the Stage 1 fact classes requested by an Extension Rule.
+type ExtensionFactRequest struct {
+	facts    []rule.Fact
+	explicit bool
+}
+
+// DefaultExtensionFacts returns a request falling back to all fact classes.
+func DefaultExtensionFacts() ExtensionFactRequest {
+	return ExtensionFactRequest{}
+}
+
+// RequestedExtensionFacts returns an explicit request for the given fact classes.
+func RequestedExtensionFacts(facts []rule.Fact) ExtensionFactRequest {
+	return ExtensionFactRequest{
+		facts:    append([]rule.Fact(nil), facts...),
+		explicit: true,
+	}
+}
+
+// UsesDefault reports whether the extension falls back to all fact classes.
+func (r ExtensionFactRequest) UsesDefault() bool {
+	return !r.explicit
+}
+
+// Facts returns the explicitly requested fact classes.
+func (r ExtensionFactRequest) Facts() []rule.Fact {
+	return append([]rule.Fact(nil), r.facts...)
+}
+
+// ExtensionFactRequirements reports the Stage 1 fact classes an extension requests.
 type ExtensionFactRequirements interface {
-	RequiredFacts(extension string) (facts []rule.Fact, declared bool, err error)
+	RequestedFacts(extension string) (ExtensionFactRequest, error)
 }
 
 // ExtensionEvaluator is the domain-owned port to Extension
@@ -55,10 +81,7 @@ type ExtensionEvaluator interface {
 		knowledge vocab.UbiquitousLanguage) (ExtensionRun, error)
 }
 
-// ResolveExtensionFacts narrows an Extension Rule's required fact classes to
-// those its Extension declared, if any. Non-extension rules, nil lookup ports,
-// extensions omitting facts, and registration ExtensionFailures leave the Rule
-// unchanged so evaluation surfaces not_evaluated rather than aborting checks.
+// ResolveExtensionFacts applies an Extension Rule's requested fact classes when explicit.
 func ResolveExtensionFacts(r rule.Rule, lookup ExtensionFactRequirements) (rule.Rule, error) {
 	if r.Type() != rule.TypeExtension || lookup == nil {
 		return r, nil
@@ -67,7 +90,7 @@ func ResolveExtensionFacts(r rule.Rule, lookup ExtensionFactRequirements) (rule.
 	if !ok {
 		return r, nil
 	}
-	facts, declared, err := lookup.RequiredFacts(params.Uses)
+	req, err := lookup.RequestedFacts(params.Uses)
 	if err != nil {
 		var failure ExtensionFailure
 		if errors.As(err, &failure) {
@@ -75,10 +98,10 @@ func ResolveExtensionFacts(r rule.Rule, lookup ExtensionFactRequirements) (rule.
 		}
 		return rule.Rule{}, fmt.Errorf("rule %s: %w", r.ID(), err)
 	}
-	if !declared {
+	if req.UsesDefault() {
 		return r, nil
 	}
-	resolved, err := r.WithExtensionFacts(facts)
+	resolved, err := r.WithExtensionFacts(req.Facts())
 	if err != nil {
 		return rule.Rule{}, fmt.Errorf("resolve extension facts: %w", err)
 	}

@@ -261,15 +261,18 @@ export default [
 		t.Fatal(err)
 	}
 
-	gotTreeImports, declared, err := evaluator.RequiredFacts("narrow-tree-imports")
-	if err != nil || !declared || !reflect.DeepEqual(gotTreeImports, []rule.Fact{rule.FactFileTree, rule.FactImports}) {
-		t.Fatalf("RequiredFacts(narrow-tree-imports) = %v, %v, %v; want [file_tree imports], true, nil", gotTreeImports, declared, err)
+	gotTreeImports, err := evaluator.RequestedFacts("narrow-tree-imports")
+	if err != nil || gotTreeImports.UsesDefault() || !reflect.DeepEqual(gotTreeImports.Facts(), []rule.Fact{rule.FactFileTree, rule.FactImports}) {
+		t.Fatalf("RequestedFacts(narrow-tree-imports) = default:%v facts:%v err:%v; want default:false facts:[file_tree imports] err:nil",
+			gotTreeImports.UsesDefault(), gotTreeImports.Facts(), err)
 	}
-	if gotDefault, declaredDefault, err := evaluator.RequiredFacts("default-all"); err != nil || declaredDefault || gotDefault != nil {
-		t.Fatalf("RequiredFacts(default-all) = %v, %v, %v; want nil, false, nil", gotDefault, declaredDefault, err)
+	if gotDefault, err := evaluator.RequestedFacts("default-all"); err != nil || !gotDefault.UsesDefault() || gotDefault.Facts() != nil {
+		t.Fatalf("RequestedFacts(default-all) = default:%v facts:%v err:%v; want default:true facts:nil err:nil",
+			gotDefault.UsesDefault(), gotDefault.Facts(), err)
 	}
-	if gotMissing, declaredMissing, err := evaluator.RequiredFacts("missing"); err != nil || declaredMissing || gotMissing != nil {
-		t.Fatalf("RequiredFacts(missing) = %v, %v, %v; want nil, false, nil", gotMissing, declaredMissing, err)
+	if gotMissing, err := evaluator.RequestedFacts("missing"); err != nil || !gotMissing.UsesDefault() || gotMissing.Facts() != nil {
+		t.Fatalf("RequestedFacts(missing) = default:%v facts:%v err:%v; want default:true facts:nil err:nil",
+			gotMissing.UsesDefault(), gotMissing.Facts(), err)
 	}
 
 	glob, err := rule.NewGlob("src/**")
@@ -314,11 +317,11 @@ export default [
 		if err != nil {
 			t.Fatal(err)
 		}
-		declaredFacts, ok, err := evaluator.RequiredFacts(tc.ext)
-		if err != nil || !ok {
-			t.Fatalf("RequiredFacts(%s) = %v, %v, %v", tc.ext, declaredFacts, ok, err)
+		req, err := evaluator.RequestedFacts(tc.ext)
+		if err != nil || req.UsesDefault() {
+			t.Fatalf("RequestedFacts(%s) = default:%v facts:%v err:%v", tc.ext, req.UsesDefault(), req.Facts(), err)
 		}
-		narrowed, err := r.WithExtensionFacts(declaredFacts)
+		narrowed, err := r.WithExtensionFacts(req.Facts())
 		if err != nil {
 			t.Fatal(err)
 		}

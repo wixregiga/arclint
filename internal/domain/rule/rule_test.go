@@ -818,12 +818,9 @@ func TestZoneContextAffiliationAndValidation(t *testing.T) {
 }
 
 func TestExtensionEnforcementAndWithExtensionFacts(t *testing.T) {
-	defaultEnf, err := rule.ExtensionEnforcement(nil)
-	if err != nil {
-		t.Fatalf("ExtensionEnforcement(nil) unexpected error: %v", err)
-	}
+	defaultEnf := rule.DefaultExtensionEnforcement()
 	if !reflect.DeepEqual(defaultEnf.Facts(), rule.Facts()) {
-		t.Errorf("ExtensionEnforcement(nil).Facts() = %v, want %v", defaultEnf.Facts(), rule.Facts())
+		t.Errorf("DefaultExtensionEnforcement().Facts() = %v, want %v", defaultEnf.Facts(), rule.Facts())
 	}
 	if defaultEnf.Assurance() != rule.AssuranceHeuristic {
 		t.Errorf("Assurance = %q, want %q", defaultEnf.Assurance(), rule.AssuranceHeuristic)
@@ -842,6 +839,7 @@ func TestExtensionEnforcementAndWithExtensionFacts(t *testing.T) {
 	}
 
 	for name, bad := range map[string][]rule.Fact{
+		"nil slice":               nil,
 		"empty slice":             {},
 		"unknown fact":            {rule.Fact("bogus")},
 		"duplicate fact":          {rule.FactImports, rule.FactImports},

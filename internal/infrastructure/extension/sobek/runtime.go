@@ -197,31 +197,15 @@ func (r *Registry) registerProgram(sourcePath string, prog *sobek.Program, opts 
 		if err != nil {
 			return fmt.Errorf("extension %s: rule %q: %w", sourcePath, name, err)
 		}
-		var declaredFacts []rule.Fact
-		if rawFacts := d.Get("facts"); rawFacts != nil && !sobek.IsUndefined(rawFacts) && !sobek.IsNull(rawFacts) {
-			items, ok := rawFacts.Export().([]any)
-			if !ok {
-				return fmt.Errorf("extension %s: rule %q: facts must be an array of fact class names", sourcePath, name)
-			}
-			parsed := make([]rule.Fact, 0, len(items))
-			for _, item := range items {
-				s, ok := item.(string)
-				if !ok {
-					return fmt.Errorf("extension %s: rule %q: facts entries must be strings", sourcePath, name)
-				}
-				parsed = append(parsed, rule.Fact(s))
-			}
-			enforcement, err := rule.ExtensionEnforcement(parsed)
-			if err != nil {
-				return fmt.Errorf("extension %s: rule %q: %w", sourcePath, name, err)
-			}
-			declaredFacts = enforcement.Facts()
+		requestedFacts, err := decodeRequestedFacts(d.Get("facts"))
+		if err != nil {
+			return fmt.Errorf("extension %s: rule %q: %w", sourcePath, name, err)
 		}
 		rt := &RuleType{
 			Name:            name,
 			Description:     d.Get("description").String(),
 			Capability:      d.Get("capability").String(),
-			Facts:           declaredFacts,
+			Facts:           requestedFacts,
 			SourcePath:      sourcePath,
 			RawSchema:       rawSchema,
 			schema:          schema,
@@ -235,6 +219,29 @@ func (r *Registry) registerProgram(sourcePath string, prog *sobek.Program, opts 
 		r.order = append(r.order, name)
 	}
 	return nil
+}
+
+func decodeRequestedFacts(raw sobek.Value) ([]rule.Fact, error) {
+	if raw == nil || sobek.IsUndefined(raw) || sobek.IsNull(raw) {
+		return nil, nil
+	}
+	items, ok := raw.Export().([]any)
+	if !ok {
+		return nil, fmt.Errorf("facts must be an array of fact class names")
+	}
+	parsed := make([]rule.Fact, 0, len(items))
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("facts entries must be strings")
+		}
+		parsed = append(parsed, rule.Fact(s))
+	}
+	enforcement, err := rule.ExtensionEnforcement(parsed)
+	if err != nil {
+		return nil, fmt.Errorf("requested facts: %w", err)
+	}
+	return enforcement.Facts(), nil
 }
 
 func compileParamsSchema(name string, raw map[string]any) (*sj.Schema, error) {

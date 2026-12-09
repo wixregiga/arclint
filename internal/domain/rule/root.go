@@ -435,9 +435,7 @@ func (r Rule) WithTimeLimit(t TimeLimit) (Rule, error) {
 	return r, nil
 }
 
-// WithExtensionFacts produces the same Extension Rule whose Enforcement
-// requires the declared fact classes, or all six when facts is nil.
-// Only an Extension Rule accepts declared extension facts.
+// WithExtensionFacts narrows an Extension Rule to the requested fact classes.
 func (r Rule) WithExtensionFacts(facts []Fact) (Rule, error) {
 	if _, ok := r.constraint.(ExtensionConstraint); !ok {
 		return Rule{}, fmt.Errorf("rule %s: declared extension facts apply only to an extension (uses) rule", r.id)

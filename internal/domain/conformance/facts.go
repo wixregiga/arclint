@@ -268,8 +268,7 @@ func (f Facts) ZoneOf(path string) []rule.ZoneName {
 	return append([]rule.ZoneName(nil), f.source.membership.fileZones[path]...)
 }
 
-// Zones lists declared Zone names with their selected member files
-// when the file-tree fact was requested.
+// Zones lists declared Zone names with their selected member files.
 func (f Facts) Zones() map[rule.ZoneName][]string {
 	out := map[rule.ZoneName][]string{}
 	if !f.required[rule.FactFileTree] {

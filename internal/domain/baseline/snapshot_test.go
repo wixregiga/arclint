@@ -126,8 +126,8 @@ func TestAmbiguousIdentitiesRejected(t *testing.T) {
 // stopper is an Extension mechanism whose Extension runs past its limit.
 type stopper struct{ failure conformance.ExtensionFailure }
 
-func (s stopper) RequiredFacts(string) ([]rule.Fact, bool, error) {
-	return nil, false, nil
+func (s stopper) RequestedFacts(string) (conformance.ExtensionFactRequest, error) {
+	return conformance.DefaultExtensionFacts(), nil
 }
 
 func (s stopper) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts, vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {

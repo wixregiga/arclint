@@ -49,8 +49,7 @@ func NewShowRule(rules rule.Repository) (ShowRule, error) {
 	return ShowRule{rules: rules}, nil
 }
 
-// WithExtensionFacts lends the extension fact-requirement lookup so
-// ShowRule reports declared facts for Extension Rules.
+// WithExtensionFacts attaches the extension fact-requirement lookup.
 func (uc ShowRule) WithExtensionFacts(extensionFacts conformance.ExtensionFactRequirements) ShowRule {
 	uc.extensionFacts = extensionFacts
 	return uc

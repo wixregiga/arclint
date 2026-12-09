@@ -26,15 +26,15 @@ type fakeExtensions struct {
 	}
 }
 
-func (f *fakeExtensions) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+func (f *fakeExtensions) RequestedFacts(extension string) (conformance.ExtensionFactRequest, error) {
 	if f.reqErr != nil {
-		return nil, false, f.reqErr
+		return conformance.DefaultExtensionFacts(), f.reqErr
 	}
-	declared, ok := f.facts[extension]
+	requested, ok := f.facts[extension]
 	if !ok {
-		return nil, false, nil
+		return conformance.DefaultExtensionFacts(), nil
 	}
-	return append([]rule.Fact(nil), declared...), true, nil
+	return conformance.RequestedExtensionFacts(requested), nil
 }
 
 func (f *fakeExtensions) Evaluate(extension string, params map[string]any, limit rule.TimeLimit, facts conformance.Facts,
@@ -297,15 +297,15 @@ type factsObservingExtension struct {
 	sawFilesLen int
 }
 
-func (f *factsObservingExtension) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
+func (f *factsObservingExtension) RequestedFacts(extension string) (conformance.ExtensionFactRequest, error) {
 	if f.reqErr != nil {
-		return nil, false, f.reqErr
+		return conformance.DefaultExtensionFacts(), f.reqErr
 	}
-	declared, ok := f.facts[extension]
+	requested, ok := f.facts[extension]
 	if !ok {
-		return nil, false, nil
+		return conformance.DefaultExtensionFacts(), nil
 	}
-	return append([]rule.Fact(nil), declared...), true, nil
+	return conformance.RequestedExtensionFacts(requested), nil
 }
 
 func (f *factsObservingExtension) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, facts conformance.Facts, _ vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {
@@ -365,6 +365,6 @@ func TestConformanceRunResolvesDeclaredExtensionFacts(t *testing.T) {
 
 	hardErr := &factsObservingExtension{reqErr: errors.New("bad facts declaration")}
 	if _, err := conformance.Run(conformance.Request{Rules: []rule.Rule{r}, Zones: zones, Observations: obs, Extensions: hardErr}); err == nil {
-		t.Errorf("expected hard RequiredFacts error to stop conformance.Run")
+		t.Errorf("expected hard RequestedFacts error to stop conformance.Run")
 	}
 }

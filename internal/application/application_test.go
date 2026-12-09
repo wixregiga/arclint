@@ -529,12 +529,12 @@ type stubExtensionEvaluator struct {
 	facts map[string][]rule.Fact
 }
 
-func (s stubExtensionEvaluator) RequiredFacts(extension string) ([]rule.Fact, bool, error) {
-	declared, ok := s.facts[extension]
+func (s stubExtensionEvaluator) RequestedFacts(extension string) (conformance.ExtensionFactRequest, error) {
+	requested, ok := s.facts[extension]
 	if !ok {
-		return nil, false, nil
+		return conformance.DefaultExtensionFacts(), nil
 	}
-	return append([]rule.Fact(nil), declared...), true, nil
+	return conformance.RequestedExtensionFacts(requested), nil
 }
 
 func (s stubExtensionEvaluator) Evaluate(string, map[string]any, rule.TimeLimit, conformance.Facts, vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {

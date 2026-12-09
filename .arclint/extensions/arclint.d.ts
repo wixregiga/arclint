@@ -481,7 +481,7 @@ declare module "arclint" {
      * observations; fact classes omitted from RuleDef.facts report false
      * availability flags and empty arrays. */
     facts(path: string): FactsInfo | null;
-    /** The sorted zone names a file belongs to (empty outside Scope). */
+    /** Sorted zone names containing path when selected by this rule's scope; [] otherwise. */
     zoneOf(path: string): string[];
     /** The project's recorded domain model, read from the domain file
      * named by domain.file in rules.arclint.yaml, else the first of
@@ -531,12 +531,12 @@ declare module "arclint" {
      * undetermined, never conformance. */
     capability?: Capability;
     /** Optional Stage 1 fact classes required by check(). Omit to request
-     * all six classes for backwards compatibility. Declaring a subset avoids
+     * all six classes for backwards compatibility. Requesting a subset avoids
      * unnecessary Stage 1 extraction (such as calls or type resolution) and
-     * gates undeclared classes from ctx.files(), ctx.zones(), ctx.imports(),
-     * and ctx.facts(). Cannot be empty when provided; "resolved_calls"
-     * requires "calls" and "field_types" requires "declarations". */
-    facts?: FactClass[];
+     * gates unrequested classes from ctx.files(), ctx.zones(), ctx.imports(),
+     * and ctx.facts(). "resolved_calls" requires "calls" and "field_types"
+     * requires "declarations". */
+    facts?: readonly [FactClass, ...FactClass[]];
     /** Params schema; YAML params are host-validated against it. */
     params?: Schema;
     check(ctx: Ctx, params: Record<string, unknown>): void;
