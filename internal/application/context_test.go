@@ -488,9 +488,95 @@ func TestZonePolicyMergesMultipleRules(t *testing.T) {
 	}
 }
 
+func TestZonePolicySkipsDisabledAndExcludedRules(t *testing.T) {
+	cfg, _ := fixture(t, "m/ok.go")
+	allowedM, err := rule.NewAllowList("helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyAllow, err := rule.NewAllowList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := rule.New(rule.Spec{
+		ID:     "t/p:active",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &allowedM},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledRule, err := rule.New(rule.Spec{
+		ID:     "t/p:disabled",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &emptyAllow, External: rule.ImportForbid},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dis, err := rule.NewDisablement("temporarily disabled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledRule = disabledRule.Disable(dis)
+
+	excludedRule, err := rule.New(rule.Spec{
+		ID:     "t/p:excluded",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &emptyAllow, Stdlib: rule.ImportForbid},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	excl, err := rule.NewExclusion(nil, []rule.ZoneName{"m"}, "zone m exempt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	excludedRule, err = excludedRule.Exclude(excl)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, ordered := range map[string][]rule.Rule{
+		"active-then-disabled": {active, disabledRule, excludedRule},
+		"disabled-then-active": {disabledRule, excludedRule, active},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runCfg := cfg
+			runCfg.Rules = append(append([]rule.Rule(nil), cfg.Rules...), ordered...)
+			uc, err := application.NewGetArchitecturalContext(fakeRepository{runCfg}, emptyKnowledge())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, err := uc.Execute(application.ContextRequest{Paths: []string{"m/ok.go"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := ctx.Zones[0]
+			if !p.InternalRestricted || len(p.Internal) != 1 || p.Internal[0] != "helper" {
+				t.Errorf("Internal = %+v (restricted=%v), want [helper]", p.Internal, p.InternalRestricted)
+			}
+			if p.External != "allow" || p.Stdlib != "allow" {
+				t.Errorf("External=%q Stdlib=%q, want allow/allow", p.External, p.Stdlib)
+			}
+		})
+	}
+}
+
 func TestArchitecturalContextIncludesIndependenceRules(t *testing.T) {
-	cfg, _ := fixture(t, "m/sub/file.go")
-	fg, err := rule.NewGlob("m/*")
+	cfg, _ := fixture(t, "m/sub/file.go", "features/billing/service.go", "features/shipping/service.go")
+	featGlob, err := rule.NewGlob("features/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mGlob, err := rule.NewGlob("m/*")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,40 +584,59 @@ func TestArchitecturalContextIncludesIndependenceRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ind, err := rule.New(rule.Spec{
-		ID:     "m/independent",
+	indFeatures, err := rule.New(rule.Spec{
+		ID:     "features/independent",
 		Type:   rule.TypeIndependence,
-		Params: rule.IndependenceParams{Folders: []rule.Glob{fg}},
+		Params: rule.IndependenceParams{Folders: []rule.Glob{featGlob}},
 		Scope:  repoScope,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Rules = append(cfg.Rules, ind)
+	indM, err := rule.New(rule.Spec{
+		ID:     "m/independent",
+		Type:   rule.TypeIndependence,
+		Params: rule.IndependenceParams{Folders: []rule.Glob{mGlob}},
+		Scope:  repoScope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Rules = append(cfg.Rules, indFeatures, indM)
 	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, emptyKnowledge())
 	if err != nil {
 		t.Fatal(err)
 	}
-	byPath, err := uc.Execute(application.ContextRequest{Paths: []string{"m/sub/file.go"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	byZone, err := uc.Execute(application.ContextRequest{Zones: []string{"m"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hasRule := func(c application.ArchitecturalContext) bool {
+	hasRule := func(c application.ArchitecturalContext, id string) bool {
 		for _, r := range c.Rules {
-			if r.Summary.ID == "m/independent" {
+			if r.Summary.ID == id {
 				return true
 			}
 		}
 		return false
 	}
-	if !hasRule(byPath) {
-		t.Errorf("independence rule missing from path context: %+v", byPath.Rules)
+
+	unzonedSibling, err := uc.Execute(application.ContextRequest{Paths: []string{"features/billing/service.go"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !hasRule(byZone) {
-		t.Errorf("independence rule missing from zone context: %+v", byZone.Rules)
+	if !hasRule(unzonedSibling, "features/independent") {
+		t.Errorf("unzoned sibling folder independence missing from path context: %+v", unzonedSibling.Rules)
+	}
+
+	zoneOwnedPath, err := uc.Execute(application.ContextRequest{Paths: []string{"m/sub/file.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRule(zoneOwnedPath, "m/independent") {
+		t.Errorf("zone-owned path must not match m/* independence: %+v", zoneOwnedPath.Rules)
+	}
+
+	byZone, err := uc.Execute(application.ContextRequest{Zones: []string{"m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRule(byZone, "m/independent") {
+		t.Errorf("zone-owned m/** must not match m/* independence: %+v", byZone.Rules)
 	}
 }

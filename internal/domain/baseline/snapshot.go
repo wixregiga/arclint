@@ -159,6 +159,22 @@ func (s Snapshot) Prune(a conformance.Assessment) (Snapshot, []Entry, error) {
 		return Snapshot{}, nil, fmt.Errorf("baseline: rule(s) %s were not evaluated; prune after every rule evaluates",
 			strings.Join(a.NotEvaluatedRules(), ", "))
 	}
+	var failed []string
+	seenFailed := map[string]bool{}
+	for _, e := range a.Evaluations() {
+		if e.Outcome() == conformance.OutcomeFailed {
+			q := e.Rule().Qualified()
+			if !seenFailed[q] {
+				seenFailed[q] = true
+				failed = append(failed, q)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return Snapshot{}, nil, fmt.Errorf("baseline: rule(s) %s had failed evaluations; prune after every subject evaluates",
+			strings.Join(failed, ", "))
+	}
 	observed := map[string]int{}
 	for _, v := range a.ActiveViolations() {
 		observed[v.Fingerprint()]++

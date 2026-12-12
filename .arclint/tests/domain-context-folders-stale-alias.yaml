@@ -1,0 +1,24 @@
+rule: domain/context-folders-match-recording
+files:
+  rules.arclint.yaml: |
+    runtime: [go]
+    domain:
+      file: domain.arclint.yaml
+    zones:
+      domain: "internal/domain/**"
+      domain_recording: "domain.arclint.yaml"
+  domain.arclint.yaml: |
+    version: 1
+    project: sample
+    description: Architectural checker.
+    contexts:
+      rule:
+        definition: Rules.
+  internal/domain/rule/root.go: |
+    package rule
+  internal/domain/vocab/model.go: |
+    package vocab
+expect:
+  - path: internal/domain/vocab/model.go
+    line: 1
+    message: 'Folder "internal/domain/vocab/" does not match any recorded context in domain.arclint.yaml'

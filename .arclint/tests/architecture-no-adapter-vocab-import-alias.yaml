@@ -1,0 +1,13 @@
+rule: architecture/no-adapter-vocabulary-in-core
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/domain/rule/alias.go: |
+    package rule
+    import cobra "fmt"
+    var _ = cobra.Sprint
+expect:
+  - path: internal/domain/rule/alias.go
+    line: 2
+    message: 'Import alias "cobra" leaks adapter/vendor term "cobra"; keep vendor names inside outbound adapters'

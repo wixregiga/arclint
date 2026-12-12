@@ -53,8 +53,8 @@ func TestBindingValidation(t *testing.T) {
 	if _, err := adoption.NewBinding("domain", []rule.Glob{{}}); err == nil {
 		t.Errorf("an unconstructed bound path must be rejected")
 	}
-	if _, err := adoption.NewBinding("Bad Name", []rule.Glob{}); err == nil {
-		t.Errorf("an invalid zone name must be rejected")
+	if _, err := adoption.NewBinding("Bad Name", b.Paths()); err == nil || !strings.Contains(err.Error(), "zone name") {
+		t.Errorf("an invalid zone name must be rejected with zone name error; got %v", err)
 	}
 }
 
@@ -99,6 +99,9 @@ func TestBindPattern(t *testing.T) {
 	}
 	if bound[0].Description() != "The model." || len(bound[0].Paths()) != 2 || !bound[0].Contains("pkg/model/x.go") {
 		t.Errorf("bound domain = %+v", bound[0])
+	}
+	if _, err := adoption.Bind(rule.Pattern{}, nil); err == nil {
+		t.Errorf("unconstructed pattern must be rejected")
 	}
 	if _, err := adoption.Bind(p, []adoption.Binding{mustBinding(t, "domain", "internal/domain/**")}); err == nil ||
 		!strings.Contains(err.Error(), "unbound zones application") {

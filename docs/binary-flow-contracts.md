@@ -33,8 +33,8 @@ This reference maps the actual deterministic execution path of the `arclint` bin
 
 ## Stage 5 — Baseline Capture, Apply & Prune (`baseline`)
 1. `baseline.Capture` (`internal/domain/baseline/snapshot.go:52-74`) hashes `(Rule.Qualified(), Subject.Identity(), Message)` via line-independent SHA-256 `Entry.Fingerprint()` (`entry.go:48-50`), refusing incomplete assessments (`!a.Complete()`).
-2. `Snapshot.Apply` (`snapshot.go:118-160`) consumes at most one entry count per matching active finding, skips `NotEvaluatedRules` so unselected/errored rules never become stale, and reports unused evaluated counts as stale.
-3. `RefreshBaseline.Execute` (`internal/application/refresh_baseline.go:47-78`) reconciles against the existing baseline and persists the refreshed snapshot (`Slice 3` upgrades this from re-capturing active violations to strictly pruning stale/reduced entries via `Snapshot.Prune`).
+2. `Snapshot.Apply` (`snapshot.go:118-152`) consumes at most one entry count per matching active finding, skips `NotEvaluatedRules` (rules stopped by extension failure/timeout) so findings hidden by stopped extensions do not become stale, and reports unused evaluated counts as stale.
+3. `Snapshot.Prune` (`snapshot.go:157-199`) refuses pruning on incomplete assessments (`!a.Complete()`) or assessments containing any `OutcomeFailed` evaluation, drops resolved entries, reduces counts, and never adopts newly introduced violations; `RefreshBaseline.Execute` (`internal/application/refresh_baseline.go:47-78`) calls `Snapshot.Prune` and persists the pruned snapshot.
 
 ## Stage 6 — Agent Guidance, Hooks & Studio (`agent` + `delivery/mapserve`)
 1. `GetArchitecturalContext`, `ScopeDomainKnowledge`, `ObserveDependencies`, and `GuideWorkflow` translate zones, rules, and recorded domain entries into contextual briefings and `AGENTS.md` sync checks (`TestAgentsBlockCurrent`).

@@ -270,8 +270,12 @@ contexts:
 	if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil {
 		t.Fatalf("context json: %v\n%s", err, jsonOut)
 	}
-	if len(doc.Domain.Unanchored) != 1 || doc.Domain.Unanchored[0].Kind != "invariant" || doc.Domain.Unanchored[0].Key != "has-lines" {
+	if len(doc.Domain.Unanchored) != 1 {
 		t.Fatalf("unanchored = %+v", doc.Domain.Unanchored)
+	}
+	u := doc.Domain.Unanchored[0]
+	if u.Kind != "invariant" || u.Context != "ordering" || u.Owner != "Order" || u.Key != "has-lines" || !strings.Contains(u.Expected, "EnsureHasLines") {
+		t.Fatalf("unanchored = %+v", u)
 	}
 }
 

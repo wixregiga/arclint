@@ -266,3 +266,62 @@ func TestSnapshotPruneRefusesIncomplete(t *testing.T) {
 		t.Errorf("Prune over incomplete assessment = %v, want refusal naming m/spin", err)
 	}
 }
+
+func TestSnapshotPruneRefusesFailedEvaluations(t *testing.T) {
+	entry, err := baseline.NewEntry("t/p:m/imports", "m/bad.go", "forbidden import", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := baseline.New([]string{"t/p:m/imports"}, []baseline.Entry{entry}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	glob, err := rule.NewGlob("m/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := rule.NewZone("m", "", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow, err := rule.NewAllowList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rule.New(rule.Spec{
+		ID:     "t/p:m/imports",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &allow, External: rule.ImportForbid},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations(
+		[]conformance.ObservedFile{{Path: "m/bad.go"}},
+		map[string]conformance.LanguageFacts{
+			"m/bad.go": {Language: rule.LanguageGo, ImportsAvailable: true, ParseFailure: "syntax error"},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := conformance.Run(conformance.Request{
+		Rules:        []rule.Rule{r},
+		Zones:        []rule.Zone{zone},
+		Observations: obs,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !failed.Complete() {
+		t.Fatal("parse failure must not set incomplete; it yields OutcomeFailed")
+	}
+	if _, _, err := snapshot.Prune(failed); err == nil || !strings.Contains(err.Error(), "failed evaluations") {
+		t.Errorf("Prune over failed evaluation = %v, want refusal naming failed evaluations", err)
+	}
+}

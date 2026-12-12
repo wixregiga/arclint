@@ -42,6 +42,9 @@ func (b Binding) Paths() []rule.Glob { return append([]rule.Glob(nil), b.paths..
 // Pattern's declared order, each carrying the Pattern's description.
 func Bind(p rule.Pattern, bindings []Binding) ([]rule.Zone, error) {
 	ref := p.Reference()
+	if ref.IsZero() {
+		return nil, fmt.Errorf("bind: unconstructed pattern")
+	}
 	byName := map[rule.ZoneName]Binding{}
 	for _, b := range bindings {
 		if _, dup := byName[b.zone]; dup {

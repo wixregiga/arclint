@@ -17,6 +17,7 @@ scan:
   unknown_imports: error
   exclude:
     - ".claude/worktrees/**"
+    # Local agent harness metadata directory, not repository source code.
     - ".omp/**"
     - ".wixregiga-ignore/**"
     - "**/generated/**"

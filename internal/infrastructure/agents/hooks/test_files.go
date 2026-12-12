@@ -36,7 +36,8 @@ func (TestConventions) Test(name string) bool {
 	case extension == ".py":
 		return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") || stem == "conftest"
 	case extension == ".rs":
-		return strings.HasSuffix(stem, "_test") || strings.HasPrefix(stem, "test_")
+		// Cargo tests/ directories are covered above; treat tests.rs, *_test.rs, and *_tests.rs as Rust test files.
+		return strings.HasSuffix(stem, "_test") || strings.HasSuffix(stem, "_tests") || stem == "tests"
 	}
 	return false
 }

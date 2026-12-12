@@ -161,6 +161,16 @@ export default [
                 message: `Import "${imp.path}" leaks adapter/vendor term "${importHit}"; move vendor dependencies behind a port`,
               });
             }
+            if (imp.name && imp.name !== "_" && imp.name !== ".") {
+              const aliasHit = matchedTerm(imp.name, compiled);
+              if (aliasHit !== undefined) {
+                ctx.report({
+                  path: filePath,
+                  line: imp.line,
+                  message: `Import alias "${imp.name}" leaks adapter/vendor term "${aliasHit}"; keep vendor names inside outbound adapters`,
+                });
+              }
+            }
           }
         }
 
@@ -204,12 +214,23 @@ export default [
         }
       };
 
+      if (domain.project) {
+        checkText(`project ${domain.project}`, domain.project, 1);
+      }
       for (const bound of domain.contexts) {
         checkText(`context ${bound.name}`, `${bound.name} ${bound.definition}`, bound.line);
         for (const agg of bound.aggregates) {
-          checkText(`aggregate ${agg.name}`, `${agg.name} ${agg.definition}`, agg.line);
+          checkText(
+            `aggregate ${agg.name}`,
+            `${agg.name} ${agg.definition} ${agg.identity} ${(agg.aliases ?? []).join(" ")} ${agg.repository ?? ""} ${agg.factory ?? ""}`,
+            agg.line,
+          );
           for (const ent of agg.entities) {
-            checkText(`entity ${ent.name}`, `${ent.name} ${ent.definition}`, ent.line);
+            checkText(
+              `entity ${ent.name}`,
+              `${ent.name} ${ent.definition} ${ent.identity ?? ""} ${(ent.aliases ?? []).join(" ")}`,
+              ent.line,
+            );
           }
           for (const inv of agg.invariants) {
             checkText(`invariant ${inv.key}`, `${inv.key} ${inv.statement}`, inv.line);
@@ -219,13 +240,17 @@ export default [
           }
         }
         for (const vo of bound.valueObjects) {
-          checkText(`value_object ${vo.name}`, `${vo.name} ${vo.definition}`, vo.line);
+          checkText(
+            `value_object ${vo.name}`,
+            `${vo.name} ${vo.definition} ${(vo.aliases ?? []).join(" ")}`,
+            vo.line,
+          );
           for (const inv of vo.invariants) {
             checkText(`invariant ${inv.key}`, `${inv.key} ${inv.statement}`, inv.line);
           }
         }
         for (const ev of bound.events) {
-          checkText(`event ${ev.name}`, `${ev.name} ${ev.definition}`, ev.line);
+          checkText(`event ${ev.name}`, `${ev.name} ${ev.definition} ${ev.raisedBy ?? ""}`, ev.line);
         }
         for (const svc of bound.services) {
           checkText(`service ${svc.name}`, `${svc.name} ${svc.definition}`, svc.line);
@@ -266,7 +291,7 @@ export default [
     }),
     check(ctx: Ctx, params: Record<string, unknown>) {
       const domain = ctx.domain();
-      if (!domain.source || domain.contexts.length === 0) {
+      if (!domain.source) {
         return;
       }
 
@@ -275,12 +300,28 @@ export default [
         Array.isArray(params.ignoreDirs) ? params.ignoreDirs.map((v) => String(v)) : ["tests"],
       );
       const contextToFolder = new Map<string, string>();
-      const folderToContext = new Map<string, string>();
+      const aliasFolders = new Map<string, string>();
       if (Array.isArray(params.aliases)) {
         for (const entry of params.aliases as Array<{ context?: string; folder?: string }>) {
           if (entry.context && entry.folder) {
-            contextToFolder.set(String(entry.context), String(entry.folder));
-            folderToContext.set(String(entry.folder), String(entry.context));
+            const c = String(entry.context);
+            const f = String(entry.folder);
+            if (contextToFolder.has(c) && contextToFolder.get(c) !== f) {
+              ctx.report({
+                path: domain.source,
+                line: 1,
+                message: `Duplicate context alias for "${c}" pointing to both "${contextToFolder.get(c)}" and "${f}"`,
+              });
+            }
+            if (aliasFolders.has(f) && aliasFolders.get(f) !== c) {
+              ctx.report({
+                path: domain.source,
+                line: 1,
+                message: `Duplicate folder alias "${f}" claimed by both "${aliasFolders.get(f)}" and "${c}"`,
+              });
+            }
+            contextToFolder.set(c, f);
+            aliasFolders.set(f, c);
           }
         }
       }
@@ -322,7 +363,7 @@ export default [
 
       const sortedDirs = Array.from(dirsOnDisk.keys()).sort();
       for (const dirName of sortedDirs) {
-        if (!expectedFolders.has(dirName) && !folderToContext.has(dirName)) {
+        if (!expectedFolders.has(dirName)) {
           ctx.report({
             path: dirsOnDisk.get(dirName)!,
             line: 1,
