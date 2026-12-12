@@ -995,18 +995,18 @@ func ddd() MetaModel {
 					},
 					{
 						ID:        "invariant/enforced-at-every-mutation",
-						Statement: "Every constructor and every command of the root calls the ensure method of the aggregate's invariant, so the invariant is evaluated at the completion of every state-mutating operation and a violation fails the operation; a root with no constructor has no door at which to enforce it.",
+						Statement: "Every constructor and every command of the root calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants), so the invariant is evaluated at the completion of every state-mutating operation and a violation fails the operation; a root with no constructor has no door at which to enforce it.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "16", Section: "Aggregates"},
 							{Work: "vernon2013", Chapter: 10, Page: "354"},
 						},
-						Conventions: []string{"calls the ensure method of the aggregate's invariant"},
+						Conventions: []string{"calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants)"},
 						Enforcement: Enforcement{
 							By:          EvaluatorDomain,
-							Facts:       []string{"file_tree", "declarations", "calls"},
+							Facts:       []string{"file_tree", "declarations", "calls", "resolved_calls"},
 							Languages:   Languages{All: true},
 							Severity:    severityError,
-							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws, or a Rust &mut self method returning (), is not seen"},
+							Limitations: []string{"a command is an exported method of the root whose result carries an error; a TypeScript or Python command that throws, or a Rust &mut self method returning (), is not seen", "a direct call the language's resolution does not follow counts when its callee is spelled as the ensure method; a call through ensure-invariants requires resolved calls on both hops", "check bodies, non-call statements inside ensure-invariants, error propagation, and execution paths are not evaluated"},
 						},
 					},
 					{

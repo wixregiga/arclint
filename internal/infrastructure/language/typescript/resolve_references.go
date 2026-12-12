@@ -752,7 +752,25 @@ func (r *resolutionIndex) call(f *resolutionFile, n *gotreesitter.Node, owner st
 	base := f.child(fn, tsObjectKeyword)
 	name := f.text(f.child(fn, tsPropertyField))
 	if strings.HasPrefix(name, "#") {
-		return uncertain("private member call requires lexical private-name resolution"), r.valueType(f, base, s, owner)
+		receiver := r.valueType(f, base, s, owner)
+		if f.kind(base) != tsThis || receiver.Resolution != conformance.ResolutionDeclared {
+			return uncertain("private member call requires lexical private-name resolution"), receiver
+		}
+		static := r.staticReceiver(f, base, s)
+		mf, cn := r.typeNode(receiver)
+		if mf == nil || cn == nil {
+			return uncertain("private member call requires lexical private-name resolution"), receiver
+		}
+		member := mf.ownMember(cn, name, static)
+		if member == nil {
+			return uncertain("private member call requires lexical private-name resolution"), receiver
+		}
+		if !methodNode(mf.kind(member)) {
+			return uncertain(name + " is a property holding a function value; the function it holds is not declared"), receiver
+		}
+		target := receiver
+		target.Owner, target.Name = target.Name, name
+		return target, receiver
 	}
 	if f.kind(base) == tsIdentifier {
 		bs := s.lookup(f.text(base))
