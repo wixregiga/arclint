@@ -93,11 +93,16 @@ BoundedContext vocabulary {
 
 BoundedContext rule {
   domainVisionStatement = "The rule bounded context: the Rule aggregate's home, holding everything a Rule is made of and everything it names. The ruleset is rules.arclint.yaml; it may name the project's domain file under domain.file."
-  "Checks ruleset-level invariants across assembled Rules, including unique qualified RuleIDs across local, built-in, and pattern-distributed Rules."
+  "Checks ruleset-level invariants across assembled Rules and Zones: unique qualified RuleIDs, unique ZoneNames, and declared Zone references across local, built-in, and pattern-distributed Rules."
   Service RulesetCheck {
     void ValidateRuleset();
     "Two Rules with the same qualified RuleID cannot both exist in one repository; a repository Rule spelled with the RuleID of a Rule an extended Pattern distributes is rejected at load."
     void assertUniqueQualifiedId() hint = "arclint.on=ValidateRuleset,arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID";
+    void ValidateConfigured();
+    "No two Zones in one repository carry the same ZoneName; duplicate Zones are rejected."
+    void assertUniqueZoneNames() hint = "arclint.on=ValidateConfigured,arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateZoneNames";
+    "Every Zone a Rule selects or names in its Constraint must be a declared Zone."
+    void assertReferencedZonesDeclared() hint = "arclint.on=ValidateConfigured,arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsUndeclaredReferencedZones";
   }
 
   Aggregate Rule {
@@ -174,7 +179,12 @@ BoundedContext rule {
     ValueObject Assurance
 
     "Offline fixture scenario under .arclint/tests verifying one Rule against minimal sample files and expected results. Enabled content Rules require at least one failing violation case drawn from Rationale."
-    ValueObject RuleTest
+    ValueObject RuleTest {
+      "A RuleTest requires a name, target RuleID, at least one fixture file, and unique fixture paths."
+      def void ensureUniqueFixturePaths() hint = "arclint.verified_by=internal/domain/rule/test_test.go:TestNewRuleTestConstructionRejections";
+      "Every expected finding in a RuleTest carries a valid kind, path, message, non-negative line, and appears at most once."
+      def void ensureUniqueValidExpectations() hint = "arclint.verified_by=internal/domain/rule/test_test.go:TestNewRuleTestConstructionRejections";
+    }
 
     "How long one Extension Rule's check may run before it stops and the Rule is reported as not evaluated. The Rule or an Override sets it; otherwise the 5-second default applies, as it always does to registration."
     ValueObject TimeLimit {
@@ -237,6 +247,12 @@ BoundedContext rule {
     ValueObject Suppression {
       "A Suppression names at least one path and carries a reason; a Suppression without either is rejected at load."
       def void ensureNamesAPathWithAReason();
+    }
+
+    "Repository scan policy governing imports that classify neither stdlib, internal, nor external: error, warn, or ignore, defaulting empty to warn."
+    ValueObject UnknownImportPolicy {
+      "UnknownImportPolicy accepts only error, warn, ignore, or empty defaulting to warn; any other spelling is rejected at construction."
+      def void ensureClosedSet() hint = "arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestParseUnknownImportPolicy";
     }
   }
 }

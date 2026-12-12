@@ -41,21 +41,16 @@ type Request struct {
 // and produces one complete Conformance Assessment with deterministic
 // ordering. It never writes or refactors application source code.
 func Run(req Request) (Assessment, error) {
-	policy := req.UnknownImports
-	if policy == "" {
-		policy = rule.UnknownImportsWarn
-	}
-	switch policy {
-	case rule.UnknownImportsError, rule.UnknownImportsWarn, rule.UnknownImportsIgnore:
-	default:
-		return Assessment{}, fmt.Errorf("conformance: unknown_imports policy %q invalid", policy)
+	policy, err := rule.ParseUnknownImportPolicy(string(req.UnknownImports))
+	if err != nil {
+		return Assessment{}, fmt.Errorf("conformance: %w", err)
 	}
 
 	source, err := newFactsSource(req.Zones, req.Observations)
 	if err != nil {
 		return Assessment{}, err
 	}
-	rules, err := validRules(req.Rules, source.membership)
+	rules, err := validRules(req.Rules, req.Zones)
 	if err != nil {
 		return Assessment{}, err
 	}
@@ -155,19 +150,9 @@ func stoppedByExtension(ds []Diagnostic) bool {
 // validRules re-proves every Rule, rejects duplicate identities, and
 // rejects references to undeclared Zones: a Rule bound to nothing
 // must fail loudly, never evaluate vacuously.
-func validRules(rules []rule.Rule, mem membership) ([]rule.Rule, error) {
+func validRules(rules []rule.Rule, zones []rule.Zone) ([]rule.Rule, error) {
 	out := append([]rule.Rule(nil), rules...)
-	for _, r := range out {
-		if err := r.Validate(); err != nil {
-			return nil, fmt.Errorf("conformance: %w", err)
-		}
-		for _, m := range r.ReferencedZones() {
-			if !mem.declared[m] {
-				return nil, fmt.Errorf("conformance: rule %s references undeclared zone %q", r.ID(), m)
-			}
-		}
-	}
-	if err := (rule.RulesetCheck{}).ValidateRuleset(out); err != nil {
+	if err := (rule.RulesetCheck{}).ValidateConfigured(out, zones); err != nil {
 		return nil, fmt.Errorf("conformance: %w", err)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
