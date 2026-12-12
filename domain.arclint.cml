@@ -37,20 +37,20 @@ BoundedContext agent {
   Service WorkflowGuide {
     void Advise();
     "WorkflowGuide advises running the project's check when a turn finishes with changes no check has verified and no earlier Guidance has named."
-    void assertCheckBeforeFinish() hint = "arclint.on=Advise";
+    void assertCheckBeforeFinish() hint = "arclint.on=Advise,arclint.verified_by=internal/domain/agent/guide_test.go:TestCheckBeforeFinishRepeatsOnlyForNewChanges";
     "WorkflowGuide advises obtaining context, once for each path, when a file changes before context has shown every Zone that owns it."
-    void assertContextBeforeChange() hint = "arclint.on=Advise";
+    void assertContextBeforeChange() hint = "arclint.on=Advise,arclint.verified_by=internal/domain/agent/guide_test.go:TestContextBeforeChangeNamesEachPathOnce";
     "WorkflowGuide advises recording new or changed meaning first, once in a session, when a file that bears domain meaning changes before the domain recording has changed."
-    void assertDomainBeforeChange() hint = "arclint.on=Advise";
+    void assertDomainBeforeChange() hint = "arclint.on=Advise,arclint.verified_by=internal/domain/agent/guide_test.go:TestDomainBeforeChangeRemindsOnce";
   }
 
   Module agent {
     "One observed action of the coding agent: obtaining context, changing the domain recording, changing a file, running the project's check, or finishing its turn. A changed file carries the Zones that own it and whether it bears domain meaning."
     ValueObject Activity {
       "An Activity of obtaining context shows the Zones that own each path it names together with the Zones it names, and every Zone when it names neither."
-      def void ensureContextShowsOwningAndNamedZones();
+      def void ensureContextShowsOwningAndNamedZones() hint = "arclint.verified_by=internal/domain/agent/activity_test.go:TestObtainedContextShowsOwningAndNamedZones";
       "An Activity bears domain meaning exactly when its changed file is not a test and lies in the model's code: a Zone named for a context, or anywhere while no context is recorded or one lacks its Zone."
-      def void ensureDomainMeaningInTheModelsCode();
+      def void ensureDomainMeaningInTheModelsCode() hint = "arclint.verified_by=internal/domain/agent/activity_test.go:TestChangedFileBearsDomainMeaningOnlyInTheModelsCode";
     }
 
     "Advice naming the workflow step an Activity skipped and the paths it concerns. Guidance carries no approval and no authority to block."
@@ -67,26 +67,41 @@ BoundedContext vocabulary {
     "The repository Ubiquitous Language file and format: domain.file when configured, else the first existing of domain.arclint.yaml, domain.arclint.yml, or domain.arclint.cml. Unselected defaults are warned as ignored; YAML or CML comments and extra model elements are preserved cleanly."
     ValueObject DomainRecording {
       "A DomainRecording is written in the format its file's extension names, YAML for .yaml or .yml and CML for .cml, so a file whose extension names neither is never a DomainRecording."
-      def void ensureFormatNamedByExtension();
+      def void ensureFormatNamedByExtension() hint = "arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingNamesTheFormatByTheExtension,arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingRefusesAnExtensionThatNamesNoFormat";
       "A DomainRecording's file, followed through any link, lies inside the repository, the directory that holds the ruleset."
-      def void ensureInsideTheRepository();
+      def void ensureInsideTheRepository() hint = "arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingStaysInsideTheRepository";
     }
 
     "The most words one kind of recorded text may hold: 40 for an entry's definition or an invariant's or assertion's statement, 60 for a bounded context's definition, 100 for the project description. A definition says what a word means."
-    ValueObject WordLimit
+    ValueObject WordLimit {
+      "WordLimitOf publishes exactly one fixed word limit per bounded text kind: 40 definition or statement, 60 context, 100 project description."
+      def void ensurePublishedPerTextKind() hint = "arclint.verified_by=internal/domain/vocab/word_limit_test.go:TestWordLimitsArePublishedOncePerKind,arclint.verified_by=internal/domain/vocab/word_limit_test.go:TestDefineRefusesTextOverItsWordLimitAndAcceptsItsLimit";
+    }
 
     "The Domain-Driven Design building blocks arclint speaks about a domain, each with its invariants, guidance and the works stating them. Each cited work has a tier: tier 1 may ground a rule, tier 2 guidance, tier 3 only illustrates."
     ValueObject MetaModel {
       "Every MetaModel invariant and every fundamental guidance cites at least one tier 1 work that grounds it rather than only illustrating it."
-      def void ensureRulesGroundedInTheCanon();
+      def void ensureRulesGroundedInTheCanon() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDValidates";
       "Every cited MetaModel definition and every other guidance cites at least one tier 1 or tier 2 work that grounds it rather than only illustrating it."
-      def void ensureEntriesGrounded();
+      def void ensureEntriesGrounded() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
       "A MetaModel citation of a tier 3 work is marked illustrative."
-      def void ensurePractitionersOnlyIllustrate();
+      def void ensurePractitionersOnlyIllustrate() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateAcceptsIllustratingBlog,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
       "A MetaModel citation of a page carried from the draft without being checked is always shown to a reader as an unverified page beside its tier."
-      def void ensureCarriedPagesShownUnverified();
+      def void ensureCarriedPagesShownUnverified() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestReferenceShowsTierAndVerification,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDReferencesShowTheirVerification";
       "A MetaModel label naming arclint's own convention quotes words of the entry it labels, so a reader sees which words no cited source states."
-      def void ensureConventionsQuoteTheirEntry();
+      def void ensureConventionsQuoteTheirEntry() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateAcceptsGroundedGuidanceAndLabelledConventions,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
+    }
+
+    "Validated project Ubiquitous Language holding the project name, bounded contexts, tactical entries, and context map relations."
+    ValueObject UbiquitousLanguage {
+      "A UbiquitousLanguage requires a project name and validates every bounded context, tactical entry, key, and relation at construction."
+      def void ensureNamedProjectAndValidBlocks() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageRequiresAProject,arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageAppliesTheLoaderInvariants";
+    }
+
+    "Repository-relative test file path and test name spelled path:name, linking an invariant or assertion to an automated test."
+    ValueObject VerifyingTest {
+      "A VerifyingTest stays on one line, uses a forward-slash repository-relative path without dot segments, and carries a non-empty trimmed test name."
+      def void ensureRelativePathAndTestName() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestParseVerifyingTest";
     }
   }
 }
@@ -416,21 +431,25 @@ BoundedContext distribution {
     "The sha256 content hash, spelled sha256:<hex>, that identifies the exact bytes of one PatternFile, or of a whole Pattern through the sorted list of its PatternFile paths and their Digests. Two copies of one published version share one Digest."
     ValueObject Digest {
       "A Digest computed twice over the same PatternFiles is the same Digest; file order, platform, and time never enter it."
-      def void ensureDeterministic();
+      def void ensureDeterministic() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestManifestDigestIsDeterministicAndOrderFree";
     }
 
     "Complete Registry listing of published Pattern versions, Digests, and docs ordered by namespace, name, and version so commands resolve selections before fetching files."
     ValueObject Index {
       "An Index lists one PatternReference at most once; a listing that repeats a reference is rejected at construction, because a published version is immutable."
-      def void ensureOneEntryPerReference();
+      def void ensureOneEntryPerReference() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation";
       "A Pattern fetched from a Registry must carry the Digest its Index records; a fetched version whose Digest disagrees with the Index is rejected, never vendored."
       def void ensureFetchedDigestAgrees();
+      "An Index orders entries deterministically by namespace, name, and SemVer 2.0 version precedence."
+      def void ensureSortedBySemver() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation,arclint.verified_by=internal/domain/distribution/distribution_test.go:TestCompareVersions";
     }
 
     "The record a published Pattern version travels with: its PatternReference, its Digest, and the path and Digest of every PatternFile it ships. A Manifest is written beside a VendoredPattern and read from a Registry before any PatternFile is fetched."
     ValueObject Manifest {
       "A Manifest lists every PatternFile of the Pattern and none outside the Pattern's directory; a path that is absolute, escapes the directory, or appears twice is rejected at construction."
-      def void ensureListsEveryFileInsideThePattern();
+      def void ensureListsEveryFileInsideThePattern() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestManifestConstructionRejectsInconsistency,arclint.verified_by=internal/domain/distribution/distribution_test.go:TestPatternFileRejectsEscapingPaths";
+      "A Manifest must list pattern.yaml and carry a Digest equal to the canonical hash of its sorted entries."
+      def void ensureRequiresPatternDocument() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestManifestConstructionRejectsInconsistency";
     }
 
     "One file a Pattern ships: a forward-slash path relative to the Pattern's own directory and the file's bytes. The pattern.yaml file is always one of them, and every Extension the Pattern distributes lives under extensions/."
@@ -439,7 +458,9 @@ BoundedContext distribution {
     "Where arclint resolves a PatternReference: embedded binary Patterns, local .arclint/patterns, or a Registry during install and vendor commands, whereas checks read offline sources only."
     ValueObject PatternSource {
       "Two PatternSources that carry one PatternReference must agree on its Digest; a disagreement is rejected at load, because a published version is immutable."
-      def void ensureSourcesAgreeOnADigest();
+      def void ensureSourcesAgreeOnADigest() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestCatalogDeduplicatesByReferenceAndRejectsDrift,arclint.verified_by=internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns";
+      "A PatternSource holds Available Patterns from one SourceKind only and never mixes embedded, local, and registry entries."
+      def void ensureSingleSourceKind() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns";
     }
 
     "A location, reachable by URL, that publishes Patterns by PatternReference: an index of every published reference and, per version, a Manifest beside the Pattern's files. The default Registry is arclint's own; a command may name another."
@@ -451,13 +472,25 @@ BoundedContext distribution {
     "The spelling a command accepts to name one Pattern among the PatternReferences a source carries: an exact namespace/name@version, a namespace/name meaning its highest version, or a bare name meaning the highest version of the one namespace/name that carries it."
     ValueObject Selection {
       "A bare-name Selection carried by more than one namespace/name is rejected as ambiguous, with every matching reference spelled out; nothing is chosen on the caller's behalf."
-      def void ensureBareNameNeverAmbiguous();
+      def void ensureBareNameNeverAmbiguous() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestSelectionSpellings";
     }
 
     "An exact copy of one published Pattern version kept under .arclint/patterns/<namespace>/<name>/ together with its Manifest, so the repository resolves the PatternReference offline. One name in one namespace has one vendored version."
     ValueObject VendoredPattern {
       "A VendoredPattern whose PatternFiles no longer match its Manifest is rejected at load, never used silently."
-      def void ensureMatchesItsManifest();
+      def void ensureMatchesItsManifest() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestVendoredPatternPairsFilesWithManifest,arclint.verified_by=internal/domain/distribution/distribution_test.go:TestManifestVerifyNamesTheDrift";
+    }
+
+    "One published Pattern version listed in a Registry Index with its PatternReference, Digest, language coverage, and rule and extension counts."
+    ValueObject IndexEntry {
+      "An IndexEntry requires a PatternReference, Digest, valid distinct coverage languages, non-negative extensions, and at least one distributed Rule."
+      def void ensureAtLeastOneRule() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation";
+    }
+
+    "One loaded Pattern paired with its SourceKind and VendoredPattern files so copies across sources can be verified byte for byte."
+    ValueObject Available {
+      "An Available Pattern carries a valid SourceKind and requires its VendoredPattern Manifest reference to match its PatternReference."
+      def void ensureManifestMatchesPattern() hint = "arclint.verified_by=internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns";
     }
   }
 }
