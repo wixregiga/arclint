@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 78 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 79 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -47,16 +47,17 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-6 contexts, 1 aggregates, 46 value objects, 63 invariants.
+7 contexts, 1 aggregates, 58 value objects, 78 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
 - **vocabulary**: value objects DomainRecording, WordLimit, MetaModel
-- **rule**: aggregates Rule (Zone, Pattern); value objects RuleID, ZoneName, Rationale, Constraint, Scope, Severity, Language, PatternReference, Expansion, ExpansionSource, TermCase, CaseSpec, DomainFile, Assurance, RuleTest, TimeLimit, Project
+- **rule**: aggregates Rule (Zone, Pattern); value objects RuleID, ZoneName, Rationale, Constraint, Scope, Severity, Language, PatternReference, Expansion, ExpansionSource, TermCase, CaseSpec, DomainFile, Assurance, RuleTest, TimeLimit, Project, Fact, Enforcement, Glob, Subject
 - **adoption**: value objects Binding, Override, Disablement, Exclusion, Suppression, Installation
-- **conformance**: value objects ContractCoverage, DependencyImport, Facts, Violation, ExtensionFailure, NearLimit, TermUse, UndeterminedUse
+- **conformance**: value objects ContractCoverage, DependencyImport, Facts, Violation, ExtensionFailure, NearLimit, TermUse, UndeterminedUse, Outcome, Evaluation, Assessment, Diagnostic, Observations, Carrier
 - **distribution**: value objects Catalog, Digest, Index, Manifest, PatternFile, PatternSource, Registry, Selection, VendoredPattern
+- **baseline**: value objects Snapshot, Entry
 
-Relations: vocabulary → rule (conformist); vocabulary → conformance (conformist); rule → conformance (conformist); rule → adoption (conformist); rule → distribution (conformist); distribution → adoption (conformist); adoption → conformance (conformist); rule → agent (conformist). Full text: `arclint domain`.
+Relations: vocabulary → rule (conformist); vocabulary → conformance (conformist); rule → conformance (conformist); rule → adoption (conformist); rule → distribution (conformist); distribution → adoption (conformist); adoption → conformance (conformist); rule → agent (conformist); conformance → baseline (conformist). Full text: `arclint domain`.
 
 ### Zones and their rules
 
@@ -69,7 +70,7 @@ A rule that selects several zones is stated once under Rules shared by several z
   - files-speak-the-vocabulary: contains no files matching ["internal/domain/**/model.go", "internal/domain/**/types.go", "internal/domain/**/util.go", "internal/domain/**/utils.go", "internal/domain/**/helpers.go", "internal/domain/**/common.go"] Rationale: Domain files are named for the concept they hold, never for a generic container.
   - errors-name-their-subject (exact for its pattern; rationale not checked): contains no line matching /\bErr(NotFound|Invalid|Failed|Exists)\b/ Rationale: Domain errors name their subject; a bare ErrNotFound or ErrInvalid is forbidden.
   - aggregate-skeleton (warning): contains files matching ["internal/domain/rule/root.go", "internal/domain/rule/repository.go"] (derived from each recorded domain.aggregates) Rationale: Every recorded aggregate owns a home declaring its root and its Repository.
-  - shared rules: architecture/no-adapter-vocabulary-in-core
+  - shared rules: domain/context-folders-match-recording, architecture/no-adapter-vocabulary-in-core
 - **application**: Action-named use cases coordinating domain objects through ports. (paths internal/application/**)
   - imports only: domain; external imports forbidden
   - files-speak-the-vocabulary: contains no files matching ["internal/application/**/model.go", "internal/application/**/models.go", "internal/application/**/types.go", "internal/application/**/util.go", "internal/application/**/utils.go", "internal/application/**/helper.go", "internal/application/**/helpers.go", "internal/application/**/common.go", "internal/application/**/misc.go", "internal/application/**/manager.go", "internal/application/**/handler.go", "internal/application/**/processor.go"] Rationale: Application files are named for a use case, never a generic container.
@@ -109,7 +110,9 @@ A rule that selects several zones is stated once under Rules shared by several z
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
 - **domain_recording**: Recorded ubiquitous language file kept in business terms free of adapter or vendor names. (paths domain.arclint.yaml)
   - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
+  - shared rules: domain/context-folders-match-recording
 - **vocabulary**: The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against. (paths internal/domain/vocab/**)
+- **baseline**: The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations. (paths internal/domain/baseline/**)
 - **rule**: The rule bounded context: the Rule aggregate's home. (paths internal/domain/rule/**)
 - **conformance**: The conformance bounded context, downstream conformist of rule. (paths internal/domain/conformance/**)
 - **distribution**: The distribution bounded context: Patterns travelling between repositories. (paths internal/domain/distribution/**)
@@ -135,6 +138,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 
 ### Rules shared by several zones
 
+- domain/context-folders-match-recording: Zones ["domain", "domain_recording"]: satisfies extension rule "context-folders-match-recording" (aliases: [{context: vocabulary, folder: vocab}], domainRoot: internal/domain/) Rationale: Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist.
 - architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
 
 ### Built-in rules

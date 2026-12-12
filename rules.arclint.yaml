@@ -92,6 +92,9 @@ zones:
   vocabulary:
     paths: "internal/domain/vocab/**"
     description: "The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against."
+  baseline:
+    paths: "internal/domain/baseline/**"
+    description: "The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations."
   rule:
     paths: "internal/domain/rule/**"
     description: "The rule bounded context: the Rule aggregate's home."
@@ -207,6 +210,16 @@ rules:
       require:
         - "internal/domain/{name:flatcase}/root.go"
         - "internal/domain/{name:flatcase}/repository.go"
+
+  domain/context-folders-match-recording:
+    rationale: "Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist."
+    on: [domain, domain_recording]
+    uses: context-folders-match-recording
+    with:
+      domainRoot: "internal/domain/"
+      aliases:
+        - context: "vocabulary"
+          folder: "vocab"
 
   architecture/no-adapter-vocabulary-in-core:
     rationale: "Adapter and vendor names remain inside adapter folders, never in domain or application packages."

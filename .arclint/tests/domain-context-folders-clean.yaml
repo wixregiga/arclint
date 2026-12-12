@@ -1,0 +1,23 @@
+rule: domain/context-folders-match-recording
+files:
+  rules.arclint.yaml: |
+    runtime: [go]
+    domain:
+      file: domain.arclint.yaml
+    zones:
+      domain: "internal/domain/**"
+      domain_recording: "domain.arclint.yaml"
+  domain.arclint.yaml: |
+    version: 1
+    project: sample
+    description: Architectural checker.
+    contexts:
+      vocabulary:
+        definition: Recorded language.
+      rule:
+        definition: Rules.
+  internal/domain/vocab/language.go: |
+    package vocab
+  internal/domain/rule/root.go: |
+    package rule
+expect: []

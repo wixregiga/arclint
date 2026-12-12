@@ -1,5 +1,7 @@
 package conformance
 
+import "fmt"
+
 // Outcome is the honest conclusion of one Rule Evaluation. Exactly one
 // value completes an evaluation, and only sufficient evidence may
 // produce conforms or violates.
@@ -36,6 +38,15 @@ func (o Outcome) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// ParseOutcome parses one defined evaluation Outcome and rejects unknown spellings.
+func ParseOutcome(raw string) (Outcome, error) {
+	o := Outcome(raw)
+	if !o.Valid() {
+		return "", fmt.Errorf("outcome %q: not a defined evaluation outcome", raw)
+	}
+	return o, nil
 }
 
 // RequiresDiagnostic decides whether the outcome must be surfaced:
