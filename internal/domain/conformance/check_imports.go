@@ -184,12 +184,9 @@ type edge struct {
 	sourceZones []rule.ZoneName
 }
 
-// evaluateGraph judges layers, protected, independence, and acyclic
-// Rules over the observed import graph.
+// evaluateGraph judges layers, protected, and acyclic Rules over the
+// observed import graph.
 func evaluateGraph(r rule.Rule, supplied Facts) ([]Evaluation, error) {
-	if p, ok := r.Params().(rule.IndependenceParams); ok {
-		return evaluateIndependence(r, p, supplied)
-	}
 	edges, err := supplied.zoneEdges()
 	if err != nil {
 		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
@@ -345,26 +342,35 @@ func evaluateProtected(r rule.Rule, p rule.ProtectedParams, edges []edge) ([]Eva
 
 // evaluateIndependence judges sibling Folders: a file under member A
 // may not import a target under member B. Zone-owned candidates are
-// not members. Fewer than two members is vacuously satisfied.
-func evaluateIndependence(r rule.Rule, p rule.IndependenceParams, supplied Facts) ([]Evaluation, error) {
-	members, err := supplied.independentFolders(p)
-	if err != nil {
-		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+// skipped; fewer than two remaining members is not applicable and
+// reports why.
+func evaluateIndependence(r rule.Rule, supplied Facts) ([]Evaluation, []Diagnostic, error) {
+	p, ok := r.Params().(rule.IndependenceParams)
+	if !ok {
+		return nil, nil, fmt.Errorf("rule %s: independence rule with %T params", r.ID(), r.Params())
 	}
-	subject, err := independenceSubject(members, p)
+	sel, err := supplied.independentFolders(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("rule %s: %w", r.ID(), err)
 	}
-	if len(members) < 2 {
-		e, err := completeEvaluation(r, subject, nil)
+	subject, err := independenceSubject(sel.members, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(sel.members) < 2 {
+		e, err := simpleEvaluation(r, subject, OutcomeNotApplicable)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return []Evaluation{e}, nil
+		diag, err := NewCoverage(r.ID().Qualified(), independenceNotEvaluatedMessage(r.ID().Qualified(), sel))
+		if err != nil {
+			return nil, nil, err
+		}
+		return []Evaluation{e}, []Diagnostic{diag}, nil
 	}
 	var vs []Violation
 	for _, path := range supplied.paths() {
-		from, ok := independenceFolderOf(path, members)
+		from, ok := independenceFolderOf(path, sel.members)
 		if !ok {
 			continue
 		}
@@ -379,7 +385,7 @@ func evaluateIndependence(r rule.Rule, p rule.IndependenceParams, supplied Facts
 			if target == "" {
 				continue
 			}
-			to, ok := independenceFolderOf(target, members)
+			to, ok := independenceFolderOf(target, sel.members)
 			if !ok || to == from {
 				continue
 			}
@@ -387,16 +393,25 @@ func evaluateIndependence(r rule.Rule, p rule.IndependenceParams, supplied Facts
 				fmt.Sprintf("Folder %q is independent of sibling Folder %q: import of %q", from, to, imp.Path),
 				"remove the cross-folder import")
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			vs = append(vs, v)
 		}
 	}
 	e, err := completeEvaluation(r, subject, vs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []Evaluation{e}, nil
+	return []Evaluation{e}, nil, nil
+}
+
+func independenceNotEvaluatedMessage(ruleID string, sel independentSelection) string {
+	if sel.skippedCount > 0 {
+		return fmt.Sprintf("rule %s: not evaluated: matched %d sibling folder(s) (at least 2 required); %d candidate folder(s) skipped because declared Zone(s) %s own them",
+			ruleID, len(sel.members), sel.skippedCount, quotedZones(sel.skippedZones))
+	}
+	return fmt.Sprintf("rule %s: not evaluated: matched %d sibling folder(s); at least 2 are required",
+		ruleID, len(sel.members))
 }
 
 func independenceFolderOf(path string, members []string) (string, bool) {

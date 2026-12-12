@@ -342,3 +342,33 @@ func TestPlainContextRendersZoneContextAffiliatedDomainAndTerrain(t *testing.T) 
 		}
 	}
 }
+
+func TestPlainContextPrintsUnevaluatedRelationCoverage(t *testing.T) {
+	ctx := application.ArchitecturalContext{
+		Scope: "repository",
+		Domain: &application.DomainKnowledge{
+			Source: "domain.arclint.yaml",
+			Counts: vocab.Counts{Contexts: 2, Relations: 2},
+			Relations: []application.DomainRelationRef{
+				{
+					From:     "external_upstream",
+					To:       "core",
+					Kind:     "anticorruption_layer",
+					Coverage: "relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository",
+				},
+				{From: "core", To: "secondary", Kind: "conformist"},
+			},
+		},
+	}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.ContextReport{Context: ctx}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	want := "  relation: external_upstream -[anticorruption_layer]-> core\n" +
+		"    coverage: relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository\n" +
+		"  relation: core -[conformist]-> secondary\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("context relations output:\n%s\nwant %q", out, want)
+	}
+}

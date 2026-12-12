@@ -9,6 +9,8 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli"
+	"github.com/wixregiga/arclint/internal/domain/conformance"
+	"github.com/wixregiga/arclint/internal/domain/rule"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
@@ -270,5 +272,77 @@ func TestPlainMapServeBytes(t *testing.T) {
 	want := "Serving the domain of clinic from domain.arclint.yaml at http://127.0.0.1:7380\nOpen the URL in a browser. Ctrl+C stops the server.\n"
 	if buf.String() != want {
 		t.Fatalf("bytes = %q, want %q", buf.String(), want)
+	}
+}
+
+func TestPlainCheckAndDomainShowRenderCodeLessCoverage(t *testing.T) {
+	builtIn, err := rule.BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreGlob, err := rule.NewGlob("core/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreZone, err := rule.NewZone("core", "", []rule.Glob{coreGlob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{
+		{Name: "external_upstream", Definition: "External product."},
+		{Name: "core", Definition: "Core."},
+	}, []vocab.ContextRelation{
+		{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "core/core.go"}}, map[string]conformance.LanguageFacts{
+		"core/core.go": {Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assess, err := conformance.Run(conformance.Request{
+		Rules: builtIn, Zones: []rule.Zone{coreZone}, Observations: obs, Knowledge: lang,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.AssessmentReport{Assessment: assess}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	wantCov := "coverage: relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository\n"
+	if !strings.Contains(out, wantCov) {
+		t.Fatalf("check output lacks relation coverage:\n%s", out)
+	}
+	if !strings.Contains(out, "contracts: external_upstream: holds no code in this repository\n") {
+		t.Fatalf("check output lacks code-less per-context line:\n%s", out)
+	}
+	if strings.Contains(out, "contracts: external_upstream: 0 invariant(s)") {
+		t.Fatalf("check output kept misleading invariants note for code-less context:\n%s", out)
+	}
+	if !strings.Contains(out, "contracts: core: 0 invariant(s), 0 assertion(s); 0 structurally checked\n  no named contracts to check; coverage is not established\n") {
+		t.Fatalf("check output changed per-context line for code-holding context:\n%s", out)
+	}
+
+	buf.Reset()
+	err = New().Render(&buf, cli.DomainShowReport{
+		View: application.DomainEntryView{
+			Concept:          vocab.ConceptBoundedContext,
+			Context:          "external_upstream",
+			Name:             "external_upstream",
+			BoundedContext:   vocab.BoundedContext{Name: "external_upstream", Definition: "External product."},
+			Relations:        []vocab.ContextRelation{{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer}},
+			RelationCoverage: []string{"relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "    coverage: relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository\n") {
+		t.Fatalf("domain show output lacks relation coverage:\n%s", buf.String())
 	}
 }

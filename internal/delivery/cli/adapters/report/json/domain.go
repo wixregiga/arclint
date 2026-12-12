@@ -122,6 +122,7 @@ type domainRelationJSON struct {
 	To          string `json:"to"`
 	Kind        string `json:"kind"`
 	Description string `json:"description,omitempty"`
+	Coverage    string `json:"coverage,omitempty"`
 }
 
 type domainOverviewJSON struct {
@@ -244,12 +245,20 @@ func assertionsJSON(as []vocab.Assertion) []domainAssertionJSON {
 }
 
 func relationsToJSON(relations []vocab.ContextRelation) []domainRelationJSON {
+	return shownRelationsToJSON(relations, nil)
+}
+
+func shownRelationsToJSON(relations []vocab.ContextRelation, coverage []string) []domainRelationJSON {
 	if len(relations) == 0 {
 		return nil
 	}
 	out := make([]domainRelationJSON, 0, len(relations))
-	for _, rel := range relations {
-		out = append(out, domainRelationJSON{From: rel.From, To: rel.To, Kind: string(rel.Kind), Description: rel.Description})
+	for i, rel := range relations {
+		item := domainRelationJSON{From: rel.From, To: rel.To, Kind: string(rel.Kind), Description: rel.Description}
+		if i < len(coverage) {
+			item.Coverage = coverage[i]
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -470,7 +479,7 @@ func showJSONDoc(v application.DomainEntryView) map[string]any {
 		doc["services"] = namesOf(len(ctx.Services), func(i int) string { return ctx.Services[i].Name })
 		doc["specifications"] = namesOf(len(ctx.Specifications), func(i int) string { return ctx.Specifications[i].Name })
 		doc["questions"] = namesOf(len(ctx.Questions), func(i int) string { return ctx.Questions[i].Key })
-		doc["relations"] = relationsToJSON(v.Relations)
+		doc["relations"] = shownRelationsToJSON(v.Relations, v.RelationCoverage)
 	case vocab.ConceptAggregate:
 		a := v.Aggregate
 		doc["definition"] = a.Definition

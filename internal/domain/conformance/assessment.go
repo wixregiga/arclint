@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -11,12 +12,14 @@ import (
 // evaluations are preserved; passing the gate does not imply every
 // Rule conformed. Ordering is deterministic.
 type Assessment struct {
-	evaluations      []Evaluation
-	diagnostics      []Diagnostic // operational, coverage and not evaluated; violations live in evaluations
-	appliedRules     []string     // qualified Rule identities, sorted unique
-	patternBound     []string     // applied Rules whose Assurance holds only for their pattern
-	contracts        []ContractCoverage
-	contractContexts []string
+	evaluations          []Evaluation
+	diagnostics          []Diagnostic // operational, coverage and not evaluated; violations live in evaluations
+	appliedRules         []string     // qualified Rule identities, sorted unique
+	patternBound         []string     // applied Rules whose Assurance holds only for their pattern
+	contracts            []ContractCoverage
+	contractContexts     []string
+	codeLessContexts     []string
+	unevaluatedRelations []UnevaluatedRelation
 }
 
 // NewAssessment validates and orders the complete result.
@@ -107,6 +110,24 @@ func (a Assessment) Contracts() []ContractCoverage {
 // ContractContexts includes recorded contexts with no named contracts.
 func (a Assessment) ContractContexts() []string {
 	return append([]string(nil), a.contractContexts...)
+}
+
+// CodeLessContexts returns the sorted names of recorded contexts that hold no
+// code in this repository.
+func (a Assessment) CodeLessContexts() []string {
+	return append([]string(nil), a.codeLessContexts...)
+}
+
+// ContextHoldsNoCode reports whether the named bounded context holds no code
+// in this repository.
+func (a Assessment) ContextHoldsNoCode(name string) bool {
+	return slices.Contains(a.codeLessContexts, name)
+}
+
+// UnevaluatedRelations returns the context-map relations that could not be
+// evaluated because one or both contexts hold no code in this repository.
+func (a Assessment) UnevaluatedRelations() []UnevaluatedRelation {
+	return copyUnevaluatedRelations(a.unevaluatedRelations)
 }
 
 // AppliedRules returns the qualified identities of the Rules that were

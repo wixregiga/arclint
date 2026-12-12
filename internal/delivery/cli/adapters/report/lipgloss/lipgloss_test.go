@@ -10,6 +10,8 @@ import (
 	"github.com/muesli/termenv"
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli"
+	"github.com/wixregiga/arclint/internal/domain/conformance"
+	"github.com/wixregiga/arclint/internal/domain/rule"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
@@ -240,5 +242,90 @@ func TestLipglossMapServePreservesGrammar(t *testing.T) {
 	want := "Serving the domain of clinic from domain.arclint.yaml at http://127.0.0.1:7380\nOpen the URL in a browser. Ctrl+C stops the server.\n"
 	if got := stripANSI(raw); got != want {
 		t.Fatalf("words = %q, want %q", got, want)
+	}
+}
+
+func TestLipglossCheckContextAndShowPreserveCodeLessCoverageGrammar(t *testing.T) {
+	builtIn, err := rule.BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreGlob, err := rule.NewGlob("core/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreZone, err := rule.NewZone("core", "", []rule.Glob{coreGlob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{
+		{Name: "external_upstream", Definition: "External product."},
+		{Name: "core", Definition: "Core."},
+	}, []vocab.ContextRelation{
+		{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "core/core.go"}}, map[string]conformance.LanguageFacts{
+		"core/core.go": {Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assess, err := conformance.Run(conformance.Request{
+		Rules: builtIn, Zones: []rule.Zone{coreZone}, Observations: obs, Knowledge: lang,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := ansiRenderer().Render(&buf, cli.AssessmentReport{Assessment: assess}); err != nil {
+		t.Fatal(err)
+	}
+	checkText := stripANSI(buf.String())
+	wantRel := "relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository"
+	if !strings.Contains(checkText, "coverage: "+wantRel+"\n") ||
+		!strings.Contains(checkText, "contracts: external_upstream: holds no code in this repository\n") {
+		t.Fatalf("lipgloss check output:\n%s", checkText)
+	}
+
+	buf.Reset()
+	err = ansiRenderer().Render(&buf, cli.ContextReport{
+		Context: application.ArchitecturalContext{
+			Scope: "repository",
+			Domain: &application.DomainKnowledge{
+				Source: "domain.arclint.yaml",
+				Counts: vocab.Counts{Contexts: 2, Relations: 1},
+				Relations: []application.DomainRelationRef{
+					{From: "external_upstream", To: "core", Kind: "anticorruption_layer", Coverage: wantRel},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stripANSI(buf.String()), "    coverage: "+wantRel+"\n") {
+		t.Fatalf("lipgloss context output:\n%s", stripANSI(buf.String()))
+	}
+
+	buf.Reset()
+	err = ansiRenderer().Render(&buf, cli.DomainShowReport{
+		View: application.DomainEntryView{
+			Concept:          vocab.ConceptBoundedContext,
+			Context:          "external_upstream",
+			Name:             "external_upstream",
+			BoundedContext:   vocab.BoundedContext{Name: "external_upstream", Definition: "External product."},
+			Relations:        []vocab.ContextRelation{{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer}},
+			RelationCoverage: []string{wantRel},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stripANSI(buf.String()), "    coverage: "+wantRel+"\n") {
+		t.Fatalf("lipgloss domain show output:\n%s", stripANSI(buf.String()))
 	}
 }

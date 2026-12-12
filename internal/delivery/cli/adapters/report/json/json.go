@@ -230,9 +230,13 @@ func checkDocs(a conformance.Assessment) []diagnosticDoc {
 	}
 	for _, context := range a.ContractContexts() {
 		if !named[context] {
+			msg := "context " + context + ": no named invariants or assertions; coverage is not established"
+			if a.ContextHoldsNoCode(context) {
+				msg = "context " + context + ": holds no code in this repository"
+			}
 			docs = append(docs, diagnosticDoc{
 				Kind:    string(conformance.DiagnosticCoverage),
-				Message: "context " + context + ": no named invariants or assertions; coverage is not established",
+				Message: msg,
 			})
 		}
 	}
@@ -631,9 +635,10 @@ type unanchoredKnowJSON struct {
 }
 
 type domainRelationKnowJSON struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Kind string `json:"kind"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Kind     string `json:"kind"`
+	Coverage string `json:"coverage,omitempty"`
 }
 
 type domainContextKnowJSON struct {
@@ -750,7 +755,7 @@ func domainKnowledgeDoc(d *application.DomainKnowledge) *domainKnowledgeJSON {
 		dk.Undetermined = append(dk.Undetermined, undeterminedUseJSON{Path: u.Path, Line: u.Line, What: u.What, Reason: u.Reason, Context: u.Context, Term: u.Term, Role: string(u.Role)})
 	}
 	for _, rel := range d.Relations {
-		dk.Relations = append(dk.Relations, domainRelationKnowJSON{From: rel.From, To: rel.To, Kind: rel.Kind})
+		dk.Relations = append(dk.Relations, domainRelationKnowJSON{From: rel.From, To: rel.To, Kind: rel.Kind, Coverage: rel.Coverage})
 	}
 	for _, u := range d.Unanchored {
 		dk.Unanchored = append(dk.Unanchored, unanchoredKnowJSON{

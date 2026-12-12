@@ -340,7 +340,11 @@ Sibling folders selected by globs may not import each other.
 - `on`: not accepted
 
 Each glob selects member folders from observed files. A candidate is
-dropped when a declared Zone owns that folder's subtree.
+dropped when a declared Zone owns that folder's subtree. When fewer
+than two sibling folders remain (including when declared Zones exclude
+candidates), the Rule evaluates as `not_applicable` rather than
+conforming and emits a coverage diagnostic naming the matched folder
+count and any owning Zones that excluded candidates.
 
 ```yaml
 rules:

@@ -58,8 +58,14 @@ verify the method body, propagated errors, or runtime execution paths against
 the statement. Missing rule selection or disablement produces `unchecked`;
 unavailable analysis produces `unsupported`; unresolved ownership or partial
 analysis produces `undetermined`; parse failure produces `failed`. Findings
-remain findings even when suppressed or baselined. A context with no named
-invariants or assertions explicitly reports that no coverage is established.
+remain findings even when suppressed or baselined. A context that holds
+code in this repository with no named invariants or assertions
+explicitly reports that no coverage is established. A context holding no
+code in this repository (such as an external model on the context map,
+DDD Reference 2015, p. 29) reports that it holds no code instead, and
+each recorded context-map relation naming a code-less context emits a
+non-finding coverage entry in `arclint check` (human and JSON),
+`arclint context`, and `arclint domain show`.
 
 ## Contracts verified by tests
 
@@ -258,7 +264,11 @@ the repository declares a recorded term more than once. A file belongs
 to one context (`bounded_context/code-held-by-one-context`), and code
 of one context imports another only along a recorded relation
 (`bounded_context/isolated`), in the direction the relation's kind
-allows (`context_relation/imports-follow-influence`).
+allows (`context_relation/imports-follow-influence`). When a recorded
+context holds no code in this repository, relations naming it cannot be
+evaluated by import inspection and appear as non-finding coverage entries
+in `arclint check`, `arclint context`, and `arclint domain show`;
+relations between contexts that both hold code are evaluated unchanged.
 
 **An aggregate's code** is where its root is declared: the package in
 Go, its directory in Rust, the file in TypeScript and Python. The root is a type spelled with

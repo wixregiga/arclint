@@ -317,3 +317,48 @@ func notApplicableReason(cfg rule.Configured, id rule.ID, c conformance.Contract
 	}
 	return fmt.Sprintf("the rule's scope excludes every analyzed file of context %s's code", c.Context())
 }
+
+// judgeRelations attaches coverage notes for any context-map relation that
+// cannot be evaluated because one or both contexts hold no code in this
+// repository.
+func (uc ShowDomainDefinition) judgeRelations(view *DomainEntryView) {
+	if uc.rules == nil || uc.assess == nil {
+		return
+	}
+	cfg, err := uc.rules.ConfiguredRules()
+	if err != nil {
+		return
+	}
+	configured := false
+	for _, r := range cfg.Rules {
+		if r.ID().Qualified() == conformance.RelationCoverageRuleID {
+			configured = true
+			break
+		}
+	}
+	if !configured {
+		return
+	}
+	assessment, err := uc.assess.Execute(AssessConformanceRequest{Only: []string{conformance.RelationCoverageRuleID}})
+	if err != nil {
+		return
+	}
+	unevaluated := assessment.UnevaluatedRelations()
+	if len(unevaluated) == 0 {
+		return
+	}
+	coverage := make([]string, len(view.Relations))
+	anySet := false
+	for i, rel := range view.Relations {
+		for _, ur := range unevaluated {
+			if ur.From() == rel.From && ur.To() == rel.To && ur.Kind() == rel.Kind {
+				coverage[i] = ur.Message()
+				anySet = true
+				break
+			}
+		}
+	}
+	if anySet {
+		view.RelationCoverage = coverage
+	}
+}

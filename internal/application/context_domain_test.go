@@ -559,3 +559,75 @@ func TestArchitecturalContextExplicitContextPreventsFlatcaseLeakage(t *testing.T
 		t.Fatalf("--zone foobar with explicit context leaked sibling context: %+v", ctx.Domain)
 	}
 }
+
+func TestArchitecturalContextMarksUnevaluatedRelationsForCodeLessContexts(t *testing.T) {
+	coreGlob, err := rule.NewGlob("core/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secGlob, err := rule.NewGlob("secondary/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := rule.Configured{
+		Languages: []rule.Language{rule.LanguageGo},
+		Zones: []rule.Zone{
+			mustAppZone(t, "core", coreGlob),
+			mustAppZone(t, "secondary", secGlob),
+		},
+	}
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{
+		{Name: "external_upstream", Definition: "External product."},
+		{Name: "core", Definition: "Core.", Aggregates: []vocab.Aggregate{{Name: "Order", Definition: "An order.", Identity: "OrderID"}}},
+		{Name: "secondary", Definition: "Secondary context."},
+	}, []vocab.ContextRelation{
+		{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer},
+		{From: "core", To: "secondary", Kind: vocab.RelationConformist},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations(
+		[]conformance.ObservedFile{{Path: "core/order.go"}, {Path: "secondary/sec.go"}},
+		map[string]conformance.LanguageFacts{
+			"core/order.go":    {Language: rule.LanguageGo, Package: "core", DeclarationsAvailable: true, Declarations: []conformance.Declaration{{Kind: "struct", Name: "Order", StartLine: 3}}},
+			"secondary/sec.go": {Language: rule.LanguageGo, Package: "secondary", DeclarationsAvailable: true},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, &fakeKnowledge{lang: lang, found: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := uc.WithObservations(&fakeObservations{obs: obs})
+
+	// Repository scope attaches coverage only to the code-less relation.
+	repoCtx, err := runner.Execute(application.ContextRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCov := "relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository"
+	if len(repoCtx.Domain.Relations) != 2 || repoCtx.Domain.Relations[0].Coverage != wantCov || repoCtx.Domain.Relations[1].Coverage != "" {
+		t.Fatalf("repo relations = %+v", repoCtx.Domain.Relations)
+	}
+
+	// Worksite scope on core's file retains the relation and its coverage note.
+	worksiteCtx, err := runner.Execute(application.ContextRequest{Paths: []string{"core/order.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(worksiteCtx.Domain.Relations) != 2 || worksiteCtx.Domain.Relations[0].Coverage != wantCov || worksiteCtx.Domain.Relations[1].Coverage != "" {
+		t.Fatalf("worksite relations = %+v", worksiteCtx.Domain.Relations)
+	}
+}
+
+func mustAppZone(t *testing.T, name rule.ZoneName, globs ...rule.Glob) rule.Zone {
+	t.Helper()
+	z, err := rule.NewZone(name, "", globs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return z
+}

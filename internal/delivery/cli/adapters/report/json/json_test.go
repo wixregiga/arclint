@@ -1005,3 +1005,120 @@ func TestJSONContextIncludesZoneContextAffiliatedAndTerrain(t *testing.T) {
 		t.Fatalf("terrain = %v", terrain)
 	}
 }
+
+func TestJSONCheckContextAndShowRenderCodeLessCoverage(t *testing.T) {
+	builtIn, err := rule.BuiltIn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreGlob, err := rule.NewGlob("core/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreZone, err := rule.NewZone("core", "", []rule.Glob{coreGlob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{
+		{Name: "external_upstream", Definition: "External product."},
+		{Name: "core", Definition: "Core."},
+	}, []vocab.ContextRelation{
+		{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "core/core.go"}}, map[string]conformance.LanguageFacts{
+		"core/core.go": {Language: rule.LanguageGo, ImportsAvailable: true, DeclarationsAvailable: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assess, err := conformance.Run(conformance.Request{
+		Rules: builtIn, Zones: []rule.Zone{coreZone}, Observations: obs, Knowledge: lang,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.AssessmentReport{Assessment: assess}); err != nil {
+		t.Fatal(err)
+	}
+	var checkDocs []diagnosticDoc
+	if err := json.Unmarshal(buf.Bytes(), &checkDocs); err != nil {
+		t.Fatal(err)
+	}
+	wantRel := "relation external_upstream -> core (anticorruption_layer) is not evaluated: context external_upstream holds no code in this repository"
+	var sawRel, sawExt, sawCore bool
+	for _, d := range checkDocs {
+		if d.Kind != string(conformance.DiagnosticCoverage) {
+			continue
+		}
+		switch d.Message {
+		case wantRel:
+			sawRel = true
+		case "context external_upstream: holds no code in this repository":
+			sawExt = true
+		case "context external_upstream: no named invariants or assertions; coverage is not established":
+			t.Fatalf("misleading invariants message emitted for code-less context: %+v", d)
+		case "context core: no named invariants or assertions; coverage is not established":
+			sawCore = true
+		}
+	}
+	if !sawRel || !sawExt || !sawCore {
+		t.Fatalf("missing expected coverage docs (rel=%v ext=%v core=%v): %+v", sawRel, sawExt, sawCore, checkDocs)
+	}
+
+	buf.Reset()
+	err = New().Render(&buf, cli.ContextReport{
+		Context: application.ArchitecturalContext{
+			Scope: "repository",
+			Domain: &application.DomainKnowledge{
+				Source: "domain.arclint.yaml",
+				Counts: vocab.Counts{Contexts: 2, Relations: 2},
+				Relations: []application.DomainRelationRef{
+					{From: "external_upstream", To: "core", Kind: "anticorruption_layer", Coverage: wantRel},
+					{From: "core", To: "secondary", Kind: "conformist"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ctxDoc map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &ctxDoc); err != nil {
+		t.Fatal(err)
+	}
+	ctxRels := ctxDoc["domain"].(map[string]any)["relations"].([]any)
+	if ctxRels[0].(map[string]any)["coverage"] != wantRel {
+		t.Fatalf("context relation coverage = %v", ctxRels[0])
+	}
+	if _, ok := ctxRels[1].(map[string]any)["coverage"]; ok {
+		t.Fatalf("code-holding relation carried coverage: %v", ctxRels[1])
+	}
+
+	buf.Reset()
+	err = New().Render(&buf, cli.DomainShowReport{
+		View: application.DomainEntryView{
+			Concept:          vocab.ConceptBoundedContext,
+			Context:          "external_upstream",
+			Name:             "external_upstream",
+			BoundedContext:   vocab.BoundedContext{Name: "external_upstream", Definition: "External product."},
+			Relations:        []vocab.ContextRelation{{From: "external_upstream", To: "core", Kind: vocab.RelationAnticorruptionLayer}},
+			RelationCoverage: []string{wantRel},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var showDoc map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &showDoc); err != nil {
+		t.Fatal(err)
+	}
+	showRels := showDoc["relations"].([]any)
+	if showRels[0].(map[string]any)["coverage"] != wantRel {
+		t.Fatalf("domain show relation coverage = %v", showRels[0])
+	}
+}
