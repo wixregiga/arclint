@@ -718,3 +718,77 @@ class Order { repo!: Repo; place() { class Nested { repo!: Repo; static repo: Lo
 		t.Fatalf("calls %+v, want one save", fa.Calls)
 	}
 }
+
+func TestThisPrivateMethodCallResolution(t *testing.T) {
+	fa := resolutionFixture(t, map[string]string{
+		"order.ts": `class Order {
+  #fnField = () => {};
+  place() {
+    this.#ensureInvariants();
+    this.#fnField();
+    const other = new Order();
+    other.#ensureInvariants();
+  }
+  #ensureInvariants() {}
+  static #staticCheck() {}
+  static boot() {
+    this.#staticCheck();
+    this.#ensureInvariants();
+  }
+}
+class Outer {
+  #outerPrivate() {}
+  method() {
+    class Inner {
+      run() {
+        this.#outerPrivate();
+      }
+    }
+  }
+}
+`,
+	}, rule.FactResolvedCalls)["order.ts"]
+
+	find := func(owner, enclosing, callee string) conformance.Call {
+		t.Helper()
+		for _, c := range fa.Calls {
+			if c.EnclosingOwner == owner && c.Enclosing == enclosing && c.Callee == callee {
+				return c
+			}
+		}
+		t.Fatalf("missing call %s.%s -> %s in %+v", owner, enclosing, callee, fa.Calls)
+		return conformance.Call{}
+	}
+
+	// Find specific occurrences inside Order.place by line order.
+	var placePrivateCalls []conformance.Call
+	for _, c := range fa.Calls {
+		if c.EnclosingOwner == "Order" && c.Enclosing == "place" && c.Callee == "#ensureInvariants" {
+			placePrivateCalls = append(placePrivateCalls, c)
+		}
+	}
+	if len(placePrivateCalls) != 2 {
+		t.Fatalf("Order.place #ensureInvariants calls = %+v, want 2", placePrivateCalls)
+	}
+	if placePrivateCalls[0].Target != declared("order.ts", "Order", "#ensureInvariants") || placePrivateCalls[0].Receiver != declared("order.ts", "", "Order") {
+		t.Errorf("this.#ensureInvariants() = target %+v recv %+v", placePrivateCalls[0].Target, placePrivateCalls[0].Receiver)
+	}
+	if placePrivateCalls[1].Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("other.#ensureInvariants() = %+v, want undetermined", placePrivateCalls[1].Target)
+	}
+
+	if fnField := find("Order", "place", "#fnField"); fnField.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("this.#fnField() = %+v, want undetermined", fnField.Target)
+	}
+
+	if staticGood := find("Order", "boot", "#staticCheck"); staticGood.Target != declared("order.ts", "Order", "#staticCheck") {
+		t.Errorf("static this.#staticCheck() = %+v, want Order.#staticCheck", staticGood.Target)
+	}
+	if staticWrong := find("Order", "boot", "#ensureInvariants"); staticWrong.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("static this.#ensureInvariants() = %+v, want undetermined", staticWrong.Target)
+	}
+
+	if inner := find("Inner", "run", "#outerPrivate"); inner.Target.Resolution != conformance.ResolutionUndetermined {
+		t.Errorf("Inner calling this.#outerPrivate() = %+v, want undetermined", inner.Target)
+	}
+}

@@ -27,8 +27,9 @@ const (
 // enforced by ensure followed by its key (EnsureLinesFrozen), an
 // assertion is checked by assert followed by its key (AssertTiersPriced).
 const (
-	ensurePrefix = "ensure-"
-	assertPrefix = "assert-"
+	ensurePrefix   = "ensure-"
+	assertPrefix   = "assert-"
+	rustResultType = "Result"
 )
 
 // ensureKey is the recorded key of the method enforcing an invariant.
@@ -1048,7 +1049,7 @@ func unwrapRustReturnWrapper(text string) (string, bool) {
 		}
 	}
 	switch head {
-	case "Result", "Option", "Box", "Arc", "Rc":
+	case rustResultType, "Option", "Box", "Arc", "Rc":
 	default:
 		return "", false
 	}
@@ -1224,9 +1225,13 @@ func (idx contractIndex) commands(agg vocab.Aggregate, owner string) []locDecl {
 }
 
 // isContractMethod reports whether a method name spells the ensure
-// method of one of the aggregate's invariants or the assert method of
-// one of its assertions in one language.
+// method of one of the aggregate's invariants, its pure
+// ensure-invariants dispatcher, or the assert method of one of its
+// assertions in one language.
 func isContractMethod(agg vocab.Aggregate, name string, lang rule.Language) bool {
+	if len(agg.Invariants) > 0 && isInvariantDispatcherName(name, lang) {
+		return true
+	}
 	for _, inv := range agg.Invariants {
 		if methodSpelled(name, ensureKey(inv.Key), lang) {
 			return true
@@ -1238,6 +1243,23 @@ func isContractMethod(agg vocab.Aggregate, name string, lang rule.Language) bool
 		}
 	}
 	return false
+}
+
+// isInvariantDispatcherName reports whether declared names the root's
+// reserved ensure-invariants dispatcher in lang.
+func isInvariantDispatcherName(declared string, lang rule.Language) bool {
+	switch lang {
+	case rule.LanguageGo:
+		return declared == "ensureInvariants" || declared == "EnsureInvariants"
+	case rule.LanguageTypeScript:
+		return declared == "ensureInvariants" || declared == "#ensureInvariants"
+	case rule.LanguagePython:
+		return declared == "ensure_invariants" || declared == "_ensure_invariants"
+	case rule.LanguageRust:
+		return declared == "ensure_invariants"
+	default:
+		return false
+	}
 }
 
 func hasErrorResult(results []string, lang rule.Language) bool {
@@ -1257,21 +1279,10 @@ func hasErrorResult(results []string, lang rule.Language) bool {
 			}
 		case rule.LanguageRust:
 			for _, tok := range identifierTokens(r) {
-				if tok == "Result" || strings.HasSuffix(tok, "Error") {
+				if tok == rustResultType || strings.HasSuffix(tok, "Error") {
 					return true
 				}
 			}
-		}
-	}
-	return false
-}
-
-// callsKey reports whether a declaration of the file calls a method
-// spelling the key in the file's language.
-func callsKey(f fileFacts, enclosing, key string) bool {
-	for _, c := range f.calls {
-		if c.Enclosing == enclosing && methodSpelled(c.Callee, key, f.lang) {
-			return true
 		}
 	}
 	return false
@@ -1496,6 +1507,182 @@ func setterViolations(r rule.Rule, subject rule.Subject, cc contextCode, decl lo
 	return vs, nil
 }
 
+type declIdentity struct {
+	file  string
+	owner string
+	name  string
+}
+
+type dispatcherInfo struct {
+	decl          locDecl
+	pure          bool
+	impureCall    string
+	calledEnsures map[declIdentity]bool
+}
+
+func isRustStdResultPackage(pkg string) bool {
+	return pkg == "std" || pkg == "core" || pkg == "std::result" || pkg == "core::result" ||
+		strings.HasPrefix(pkg, "std::prelude") || strings.HasPrefix(pkg, "core::prelude")
+}
+
+func isAllowedDispatcherGlue(lang rule.Language, ref Reference) bool {
+	if ref.Resolution != ResolutionExternal {
+		return false
+	}
+	switch lang {
+	case rule.LanguageGo:
+		return ref.Package == "errors" && ref.Owner == "" && ref.Name == "Join"
+	case rule.LanguageRust:
+		return ref.Name == "Ok" && (ref.Owner == "" || ref.Owner == rustResultType) && isRustStdResultPackage(ref.Package)
+	default:
+		return false
+	}
+}
+
+func offendingCallLabel(c Call) string {
+	switch c.Target.Resolution {
+	case ResolutionDeclared:
+		if c.Target.Owner != "" && c.Target.Name != "" {
+			return c.Target.Owner + "." + c.Target.Name
+		}
+		if c.Target.Name != "" {
+			return c.Target.Name
+		}
+		return c.Callee
+	case ResolutionExternal:
+		if c.Target.Package != "" && c.Target.Name != "" {
+			return c.Target.Package + "." + c.Target.Name
+		}
+		if c.Target.Name != "" {
+			return c.Target.Name
+		}
+		return c.Callee
+	case ResolutionLocal, ResolutionUndetermined:
+		return c.Callee
+	default:
+		return c.Callee
+	}
+}
+
+func analyzeDispatchers(root locDecl, recorded vocab.Aggregate, idx contractIndex) ([]dispatcherInfo, error) {
+	allowedEnsures := map[declIdentity]bool{}
+	for _, inv := range recorded.Invariants {
+		checks, err := idx.methodsNamed(root.decl.Name, ensureKey(inv.Key))
+		if err != nil {
+			return nil, err
+		}
+		for _, chk := range checks {
+			allowedEnsures[declIdentity{file: chk.file.path, owner: chk.decl.Owner, name: chk.decl.Name}] = true
+		}
+	}
+	var out []dispatcherInfo
+	seen := map[declIdentity]bool{}
+	for _, m := range idx.methodsOn(root.decl.Name) {
+		if isTestFile(m.file.path) || !isInvariantDispatcherName(m.decl.Name, m.file.lang) {
+			continue
+		}
+		id := declIdentity{file: m.file.path, owner: m.decl.Owner, name: m.decl.Name}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		info := dispatcherInfo{
+			decl:          m,
+			pure:          true,
+			calledEnsures: map[declIdentity]bool{},
+		}
+		if !m.file.resolvedCalls {
+			info.pure = false
+			info.impureCall = "unresolved calls"
+			out = append(out, info)
+			continue
+		}
+		for _, c := range m.file.calls {
+			if c.Enclosing != m.decl.Name || c.EnclosingOwner != m.decl.Owner {
+				continue
+			}
+			if c.Target.Resolution == ResolutionDeclared {
+				targetID := declIdentity{file: c.Target.File, owner: c.Target.Owner, name: c.Target.Name}
+				if allowedEnsures[targetID] {
+					info.calledEnsures[targetID] = true
+					continue
+				}
+				info.pure = false
+				info.impureCall = offendingCallLabel(c)
+				break
+			}
+			if isAllowedDispatcherGlue(m.file.lang, c.Target) {
+				continue
+			}
+			info.pure = false
+			info.impureCall = offendingCallLabel(c)
+			break
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+func opCallsInvariantDirectly(op locDecl, checks []locDecl, key string) bool {
+	for _, c := range op.file.calls {
+		if c.Enclosing != op.decl.Name || c.EnclosingOwner != op.decl.Owner || !methodSpelled(c.Callee, key, op.file.lang) {
+			continue
+		}
+		for _, chk := range checks {
+			if reachesCheck(op.file, c, chk) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func opCalledDispatchers(op locDecl, dispatchers []dispatcherInfo) []dispatcherInfo {
+	if !op.file.resolvedCalls || len(dispatchers) == 0 {
+		return nil
+	}
+	var out []dispatcherInfo
+	seen := map[declIdentity]bool{}
+	for _, c := range op.file.calls {
+		if c.Enclosing != op.decl.Name || c.EnclosingOwner != op.decl.Owner || c.Target.Resolution != ResolutionDeclared {
+			continue
+		}
+		for _, d := range dispatchers {
+			if c.Target.File == d.decl.file.path && c.Target.Owner == d.decl.decl.Owner && c.Target.Name == d.decl.decl.Name {
+				id := declIdentity{file: d.decl.file.path, owner: d.decl.decl.Owner, name: d.decl.decl.Name}
+				if !seen[id] {
+					seen[id] = true
+					out = append(out, d)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func dispatcherCoversInvariant(called []dispatcherInfo, targetIDs map[declIdentity]bool) bool {
+	for _, d := range called {
+		if !d.pure {
+			continue
+		}
+		for id := range targetIDs {
+			if d.calledEnsures[id] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pickUncoveredDispatcher(called []dispatcherInfo) dispatcherInfo {
+	for _, d := range called {
+		if d.pure {
+			return d
+		}
+	}
+	return called[0]
+}
+
 func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc contextCode, _ domainCode) ([]Violation, error) {
 	var vs []Violation
 	for _, agg := range cc.ctx.Aggregates {
@@ -1506,12 +1693,22 @@ func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc cont
 		root := ac.root()
 		ctors := ac.idx.constructors(root.decl.Name)
 		cmds := ac.idx.commands(ac.recorded, root.decl.Name)
+		dispatchers, err := analyzeDispatchers(root, ac.recorded, ac.idx)
+		if err != nil {
+			return nil, err
+		}
 		for _, inv := range agg.Invariants {
 			key := ensureKey(inv.Key)
-			if _, declared, err := ac.idx.methodNamed(root.decl.Name, key); err != nil {
+			checks, err := ac.idx.methodsNamed(root.decl.Name, key)
+			if err != nil {
 				return nil, err
-			} else if !declared {
+			}
+			if len(checks) == 0 {
 				continue
+			}
+			targetIDs := make(map[declIdentity]bool, len(checks))
+			for _, chk := range checks {
+				targetIDs[declIdentity{file: chk.file.path, owner: chk.decl.Owner, name: chk.decl.Name}] = true
 			}
 			if len(ctors) == 0 {
 				v, err := newViolation(r, subject, root.file.path, root.decl.StartLine,
@@ -1523,7 +1720,11 @@ func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc cont
 				vs = append(vs, v)
 			}
 			for _, op := range append(append([]locDecl(nil), ctors...), cmds...) {
-				if callsKey(op.file, op.decl.Name, key) {
+				if opCallsInvariantDirectly(op, checks, key) {
+					continue
+				}
+				called := opCalledDispatchers(op, dispatchers)
+				if dispatcherCoversInvariant(called, targetIDs) {
 					continue
 				}
 				name, err := methodNameFor(key, op.file.lang)
@@ -1534,9 +1735,19 @@ func checkInvariantEnforcedAtMutation(r rule.Rule, subject rule.Subject, cc cont
 				if isConstructor(op.decl, root.decl.Name, op.file.lang) {
 					kind = "constructor"
 				}
-				v, err := newViolation(r, subject, op.file.path, op.decl.StartLine,
-					fmt.Sprintf("aggregate %s: %s %s does not call %s, so invariant %s is not enforced when it completes", agg.Name, kind, op.decl.Name, name, inv.Key),
-					fmt.Sprintf("call %s from %s and fail the operation when it fails", name, op.decl.Name))
+				msg := fmt.Sprintf("aggregate %s: %s %s does not call %s, so invariant %s is not enforced when it completes", agg.Name, kind, op.decl.Name, name, inv.Key)
+				remedy := fmt.Sprintf("call %s from %s and fail the operation when it fails", name, op.decl.Name)
+				if len(called) > 0 {
+					d := pickUncoveredDispatcher(called)
+					if !d.pure {
+						msg = fmt.Sprintf("aggregate %s: %s %s calls %s, which is not a pure invariant dispatcher (calls %s), so invariant %s is not enforced when it completes", agg.Name, kind, op.decl.Name, d.decl.decl.Name, d.impureCall, inv.Key)
+						remedy = fmt.Sprintf("keep %s limited to the root's own ensure methods (or call %s directly from %s)", d.decl.decl.Name, name, op.decl.Name)
+					} else {
+						msg = fmt.Sprintf("aggregate %s: %s %s calls %s, which does not call %s, so invariant %s is not enforced when it completes", agg.Name, kind, op.decl.Name, d.decl.decl.Name, name, inv.Key)
+						remedy = fmt.Sprintf("call %s from %s (or directly from %s) and fail the operation when it fails", name, d.decl.decl.Name, op.decl.Name)
+					}
+				}
+				v, err := newViolation(r, subject, op.file.path, op.decl.StartLine, msg, remedy)
 				if err != nil {
 					return nil, err
 				}

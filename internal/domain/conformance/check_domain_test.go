@@ -85,7 +85,7 @@ func domainScenario(t *testing.T) conformance.Request {
 			{Kind: "method", Name: "Name", Owner: "Event", Exported: true, StartLine: 70, Results: []string{"string"}},
 		}, []conformance.Call{
 			{Callee: "EnsurePublishedOnly", Line: 33, Enclosing: "New", Target: declared("internal/event/event.go", "Event", "EnsurePublishedOnly")},
-			{Callee: "EnsurePublishedOnly", Line: 52, Enclosing: "Publish", Target: declared("internal/event/event.go", "Event", "EnsurePublishedOnly")},
+			{Callee: "EnsurePublishedOnly", Line: 52, Enclosing: "Publish", EnclosingOwner: "Event", Target: declared("internal/event/event.go", "Event", "EnsurePublishedOnly")},
 			{Callee: "AssertTiersPriced", Line: 53, Enclosing: "Publish", EnclosingOwner: "Event", Target: declared("internal/event/event.go", "Event", "AssertTiersPriced")},
 			{Callee: "New", Line: 66, Enclosing: "Cancel", Target: declared("internal/event/event.go", "", "New")},
 		}),
@@ -110,6 +110,9 @@ func domainScenario(t *testing.T) conformance.Request {
 	event := facts["internal/event/event.go"]
 	event.ResolvedCallsAvailable = true
 	facts["internal/event/event.go"] = event
+	order := facts["internal/order/order.go"]
+	order.ResolvedCallsAvailable = true
+	facts["internal/order/order.go"] = order
 	obs, err := conformance.NewObservations(files, facts)
 	if err != nil {
 		t.Fatalf("NewObservations: %v", err)
@@ -774,11 +777,11 @@ func TestInvariantMethodsAreSpelledPerLanguage(t *testing.T) {
 	})
 	files := observed("src/capacity/capacity.py")
 	facts := map[string]conformance.LanguageFacts{
-		"src/capacity/capacity.py": {Language: rule.LanguagePython, DeclarationsAvailable: true, CallsAvailable: true, Declarations: []conformance.Declaration{
+		"src/capacity/capacity.py": {Language: rule.LanguagePython, DeclarationsAvailable: true, CallsAvailable: true, ResolvedCallsAvailable: true, Declarations: []conformance.Declaration{
 			{Kind: "class", Name: "Capacity", Exported: true, StartLine: 1},
 			{Kind: "method", Name: "__init__", Owner: "Capacity", StartLine: 2},
 			{Kind: "method", Name: "ensure_seat_budget", Owner: "Capacity", Exported: true, StartLine: 6},
-		}, Calls: []conformance.Call{{Callee: "ensure_seat_budget", Line: 4, Enclosing: "__init__"}}},
+		}, Calls: []conformance.Call{{Callee: "ensure_seat_budget", Line: 4, Enclosing: "__init__", EnclosingOwner: "Capacity", Target: declared("src/capacity/capacity.py", "Capacity", "ensure_seat_budget")}}},
 	}
 	for _, id := range []string{"aggregate/invariants-enforced-by-root", "invariant/enforced-at-every-mutation"} {
 		a := runOne(t, builtInRule(t, id), nil, files, facts, knowledge)
@@ -787,7 +790,7 @@ func TestInvariantMethodsAreSpelledPerLanguage(t *testing.T) {
 		}
 	}
 
-	facts["src/capacity/capacity.py"] = conformance.LanguageFacts{Language: rule.LanguagePython, DeclarationsAvailable: true, CallsAvailable: true, Declarations: []conformance.Declaration{
+	facts["src/capacity/capacity.py"] = conformance.LanguageFacts{Language: rule.LanguagePython, DeclarationsAvailable: true, CallsAvailable: true, ResolvedCallsAvailable: true, Declarations: []conformance.Declaration{
 		{Kind: "class", Name: "Capacity", Exported: true, StartLine: 1},
 		{Kind: "method", Name: "seat_budget", Owner: "Capacity", Exported: true, StartLine: 6},
 	}}
@@ -814,7 +817,7 @@ func TestInvariantNeedsADoorToBeEnforcedAt(t *testing.T) {
 	})
 	files := observed("src/capacity/capacity.go")
 	facts := map[string]conformance.LanguageFacts{
-		"src/capacity/capacity.go": goDecls("capacity", []conformance.Declaration{
+		"src/capacity/capacity.go": resolvedGo("capacity", []conformance.Declaration{
 			{Kind: "struct", Name: "Capacity", Exported: true, StartLine: 1},
 			{Kind: "method", Name: "EnsureSeatBudget", Owner: "Capacity", Exported: true, Results: []string{"error"}, StartLine: 6},
 		}),
@@ -840,14 +843,14 @@ func TestGoInitialismsSpellAKey(t *testing.T) {
 	})
 	files := observed("src/capacity/capacity.go")
 	facts := map[string]conformance.LanguageFacts{
-		"src/capacity/capacity.go": goDecls("capacity", []conformance.Declaration{
+		"src/capacity/capacity.go": resolvedGo("capacity", []conformance.Declaration{
 			{Kind: "struct", Name: "Capacity", Exported: true, StartLine: 1},
 			{Kind: "func", Name: "New", Results: []string{"*Capacity", "error"}, StartLine: 2},
 			{Kind: "method", Name: "EnsureUniqueID", Owner: "Capacity", Exported: true, Results: []string{"error"}, StartLine: 6},
 			{Kind: "method", Name: "Reserve", Owner: "Capacity", Exported: true, Results: []string{"error"}, StartLine: 10},
 		},
-			conformance.Call{Callee: "EnsureUniqueID", Line: 4, Enclosing: "New"},
-			conformance.Call{Callee: "EnsureUniqueID", Line: 12, Enclosing: "Reserve"},
+			conformance.Call{Callee: "EnsureUniqueID", Line: 4, Enclosing: "New", Target: declared("src/capacity/capacity.go", "Capacity", "EnsureUniqueID")},
+			conformance.Call{Callee: "EnsureUniqueID", Line: 12, Enclosing: "Reserve", EnclosingOwner: "Capacity", Target: declared("src/capacity/capacity.go", "Capacity", "EnsureUniqueID")},
 		),
 	}
 	for _, id := range []string{"aggregate/invariants-enforced-by-root", "invariant/enforced-at-every-mutation"} {
@@ -1318,7 +1321,7 @@ func TestRustDDDConventionsAndRules(t *testing.T) {
 	facts := map[string]conformance.LanguageFacts{
 		"src/ordering/order.rs": {
 			Language: rule.LanguageRust, Package: "ordering",
-			DeclarationsAvailable: true, CallsAvailable: true,
+			DeclarationsAvailable: true, CallsAvailable: true, ResolvedCallsAvailable: true,
 			Declarations: []conformance.Declaration{
 				{Kind: "struct", Name: "OrderID", Exported: true, StartLine: 1},
 				{Kind: "struct", Name: "Order", Exported: true, StartLine: 3},
@@ -1328,9 +1331,9 @@ func TestRustDDDConventionsAndRules(t *testing.T) {
 				{Kind: "method", Name: "assert_valid_state", Owner: "Order", StartLine: 18, Results: []string{"Result<(), OrderError>"}},
 			},
 			Calls: []conformance.Call{
-				{Callee: "ensure_lines_bounded", Line: 7, Enclosing: "new", EnclosingOwner: "Order"},
-				{Callee: "ensure_lines_bounded", Line: 11, Enclosing: "place", EnclosingOwner: "Order"},
-				{Callee: "assert_valid_state", Line: 12, Enclosing: "place", EnclosingOwner: "Order"},
+				{Callee: "ensure_lines_bounded", Line: 7, Enclosing: "new", EnclosingOwner: "Order", Target: declared("src/ordering/order.rs", "Order", "ensure_lines_bounded")},
+				{Callee: "ensure_lines_bounded", Line: 11, Enclosing: "place", EnclosingOwner: "Order", Target: declared("src/ordering/order.rs", "Order", "ensure_lines_bounded")},
+				{Callee: "assert_valid_state", Line: 12, Enclosing: "place", EnclosingOwner: "Order", Target: declared("src/ordering/order.rs", "Order", "assert_valid_state")},
 			},
 		},
 		"src/ordering/currency.rs": {
@@ -1524,7 +1527,7 @@ func TestConstructorAndCommandMatchingPrecision(t *testing.T) {
 		facts := map[string]conformance.LanguageFacts{
 			"src/ordering/order.rs": {
 				Language: rule.LanguageRust, Package: "ordering",
-				DeclarationsAvailable: true, CallsAvailable: true,
+				DeclarationsAvailable: true, CallsAvailable: true, ResolvedCallsAvailable: true,
 				Declarations: []conformance.Declaration{
 					{Kind: "struct", Name: "OrderID", Exported: true, StartLine: 1},
 					{Kind: "struct", Name: "Order", Exported: true, StartLine: 2},
@@ -1533,7 +1536,7 @@ func TestConstructorAndCommandMatchingPrecision(t *testing.T) {
 					{Kind: "method", Name: "ensure_lines_bounded", Owner: "Order", StartLine: 9, Results: []string{"Result<(), OrderError>"}},
 				},
 				Calls: []conformance.Call{
-					{Callee: "ensure_lines_bounded", Line: 4, Enclosing: "new", EnclosingOwner: "Order"},
+					{Callee: "ensure_lines_bounded", Line: 4, Enclosing: "new", EnclosingOwner: "Order", Target: declared("src/ordering/order.rs", "Order", "ensure_lines_bounded")},
 				},
 			},
 		}
