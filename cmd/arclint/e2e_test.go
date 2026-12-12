@@ -174,7 +174,7 @@ func TestSelfCheckClean(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("self-check exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "0 active finding(s)") {
+	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "0 baselined") {
 		t.Errorf("self-check output: %s", stdout)
 	}
 }
@@ -191,7 +191,7 @@ func TestRulesListsRuleset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuiltIn: %v", err)
 	}
-	const local = 40
+	const local = 51
 	if len(lines) != len(builtIns)+local {
 		t.Errorf("rules listed = %d, want %d built in and %d local\n%s", len(lines), len(builtIns), local, stdout)
 	}
@@ -415,6 +415,37 @@ rules:
 	if stdout, _, code := runBin(t, root, os.Environ(), "check"); code != 0 ||
 		strings.Contains(stdout, "no longer occur") {
 		t.Fatalf("post-refresh check exit %d\n%s", code, stdout)
+	}
+}
+
+// TestBaselineRefreshNeverAbsorbsNewFindings proves refreshing prunes resolved
+// debt without adopting newly introduced active violations.
+func TestBaselineRefreshNeverAbsorbsNewFindings(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+zones:
+  src: src/**
+rules:
+  src/snake:
+    on: src
+    files: "src/**/*.go"
+    naming: snake_case
+`)
+	write(t, root, "src/BadOne.go", "package src\n")
+	write(t, root, "src/BadKeep.go", "package src\n")
+	if _, stderr, code := runBin(t, root, os.Environ(), "baseline", "capture"); code != 0 {
+		t.Fatalf("capture failed (%d): %s", code, stderr)
+	}
+	if err := os.Rename(filepath.Join(root, "src", "BadOne.go"), filepath.Join(root, "src", "good_one.go")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "src/NewBad.go", "package src\n")
+	stdout, stderr, code := runBin(t, root, os.Environ(), "baseline", "refresh")
+	if code != 0 || !strings.Contains(stdout, "1 stale entr(ies) dropped") {
+		t.Fatalf("refresh exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if checkOut, _, checkCode := runBin(t, root, os.Environ(), "check"); checkCode != 1 || !strings.Contains(checkOut, "NewBad.go") {
+		t.Fatalf("check after refresh must gate on NewBad.go, got exit %d\n%s", checkCode, checkOut)
 	}
 }
 

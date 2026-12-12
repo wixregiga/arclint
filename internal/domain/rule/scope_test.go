@@ -82,3 +82,62 @@ func TestZeroRuleCannotPassScopeInvariant(t *testing.T) {
 		t.Fatal("zero Rule passed compatibility invariant")
 	}
 }
+
+func TestRuleRootEnsureMethods(t *testing.T) {
+	if err := (rule.Rule{}).EnsureExactlyOneConstraint(); err == nil {
+		t.Fatal("zero Rule passed EnsureExactlyOneConstraint")
+	}
+	glob := mustGlob(t, "internal/domain/**")
+	valid, err := rule.New(rule.Spec{
+		ID:     "domain/has-root",
+		Type:   rule.TypeStructure,
+		Params: rule.StructureParams{Require: []rule.Glob{glob}},
+		Scope:  mustZoneScope(t, "domain"),
+	})
+	if err != nil {
+		t.Fatalf("valid Rule: %v", err)
+	}
+	if err := valid.EnsureExactlyOneConstraint(); err != nil {
+		t.Errorf("valid Rule EnsureExactlyOneConstraint: %v", err)
+	}
+	if err := valid.EnsureExpansionOnlyAsStructure(); err != nil {
+		t.Errorf("valid Rule EnsureExpansionOnlyAsStructure: %v", err)
+	}
+	if err := valid.Validate(); err != nil {
+		t.Errorf("valid Rule Validate: %v", err)
+	}
+
+	exp, err := rule.NewExpansion("domain.aggregates", []string{"internal/domain/{name:flatcase}/root.go"}, nil)
+	if err != nil {
+		t.Fatalf("NewExpansion: %v", err)
+	}
+	snake, err := rule.NewCaseSpec("snake_case")
+	if err != nil {
+		t.Fatalf("NewCaseSpec: %v", err)
+	}
+	if _, err := rule.New(rule.Spec{
+		ID:        "domain/bad-expansion",
+		Type:      rule.TypeNaming,
+		Params:    rule.NamingParams{Case: snake},
+		Scope:     mustZoneScope(t, "domain"),
+		Expansion: &exp,
+	}); err == nil {
+		t.Fatal("non-structure expanded Rule was accepted")
+	}
+	expanded, err := rule.New(rule.Spec{
+		ID:        "domain/expanded-skeleton",
+		Type:      rule.TypeStructure,
+		Params:    rule.StructureParams{},
+		Scope:     mustZoneScope(t, "domain"),
+		Expansion: &exp,
+	})
+	if err != nil {
+		t.Fatalf("expanded structure Rule: %v", err)
+	}
+	if err := expanded.EnsureExactlyOneConstraint(); err != nil {
+		t.Errorf("expanded structure EnsureExactlyOneConstraint: %v", err)
+	}
+	if err := expanded.EnsureExpansionOnlyAsStructure(); err != nil {
+		t.Errorf("expanded structure EnsureExpansionOnlyAsStructure: %v", err)
+	}
+}

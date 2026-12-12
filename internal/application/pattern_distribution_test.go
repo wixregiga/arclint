@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/application"
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/distribution"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
@@ -68,12 +69,12 @@ func (f *fakeStore) Write(v distribution.VendoredPattern) (application.StoredPat
 type fakeEditor struct {
 	exists   bool
 	replaced string
-	extended []rule.Installation
+	extended []adoption.Installation
 }
 
 func (f *fakeEditor) Exists() (bool, error) { return f.exists, nil }
 
-func (f *fakeEditor) Extend(inst rule.Installation) (application.RulesetChange, error) {
+func (f *fakeEditor) Extend(inst adoption.Installation) (application.RulesetChange, error) {
 	f.extended = append(f.extended, inst)
 	return application.RulesetChange{Path: "rules.arclint.yaml", Replaced: f.replaced}, nil
 }

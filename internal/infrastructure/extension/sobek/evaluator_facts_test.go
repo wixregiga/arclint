@@ -214,3 +214,47 @@ export default defineRule({type: "mutate", check(ctx) {
 		t.Fatal("extension mutated project knowledge")
 	}
 }
+
+func TestEvaluatorImportNamePreserved(t *testing.T) {
+	root := writeExtensions(t, map[string]string{"alias.ts": `
+import { defineRule } from "arclint";
+export default defineRule({
+  type: "alias-probe",
+  check(ctx) {
+    const imps = ctx.imports("main.go");
+    const names = imps.map(i => i.path + ":" + (i.name ?? "")).join("|");
+    ctx.report({ path: "main.go", message: names });
+  }
+});
+`})
+	obs, err := conformance.NewObservations(
+		[]conformance.ObservedFile{{Path: "main.go"}},
+		map[string]conformance.LanguageFacts{
+			"main.go": {
+				Language:         rule.LanguageGo,
+				ImportsAvailable: true,
+				Imports: []conformance.Import{
+					{Path: "fmt", Line: 2, Class: conformance.ImportStdlib},
+					{Path: "example.test/pkg", Name: "p", Line: 3, Class: conformance.ImportExternal},
+					{Path: "example.test/side", Name: "_", Line: 4, Class: conformance.ImportExternal},
+					{Path: "example.test/dot", Name: ".", Line: 5, Class: conformance.ImportExternal},
+				},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluator, err := sobekextension.NewEvaluator(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := evaluate(evaluator, "alias-probe", nil, extensionFacts(t, []string{"main.go"}, obs), vocab.UbiquitousLanguage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "fmt:|example.test/pkg:p|example.test/side:_|example.test/dot:."
+	if len(findings) != 1 || findings[0].Message != want {
+		t.Fatalf("findings = %+v, want %q", findings, want)
+	}
+}

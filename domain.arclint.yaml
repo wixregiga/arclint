@@ -7,20 +7,11 @@ description: >-
 contexts:
   agent:
     definition: >-
-      The language of agents using ArcLint and the order a coding agent follows
-      when it works in a project. It obtains ArcLint context for the paths it
-      will change, records a new or changed meaning in the domain recording
-      before implementing it, implements, and runs the project's check before it
-      finishes. Guidance names a step the observed work skipped and the next
-      action to take. Guidance advises the agent and its user; it never blocks
-      their work. The instructions ArcLint gives an agent (the domain-librarian
-      skill, the AGENTS.md workflow block and the hooks' text) are the same
-      whatever format the domain recording is written in: the agent learns which
-      file it is from arclint context and arclint domain, and records through
-      arclint domain define and arclint domain remove, so ArcLint writes the
-      format. The AGENTS.md block also carries a snapshot of the Rules and the
-      recorded domain, and the project's check reports the block when that
-      snapshot is stale.
+      Order of a coding agent workflow in a project: obtain context for changed
+      paths, record domain changes first, implement, and verify before
+      finishing. Guidance names skipped steps and advises without blocking.
+      Instructions match YAML and CML formats, while AGENTS.md snapshots rules
+      and recorded domain and flags stale snapshots during checks.
     value_objects:
       Activity:
         definition: >-
@@ -82,20 +73,11 @@ contexts:
     value_objects:
       DomainRecording:
         definition: >-
-          The file a project writes its Ubiquitous Language down in: the file's
-          path from the directory that holds the ruleset, and the format the
-          file is written in. The ruleset may name the file under domain.file;
-          when it names none, the DomainRecording is the first of
-          domain.arclint.yaml, domain.arclint.yml and domain.arclint.cml that
-          exists, YAML first because YAML is the preferred format, and
-          domain.arclint.yaml when none does. A default-named file that is not
-          the DomainRecording is ignored. When discovery chose, the files it
-          passed over are reported; a file the ruleset names is the project's
-          own choice, and nothing is reported about the files beside it. A
-          DomainRecording may hold more than the language, as a CML model does,
-          and what it holds beyond the language is left as it is. Every command,
-          hook, finding and report that names the project's domain file names
-          its DomainRecording.
+          The repository Ubiquitous Language file and format: domain.file when
+          configured, else the first existing of domain.arclint.yaml,
+          domain.arclint.yml, or domain.arclint.cml. Unselected defaults are
+          warned as ignored; YAML or CML comments and extra model elements are
+          preserved cleanly.
         invariants:
           format-named-by-extension: >-
             A DomainRecording is written in the format its file's extension
@@ -144,70 +126,36 @@ contexts:
     aggregates:
       Rule:
         definition: >-
-          One enforceable architecture constraint configured in
-          rules.arclint.yaml. A Rule keeps its RuleID while everything
-          human-facing about it can be renamed. Aggregate evidence, from the
-          rules.arclint.yaml header: "Rule is the sole aggregate". A Rule's
-          identity, its Rationale, its Scope, and its Severity change together
-          in one edit of rules.arclint.yaml.
+          Enforceable architecture constraint configured in rules.arclint.yaml.
+          Keeps its RuleID while rationale, scope, or severity change together.
+          Aggregate evidence from rules.arclint.yaml header: Rule is the sole
+          aggregate.
         identity: RuleID
-        entities:
-          Zone:
-            definition: >-
-              A named group of repository paths an architecture speaks about,
-              identified by its ZoneName. A repository Zone owns paths and may
-              affiliate with one bounded context; a Pattern Zone carries only a
-              description and suggested paths.
-            identity: ZoneName
-          Pattern:
-            definition: >-
-              A named, namespaced collection of Rules and Zones published for
-              other repositories to extend, with a documentation link and the
-              Languages it covers. A Pattern carries no repository policy: the
-              runtime a repository targets, what it scans, what it extends and
-              where it records its domain stay the adopting repository's own
-              choices. A Pattern keeps its namespace and name across versions; a
-              repository always extends one exact version through a
-              PatternReference. Every Rule a Pattern distributes carries the
-              Pattern's namespace in its RuleID. Recorded inside the Rule
-              aggregate because rules.arclint.yaml makes Rule the sole aggregate
-              and Pattern lives in its home.
-            identity: PatternReference
         invariants:
           constraint-accepts-scope: >-
             A Rule's Constraint must accept its Scope.
-          expansion-only-as-structure: >-
-            A Rule may carry an Expansion only as a structure Rule, and its
-            parameters must be exactly the Expansion's resolution against the
-            recorded language. When nothing is recorded the parameters are empty
-            and the generated proposition says so.
-          exactly-one-constraint: >-
-            A Rule carries exactly one Constraint; a Rule written with two
-            constraint keys, or with none and no Override target, is rejected at
-            load.
-          unique-qualified-id: >-
-            Two Rules with the same qualified RuleID cannot both exist in one
-            repository; a repository Rule spelled with the RuleID of a Rule an
-            extended Pattern distributes is rejected at load.
-          zone-has-a-path: >-
-            A Zone in a repository ruleset has at least one path; a Zone written
-            with no paths is legal only in a Pattern file, where a Binding
-            supplies them later.
-          pattern-lists-zones-without-paths: >-
-            A Pattern lists its Zones without paths, and every Rule the Pattern
-            distributes names only Zones the Pattern lists.
+          expansion-only-as-structure:
+            statement: >-
+              A Rule may carry an Expansion only as a structure Rule, and its
+              parameters must be exactly the Expansion's resolution against the
+              recorded language. When nothing is recorded the parameters are
+              empty and the generated proposition says so.
+            verified_by:
+              - internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods
+          exactly-one-constraint:
+            statement: >-
+              A Rule carries exactly one Constraint; a Rule written with two
+              constraint keys, or with none and no Override target, is rejected
+              at load.
+            verified_by:
+              - internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods
         repository: RuleRepository
     value_objects:
       RuleID:
         definition: >-
-          The stable identity of a Rule, spelled explicitly in
-          rules.arclint.yaml. A repository Rule's RuleID is local; a Rule a
-          Pattern distributes is qualified by that Pattern's namespace/name,
-          spelled namespace/name:local, so two Patterns may distribute the same
-          local identity and both apply under distinct RuleIDs. Every record
-          arclint keeps about a Rule over time keys on it, so it outlives
-          renames of anything else about the Rule, and it never carries a
-          version.
+          Stable identity of a Rule spelled in rules.arclint.yaml. Repository
+          rules use a local name; pattern rules qualify by namespace/name:local
+          without version so records outlive renames of other fields.
         invariants:
           qualified-by-full-pattern-name: >-
             A distributed Rule's RuleID is qualified by the full namespace/name
@@ -226,11 +174,10 @@ contexts:
           Rationale. The explanation is never generated from the Constraint.
       Constraint:
         definition: >-
-          The one checkable proposition a Rule carries, written in
-          rules.arclint.yaml as exactly one constraint key with its parameters:
-          imports, structure, naming, invariants, layers, imported_by,
-          independent, acyclic, content, or uses. The key alone decides how the
-          Rule is evaluated; a Rule never carries two.
+          The one checkable proposition a Rule carries in rules.arclint.yaml:
+          imports, structure, naming, layers, imported_by, independent, acyclic,
+          content, or uses. The single constraint key decides evaluation; no
+          Rule carries two.
       Scope:
         definition: >-
           Which code a Rule applies to: the repository or selected Zones,
@@ -260,13 +207,10 @@ contexts:
           references with the same spelling resolve to the same Pattern version.
       Expansion:
         definition: >-
-          How a structure Rule's globs derive from one recorded vocabulary
-          collection: an ExpansionSource plus authored globs whose {name:<case>}
-          placeholders resolve once per recorded term. It is pure substitution,
-          with no predicates, filters, or joins. Logic beyond substitution
-          belongs in an extension. The Rule stays the sole aggregate: an
-          expanded Rule is one Rule stating one universally quantified
-          proposition.
+          Pure substitution deriving structure globs per item of an
+          ExpansionSource via {name:<case>} placeholders. Logic beyond
+          substitution belongs in an extension; the expanded Rule remains one
+          universally quantified aggregate Rule.
         invariants:
           well-formed: >-
             An Expansion must name a published ExpansionSource, declare at least
@@ -282,12 +226,10 @@ contexts:
           a syntax feature.
       TermCase:
         definition: >-
-          One published rendering of a recorded term as a path or identifier
-          segment: flatcase, snake_case, kebab-case, camelCase, or PascalCase.
-          One producing implementation serves both surfaces, the
-          rules.arclint.yaml {name:<case>} placeholders and the extension SDK's
-          ctx.caseTerm, so whatever the ruleset grammar expresses an extension
-          can see. A CaseSpec checks names; a TermCase produces them.
+          Published identifier or path casing: flatcase, snake_case, kebab-case,
+          camelCase, or PascalCase. One shared implementation powers
+          rules.arclint.yaml placeholders and extension SDK caseTerm, while
+          CaseSpec checks existing filenames.
         invariants:
           never-empty-segment: >-
             A TermCase never renders an empty segment: a term without letters or
@@ -299,35 +241,25 @@ contexts:
           a regex, combined as alternatives.
       DomainFile:
         definition: >-
-          The project's domain file as the ruleset knows it: the DomainRecording
-          rules.arclint.yaml names under domain.file, that init writes there, or
-          that a translation moves the language into. A path a person writes
-          becomes the project's DomainRecording only as a DomainFile, because
-          only the ruleset says which file holds the project's language. A
-          default-named file that discovery finds is held to the same rule, so
-          no command ever reads or writes the ruleset as a language.
+          The repository domain file chosen by rules.arclint.yaml or default
+          YAML/CML discovery, ensuring commands never mistake rules.arclint.yaml
+          for the domain language.
         invariants:
           never-the-ruleset: >-
             A project's domain file is never rules.arclint.yaml, not even
             through a link.
       Assurance:
         definition: >-
-          How strongly a Rule's enforcement decides its Constraint: exact,
-          partial, heuristic, or advisory. Assurance is independent from
-          Severity. It speaks for the Constraint as written, never for the
-          Rationale. A content Rule is exact for its pattern: a line the pattern
-          matches is found, and nothing checks that the pattern covers what the
-          Rationale explains. So wherever a content Rule's Assurance is shown,
-          it reads exact for its pattern, with its rationale not checked.
+          Evidence strength deciding a Constraint: exact, partial, heuristic, or
+          advisory, independent of Severity. Content rules judge only their
+          configured pattern at exact pattern depth without proving the authored
+          Rationale.
       RuleTest:
         definition: >-
-          One fixture scenario for one Rule, kept under .arclint/tests: fixture
-          files and the complete result the Rule must produce on them. A
-          RuleTest whose expected result holds at least one violation is a
-          failing case; it shows a bad example the Rule catches. Since a content
-          Rule's check decides only its pattern, every enabled content Rule
-          needs at least one failing case drawn from its Rationale, and arclint
-          rules test names each one that has none.
+          Offline fixture scenario under .arclint/tests verifying one Rule
+          against minimal sample files and expected results. Enabled content
+          Rules require at least one failing violation case drawn from
+          Rationale.
       TimeLimit:
         definition: >-
           How long one Extension Rule's check may run before it stops and the
@@ -349,46 +281,71 @@ contexts:
             statement: A Project always has a name.
             verified_by:
               - internal/domain/rule/project_test.go:TestProjectIsNeverNameless
-    questions:
-      pattern-holds-rules: >-
-        In code a Pattern carries the Rules it distributes, which reads like a
-        boundary of its own, while rules.arclint.yaml keeps Rule the sole
-        aggregate and forbids a pattern home. Is Pattern a member of the Rule
-        aggregate, as recorded here, or an aggregate whose members are Rules?
-  adoption:
-    definition: >-
-      How one repository takes on Rules a Pattern distributes: binding the
-      Pattern's Zones to paths and deciding, per Rule, what to disable, exclude,
-      or suppress.
-    value_objects:
-      Binding:
+      Fact:
         definition: >-
-          The paths an adopting repository gives to one Zone of a Pattern it
-          extends, spelled under bind as one glob or a list of globs. A Binding
-          is the only place a Pattern Zone's paths live; the Pattern's Rules
-          never change when the folders do.
-        invariants:
-          names-a-listed-zone: >-
-            A Binding names a Zone the extended Pattern lists and gives it at
-            least one path; a Binding for a Zone the Pattern does not list is
-            rejected at load.
-          every-zone-bound: >-
-            Every Zone an extended Pattern lists has a Binding before the
-            Pattern's Rules evaluate; a Zone left unbound is rejected at load.
-      Override:
+          Normalized evidence class required by Enforcement: file_tree, imports,
+          declarations, calls, resolved_calls, or field_types.
+      Enforcement:
         definition: >-
-          One adopting repository's decision on a distributed or built-in Rule,
-          keyed by its RuleID. It is not a second Rule: it only disables the
-          Rule, changes its Severity or TimeLimit, excludes subjects, or
-          suppresses findings.
+          Declared language coverage, required Facts, evidence method,
+          Assurance, and limitations of a Rule.
         invariants:
-          names-a-distributed-rule: >-
-            An Override names a distributed or built-in Rule; an Override whose
-            RuleID matches neither is rejected at load.
-          carries-no-assertion: >-
-            An Override carries no Constraint and no Rationale; adding either is
-            rejected at load with the advice to add a new local Rule under a new
-            RuleID.
+          fact-dependency-closure:
+            statement: >-
+              Enforcement requires non-empty facts, evidence, and assurance;
+              resolved_calls requires calls and field_types requires
+              declarations.
+            verified_by:
+              - internal/domain/rule/builtin_test.go:TestBuiltInEnforcementFollowsTheInvariantsFacts
+      Glob:
+        definition: >-
+          Validated repository-relative path matcher supporting segment
+          wildcards and subtree prefixes while forbidding brace alternation.
+        invariants:
+          no-empty-segments-or-braces:
+            statement: >-
+              Glob rejects empty segments and brace alternation instead of
+              silently matching nothing.
+            verified_by:
+              - internal/domain/rule/glob_test.go:TestGlobConstructionRejectsInvalid
+      Subject:
+        definition: >-
+          Evaluated target identified either as one repository-relative file or
+          one declared Zone.
+        invariants:
+          identifies-file-or-zone:
+            statement: >-
+              Every Subject identifies either one repository-relative file or
+              one declared Zone.
+            verified_by:
+              - internal/domain/rule/builtin_test.go:TestContextSubject
+      Zone:
+        definition: >-
+          A named group of repository paths an architecture speaks about,
+          identified by its ZoneName. A repository Zone owns paths and may
+          affiliate with one bounded context; a Pattern Zone carries only a
+          description and suggested paths.
+        invariants:
+          zone-has-a-path:
+            statement: >-
+              A Zone in a repository ruleset has at least one path; a Zone
+              written with no paths is legal only in a Pattern file, where a
+              Binding supplies them later.
+            verified_by:
+              - internal/domain/rule/rule_test.go:TestZoneRequiresAtLeastOnePath
+      Pattern:
+        definition: >-
+          Named namespaced bundle of Rules, Zones, and Extensions published for
+          repositories to extend at an exact PatternReference version.
+          Distributed Rules qualify their RuleID by the Pattern name; repository
+          runtime, scan, and domain choices stay local.
+        invariants:
+          pattern-lists-zones-without-paths:
+            statement: >-
+              A Pattern lists its Zones without paths, and every Rule the
+              Pattern distributes names only Zones the Pattern lists.
+            verified_by:
+              - internal/domain/rule/rule_test.go:TestPatternRejectsMalformedSpecs
       Disablement:
         definition: >-
           The decision to stop evaluating one Rule for the repository, with a
@@ -416,14 +373,58 @@ contexts:
           names-a-path-with-a-reason: >-
             A Suppression names at least one path and carries a reason; a
             Suppression without either is rejected at load.
+    services:
+      RulesetCheck:
+        definition: >-
+          Checks ruleset-level invariants across assembled Rules, including
+          unique qualified RuleIDs across local, built-in, and
+          pattern-distributed Rules.
+        assertions:
+          unique-qualified-id:
+            on: ValidateRuleset
+            statement: >-
+              Two Rules with the same qualified RuleID cannot both exist in one
+              repository; a repository Rule spelled with the RuleID of a Rule an
+              extended Pattern distributes is rejected at load.
+            verified_by:
+              - internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID
+  adoption:
+    definition: >-
+      How one repository takes on Rules a Pattern distributes: binding the
+      Pattern's Zones to paths and deciding, per Rule, what to disable, exclude,
+      or suppress.
+    value_objects:
+      Binding:
+        definition: >-
+          Maps each Pattern Zone under bind to one or more repository globs,
+          keeping Pattern Rules decoupled from repository folder layouts.
+        invariants:
+          names-a-listed-zone: >-
+            A Binding names a Zone the extended Pattern lists and gives it at
+            least one path; a Binding for a Zone the Pattern does not list is
+            rejected at load.
+          every-zone-bound: >-
+            Every Zone an extended Pattern lists has a Binding before the
+            Pattern's Rules evaluate; a Zone left unbound is rejected at load.
+      Override:
+        definition: >-
+          One adopting repository's decision on a distributed or built-in Rule,
+          keyed by its RuleID. It is not a second Rule: it only disables the
+          Rule, changes its Severity or TimeLimit, excludes subjects, or
+          suppresses findings.
+        invariants:
+          names-a-distributed-rule: >-
+            An Override names a distributed or built-in Rule; an Override whose
+            RuleID matches neither is rejected at load.
+          carries-no-assertion: >-
+            An Override carries no Constraint and no Rationale; adding either is
+            rejected at load with the advice to add a new local Rule under a new
+            RuleID.
       Installation:
         definition: >-
-          The decision to extend one Pattern, recorded in rules.arclint.yaml as
-          one extends entry that names the PatternReference and carries a
-          Binding for every Zone the Pattern lists, drafted from the paths the
-          Pattern suggests. Installing a Pattern the binary does not embed keeps
-          a VendoredPattern first, so the repository resolves the
-          PatternReference offline.
+          Adopts a Pattern in rules.arclint.yaml with its PatternReference and
+          Zone Bindings, keeping a local VendoredPattern offline when not
+          embedded in the binary.
         invariants:
           one-extends-per-pattern: >-
             An Installation of a Pattern whose namespace and name the repository
@@ -475,16 +476,9 @@ contexts:
               - internal/infrastructure/language/rust/rust_test.go:TestQualifiedPathRetainedAsDependency
       Facts:
         definition: >-
-          The collected information supplied to a consumer, with one meaning
-          regardless of how a Rule is evaluated. For a Rule, the available
-          information is determined by its required fact classes, Scope,
-          Exclusions, and the evidence its Constraint needs. Selected subjects
-          and evidence locations are distinct: an incoming dependency may
-          originate outside the selected code without granting access to that
-          file. Facts have no independent identity; equal supplied information
-          and access are interchangeable. Repository inspection requests its own
-          fact classes without inventing a Rule; its information uses the same
-          observation and dependency meanings.
+          Uniform observation projection scoped to a Rule required fact classes,
+          Scope, Exclusions, and Constraint evidence. Incident dependency paths
+          remain visible as evidence without exposing excluded file contents.
         invariants:
           observed-evidence-only: >-
             Facts contains only evidence present in the supplied observations,
@@ -502,11 +496,9 @@ contexts:
             Facts supplied to a Rule exposes content and declarations only for
             files selected by its Scope after file Exclusions.
           evidence-follows-the-constraint: >-
-            Facts supplies dependency evidence according to the Rule's
-            Constraint, retaining incoming and outgoing evidence when the
-            Constraint needs it. Excluding a file from evaluation does not erase
-            the existence of its Folder as dependency evidence. An unsupported
-            evidence query is not an observed empty result.
+            Facts supplies incoming or outgoing dependency evidence requested by
+            the Constraint without letting file Exclusions hide folder identity
+            or equating unsupported queries with empty results.
           imports-grant-no-access: >-
             Facts never grants file access merely because a DependencyImport
             references that file.
@@ -531,11 +523,9 @@ contexts:
               - internal/domain/conformance/check_verifying_tests_test.go:TestRustInlineTestsIsolatedToVerifyingCheck
       Violation:
         definition: >-
-          One suspected breach of a Rule, anchored at a file and line and
-          carrying the PatternReference of the Pattern that distributed the Rule
-          when one did. It has no lifecycle: every assessment derives its
-          Violations fresh, and two Violations with the same values are the same
-          finding.
+          One suspected breach of a Rule at a file and line, carrying optional
+          Pattern provenance and computed fresh at each assessment without
+          independent identity.
       ExtensionFailure:
         definition: >-
           Why an Extension Rule was not evaluated: its Extension ran past its
@@ -586,6 +576,78 @@ contexts:
           states-its-reason: >-
             An UndeterminedUse always states why resolution cannot confirm
             whether its reference reaches a recorded term.
+      Outcome:
+        definition: >-
+          Honest conclusion of one Rule evaluation: conforms, violates,
+          suspected_violation, undetermined, unsupported, not_applicable, or
+          failed.
+        invariants:
+          closed-seven-outcomes:
+            statement: >-
+              Outcome accepts only the seven defined evaluation states and
+              rejects unknown spellings.
+            verified_by:
+              - internal/domain/conformance/outcome_test.go:TestParseOutcome
+      Evaluation:
+        definition: >-
+          Result of checking one Rule on one Subject, carrying its Outcome,
+          Enforcement, and Violations.
+        invariants:
+          evidence-strength-maps-outcome:
+            statement: >-
+              Partial or exact evidence proves violates, heuristic evidence
+              produces suspected_violation, and only exact assurance justifies
+              conforms.
+            verified_by:
+              - internal/domain/conformance/check_test.go:TestConformanceCheckScenario
+          unresolved-references-prevent-conforms:
+            statement: >-
+              When reference resolution cannot confirm conformance, a
+              findingless evaluation concludes undetermined instead of conforms.
+            verified_by:
+              - internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution
+      Assessment:
+        definition: >-
+          Complete repository check result aggregating all Evaluations,
+          operational and coverage Diagnostics, and applied rules.
+        invariants:
+          stopped-rule-never-carries-evaluation:
+            statement: >-
+              An incomplete Assessment records stopped rules in diagnostics and
+              rejects results for unevaluated rules.
+            verified_by:
+              - internal/domain/conformance/extension_failure_test.go:TestAssessmentRejectsAStoppedRuleWithAResult
+      Diagnostic:
+        definition: >-
+          User-visible operational, coverage, violation, or stopped-rule note
+          produced while loading or evaluating conformance.
+        invariants:
+          kind-requires-matching-fields:
+            statement: >-
+              Each Diagnostic carries its kind-specific anchor, message,
+              severity, or failure detail and never defaults silently.
+            verified_by:
+              - internal/domain/conformance/extension_failure_test.go:TestAssessmentRejectsAStoppedRuleWithAResult
+      Observations:
+        definition: >-
+          Validated snapshot of scanned production files, isolated named tests,
+          imports, declarations, calls, and resolved references.
+        invariants:
+          closed-declaration-kinds:
+            statement: >-
+              Observations allows only ten declaration kinds and rejects invalid
+              abstract or generic modifiers.
+            verified_by:
+              - internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution
+          isolated-named-tests:
+            statement: >-
+              Test files read for verifying checks never overlap production
+              files and strip calls and field types.
+            verified_by:
+              - internal/domain/conformance/observation_content_test.go:TestObservationsWithContent
+      Carrier:
+        definition: >-
+          Declaration file and line carrying a recorded domain contract in code.
   distribution:
     definition: >-
       Moving published Patterns between repositories without changing them: what
@@ -594,11 +656,9 @@ contexts:
     value_objects:
       Catalog:
         definition: >-
-          Every Pattern the resolving PatternSources carry, one entry per
-          PatternReference in source order, with the agreeing copies of one
-          reference kept beside the first. A listing reads the Catalog to say
-          where a Pattern resolves from and what the repository carries of it; a
-          check resolves the PatternReferences it extends through the Catalog.
+          Ordered collection of Patterns available across embedded, vendored,
+          and Registry PatternSources, keeping agreeing copies beside each
+          reference for lookup and extension resolution.
       Digest:
         definition: >-
           The sha256 content hash, spelled sha256:<hex>, that identifies the
@@ -611,11 +671,9 @@ contexts:
             Digest; file order, platform, and time never enter it.
       Index:
         definition: >-
-          A Registry's complete listing of the Pattern versions it publishes,
-          one entry per PatternReference carrying the version's Digest and
-          documentation, ordered by namespace, name, then version. The Index is
-          read before any Manifest or PatternFile, so a Registry is listed and a
-          Selection resolved without fetching a Pattern.
+          Complete Registry listing of published Pattern versions, Digests, and
+          docs ordered by namespace, name, and version so commands resolve
+          selections before fetching files.
         invariants:
           one-entry-per-reference: >-
             An Index lists one PatternReference at most once; a listing that
@@ -644,11 +702,9 @@ contexts:
           under extensions/.
       PatternSource:
         definition: >-
-          One place arclint resolves a PatternReference from: the Patterns
-          embedded in the binary, the Patterns kept under .arclint/patterns in
-          the repository, or a Registry. A check resolves through the first two
-          only; a Registry is read when a command asks to vendor or install a
-          Pattern.
+          Where arclint resolves a PatternReference: embedded binary Patterns,
+          local .arclint/patterns, or a Registry during install and vendor
+          commands, whereas checks read offline sources only.
         invariants:
           sources-agree-on-a-digest: >-
             Two PatternSources that carry one PatternReference must agree on its
@@ -685,6 +741,57 @@ contexts:
           matches-its-manifest: >-
             A VendoredPattern whose PatternFiles no longer match its Manifest is
             rejected at load, never used silently.
+  baseline:
+    definition: >-
+      Immutable point-in-time snapshot distinguishing previously adopted rule
+      findings from newly introduced violations.
+    value_objects:
+      Snapshot:
+        definition: >-
+          One captured Baseline of applied Rule identities and active Entry
+          fingerprints.
+        invariants:
+          complete-assessment-required:
+            statement: >-
+              Capturing a Snapshot refuses an incomplete Assessment and names
+              every rule that did not evaluate.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestNotEvaluatedRuleKeepsItsBaseline
+          unevaluated-rules-never-stale:
+            statement: >-
+              Applying a Snapshot treats findings of unevaluated rules as
+              unknown rather than reporting them stale.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestNotEvaluatedRuleKeepsItsBaseline
+          unique-fingerprints:
+            statement: >-
+              A Snapshot rejects duplicate entry fingerprints so captured match
+              counts never collide.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestAmbiguousIdentitiesRejected
+          refresh-never-adds-findings:
+            statement: >-
+              Refreshing a Snapshot drops resolved findings and reduces counts
+              without adopting newly introduced violations.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestSnapshotPruneNeverAddsNewFindings
+      Entry:
+        definition: >-
+          Stable line-independent fingerprint and match count for one captured
+          Violation.
+        invariants:
+          line-independent-fingerprint:
+            statement: >-
+              Entry hashes qualified rule identity, subject identity, and
+              message independent of line numbers.
+            verified_by:
+              - internal/domain/conformance/check_test.go:TestFingerprintIsLineIndependent
+          positive-count:
+            statement: >-
+              Every Entry requires complete identity fields and a positive match
+              count.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestCaptureAndApply
 relations:
   - from: vocabulary
     to: rule
@@ -729,14 +836,6 @@ relations:
       adoption consumes the distribution model unchanged: an Installation keeps
       a VendoredPattern and resolves through PatternSources, so dependence flows
       adoption -> distribution and never back.
-  - from: adoption
-    to: conformance
-    kind: conformist
-    description: >-
-      conformance applies adoption's decisions as adoption records them: a
-      Disablement stops a Rule's evaluation, an Exclusion removes subjects from
-      what a Rule judges, and a Suppression keeps a finding reported without its
-      gate effect, so dependence flows conformance -> adoption and never back.
   - from: rule
     to: agent
     kind: conformist
@@ -744,3 +843,9 @@ relations:
       agent names Zones exactly as the ruleset declares them: context shows the
       Zones that own a path, and a change is covered once every Zone that owns
       it has been shown, so dependence flows agent -> rule and never back.
+  - from: conformance
+    to: baseline
+    kind: conformist
+    description: >-
+      Baseline hashes Violation identities and evaluates Assessments without
+      judging architectural truth.

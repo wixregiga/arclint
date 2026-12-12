@@ -1,0 +1,17 @@
+rule: architecture/no-adapter-vocabulary-in-core
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+    require go.opentelemetry.io/otel v1.0.0
+  internal/application/telemetry.go: |
+    package application
+    import "go.opentelemetry.io/otel"
+    type TreeSitterBridge struct{}
+expect:
+  - path: internal/application/telemetry.go
+    line: 2
+    message: 'Import "go.opentelemetry.io/otel" leaks adapter/vendor term "opentelemetry"; move vendor dependencies behind a port'
+  - path: internal/application/telemetry.go
+    line: 3
+    message: 'Declaration "TreeSitterBridge" leaks adapter/vendor term "treesitter"; name core concepts for business capability'

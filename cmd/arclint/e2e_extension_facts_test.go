@@ -97,15 +97,15 @@ export default defineRule({
     const go = ctx.facts("src/kept.go");
     assert(go.importsAvailable && go.declarationsAvailable, "Go availability");
     equal(go.zones, ["source", "src"], "source Zones");
-    equal(go.imports, [{path: "example.test/m/pkg", line: 2, class: "internal",
+    equal(go.imports, [{path: "example.test/m/pkg", name: "_", line: 2, class: "internal",
       targetDir: "pkg", targetFile: "", targetZones: ["package-a", "package-b"], targetObserved: true}], "package import");
     assert(go.decls.some(d => d.name === "Kept"), "declarations still present");
     const ts = ctx.facts("src/kept.ts");
     assert(ts.importsAvailable && ts.declarationsAvailable, "TypeScript availability");
     equal(ts.imports, [
-      {path: "../dep/target", line: 1, class: "internal", targetDir: "dep",
+      {path: "../dep/target", name: "", line: 1, class: "internal", targetDir: "dep",
        targetFile: "dep/target.ts", targetZones: ["dependency", "target"], targetObserved: true},
-      {path: "./excluded", line: 2, class: "internal", targetDir: "src",
+      {path: "./excluded", name: "", line: 2, class: "internal", targetDir: "src",
        targetFile: "src/excluded.ts", targetZones: ["source", "src"], targetObserved: true}
     ], "exact targets do not inherit sibling Zones");
     const empty = ctx.facts("src/empty.go");

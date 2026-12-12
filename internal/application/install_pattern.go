@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/distribution"
-	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
 // InstallPatternRequest selects the Pattern to extend and how to reach
@@ -111,7 +111,7 @@ func (uc InstallPattern) Execute(req InstallPatternRequest) (InstallPatternResul
 		result.VendoredPath = stored.Path
 		result.VendorReplaced = stored.Replaced
 	}
-	inst, err := rule.NewInstallation(a.Pattern)
+	inst, err := adoption.NewInstallation(a.Pattern)
 	if err != nil {
 		return InstallPatternResult{}, fmt.Errorf("install pattern: %w", err)
 	}
@@ -153,7 +153,7 @@ func (uc InstallPattern) Execute(req InstallPatternRequest) (InstallPatternResul
 }
 
 // describeBindings spells an Installation for the report.
-func describeBindings(inst rule.Installation) (bound []BoundZone, unbound []string) {
+func describeBindings(inst adoption.Installation) (bound []BoundZone, unbound []string) {
 	for _, b := range inst.Bindings() {
 		paths := make([]string, 0, len(b.Paths()))
 		for _, g := range b.Paths() {

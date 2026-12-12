@@ -187,53 +187,6 @@ func terrainOf(d *ObservedDependencies, cfg rule.Configured, lang vocab.Ubiquito
 	return out
 }
 
-func effectiveZoneContexts(zones []rule.Zone, lang vocab.UbiquitousLanguage) map[string]string {
-	out := make(map[string]string, len(zones))
-	zoneExists := make(map[string]bool, len(zones))
-	for _, z := range zones {
-		name := string(z.Name())
-		zoneExists[name] = true
-		if z.Context() != "" {
-			out[name] = z.Context()
-		}
-	}
-
-	exactResolved := make(map[string]bool, len(lang.Contexts))
-	for _, ctx := range lang.Contexts {
-		if zoneExists[ctx.Name] {
-			exactResolved[ctx.Name] = true
-			if out[ctx.Name] == "" {
-				out[ctx.Name] = ctx.Name
-			}
-		}
-	}
-
-	var unattributed []rule.ZoneName
-	for _, z := range zones {
-		if out[string(z.Name())] == "" {
-			unattributed = append(unattributed, z.Name())
-		}
-	}
-
-	flatClaims := map[string][]string{}
-	for _, ctx := range lang.Contexts {
-		if exactResolved[ctx.Name] {
-			continue
-		}
-		matched := conformance.ZonesNamedFor(ctx.Name, unattributed)
-		if len(matched) == 1 {
-			z := string(matched[0])
-			flatClaims[z] = append(flatClaims[z], ctx.Name)
-		}
-	}
-	for z, claims := range flatClaims {
-		if len(claims) == 1 {
-			out[z] = claims[0]
-		}
-	}
-	return out
-}
-
 func runtimeTerrainOf(d *ObservedDependencies, runtime string, zoneCtx map[string]string) RuntimeTerrain {
 	rt := RuntimeTerrain{
 		Runtime:       runtime,

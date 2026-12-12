@@ -401,14 +401,15 @@ func worksite(out ArchitecturalContext, cfg rule.Configured, req ContextRequest)
 		out.Paths = append(out.Paths, binding)
 		scopeParts = append(scopeParts, p)
 		for _, r := range cfg.Rules {
-			if reason, applies := appliesToScope(r, p, owning); applies {
+			if reason, applies := appliesToScope(r, p, owning, cfg.Zones); applies {
 				addRule(r, reason, p)
 			}
 		}
 	}
 	for _, name := range req.Zones {
 		mn := rule.ZoneName(name)
-		if _, ok := declared[mn]; !ok {
+		z, ok := declared[mn]
+		if !ok {
 			return ArchitecturalContext{}, fmt.Errorf(
 				"zone %q is not declared; declared zones: %s", name, declaredNames(cfg.Zones))
 		}
@@ -416,7 +417,7 @@ func worksite(out ArchitecturalContext, cfg rule.Configured, req ContextRequest)
 		part := "zone " + name
 		scopeParts = append(scopeParts, part)
 		for _, r := range cfg.Rules {
-			if reason, applies := appliesToZone(r, mn); applies {
+			if reason, applies := appliesToZone(r, z, cfg.Zones); applies {
 				addRule(r, reason, part)
 			}
 		}
@@ -477,15 +478,23 @@ func zonePolicy(m rule.Zone, rules []rule.Rule) ZonePolicy {
 		p.Paths = append(p.Paths, g.String())
 	}
 	for _, r := range rules {
+		if r.Disabled() {
+			continue
+		}
 		params, ok := r.Params().(rule.ConsumesParams)
-		if !ok || !r.Scope().WouldSelectZone(m.Name()) {
+		if !ok || !r.Scope().SelectsZone(m.Name()) {
 			continue
 		}
 		if params.Internal != nil {
-			p.InternalRestricted = true
-			p.Internal = []string{}
+			allowed := make([]string, 0, len(params.Internal.Zones()))
 			for _, name := range params.Internal.Zones() {
-				p.Internal = append(p.Internal, string(name))
+				allowed = append(allowed, string(name))
+			}
+			if !p.InternalRestricted {
+				p.InternalRestricted = true
+				p.Internal = allowed
+			} else {
+				p.Internal = intersectStrings(p.Internal, allowed)
 			}
 		}
 		if params.External.Forbids() {
@@ -494,14 +503,27 @@ func zonePolicy(m rule.Zone, rules []rule.Rule) ZonePolicy {
 		if params.Stdlib.Forbids() {
 			p.Stdlib = string(rule.ImportForbid)
 		}
-		break
 	}
 	return p
 }
 
+func intersectStrings(existing, next []string) []string {
+	allowed := make(map[string]bool, len(next))
+	for _, s := range next {
+		allowed[s] = true
+	}
+	out := make([]string, 0, len(existing))
+	for _, s := range existing {
+		if allowed[s] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // appliesToScope decides whether one Rule binds a path and states the
 // reason in domain language.
-func appliesToScope(r rule.Rule, path string, owning []rule.ZoneName) (string, bool) {
+func appliesToScope(r rule.Rule, path string, owning []rule.ZoneName, zones []rule.Zone) (string, bool) {
 	switch params := r.Params().(type) {
 	case rule.ConsumesParams, rule.StructureParams, rule.NamingParams, rule.ContentParams, rule.ExtensionParams:
 		_ = params
@@ -527,6 +549,18 @@ func appliesToScope(r rule.Rule, path string, owning []rule.ZoneName) (string, b
 		if nameIn(owning, params.Zone) {
 			return fmt.Sprintf("Zone %q is protected by this Rule", params.Zone), true
 		}
+	case rule.IndependenceParams:
+		parts := strings.Split(path, "/")
+		for _, fg := range params.Folders {
+			n := len(strings.Split(fg.String(), "/"))
+			if len(parts) <= n {
+				continue
+			}
+			candidate := strings.Join(parts[:n], "/")
+			if fg.Match(candidate) && !zoneOwnsFolder(candidate, zones) {
+				return fmt.Sprintf("folder pattern %q enforces sibling independence", fg), true
+			}
+		}
 	case rule.AcyclicParams:
 		scope := params.Zones
 		if len(scope) == 0 {
@@ -546,7 +580,8 @@ func appliesToScope(r rule.Rule, path string, owning []rule.ZoneName) (string, b
 
 // appliesToZone decides whether one Rule binds a declared Zone
 // named directly in the scope.
-func appliesToZone(r rule.Rule, name rule.ZoneName) (string, bool) {
+func appliesToZone(r rule.Rule, m rule.Zone, zones []rule.Zone) (string, bool) {
+	name := m.Name()
 	switch params := r.Params().(type) {
 	case rule.ConsumesParams, rule.StructureParams, rule.NamingParams, rule.ContentParams, rule.ExtensionParams:
 		_ = params
@@ -561,6 +596,20 @@ func appliesToZone(r rule.Rule, name rule.ZoneName) (string, bool) {
 		if params.Zone == name {
 			return fmt.Sprintf("Zone %q is protected by this Rule", params.Zone), true
 		}
+	case rule.IndependenceParams:
+		for _, pg := range m.Paths() {
+			prefix := literalFolderPrefix(pg)
+			for _, fg := range params.Folders {
+				n := len(strings.Split(fg.String(), "/"))
+				if len(prefix) < n {
+					continue
+				}
+				candidate := strings.Join(prefix[:n], "/")
+				if fg.Match(candidate) && !zoneOwnsFolder(candidate, zones) {
+					return fmt.Sprintf("folder pattern %q enforces sibling independence on Zone %q", fg, name), true
+				}
+			}
+		}
 	case rule.AcyclicParams:
 		if len(params.Zones) == 0 {
 			return "every declared Zone is in the acyclic scope", true
@@ -570,6 +619,26 @@ func appliesToZone(r rule.Rule, name rule.ZoneName) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func zoneOwnsFolder(folder string, zones []rule.Zone) bool {
+	for _, z := range zones {
+		if z.Contains(folder) {
+			return true
+		}
+	}
+	return false
+}
+
+func literalFolderPrefix(g rule.Glob) []string {
+	var prefix []string
+	for _, seg := range strings.Split(g.String(), "/") {
+		if strings.ContainsAny(seg, "*?[") {
+			break
+		}
+		prefix = append(prefix, seg)
+	}
+	return prefix
 }
 
 func sharedZones(r rule.Rule, owning []rule.ZoneName) []rule.ZoneName {

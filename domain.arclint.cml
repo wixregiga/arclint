@@ -5,7 +5,7 @@ Domain arclint {
 }
 
 ContextMap {
-  contains agent, vocabulary, rule, adoption, conformance, distribution
+  contains agent, vocabulary, rule, adoption, conformance, distribution, baseline
   // @arclint description "rule reads the recorded language as vocabulary spells it: an Expansion resolves against the UbiquitousLanguage without redefining a term, so dependence flows rule -> vocabulary and never back."
   vocabulary [U]->[D,CF] rule
 
@@ -24,15 +24,15 @@ ContextMap {
   // @arclint description "adoption consumes the distribution model unchanged: an Installation keeps a VendoredPattern and resolves through PatternSources, so dependence flows adoption -> distribution and never back."
   distribution [U]->[D,CF] adoption
 
-  // @arclint description "conformance applies adoption's decisions as adoption records them: a Disablement stops a Rule's evaluation, an Exclusion removes subjects from what a Rule judges, and a Suppression keeps a finding reported without its gate effect, so dependence flows conformance -> adoption and never back."
-  adoption [U]->[D,CF] conformance
-
   // @arclint description "agent names Zones exactly as the ruleset declares them: context shows the Zones that own a path, and a change is covered once every Zone that owns it has been shown, so dependence flows agent -> rule and never back."
   rule [U]->[D,CF] agent
+
+  // @arclint description "Baseline hashes Violation identities and evaluates Assessments without judging architectural truth."
+  conformance [U]->[D,CF] baseline
 }
 
 BoundedContext agent {
-  domainVisionStatement = "The language of agents using ArcLint and the order a coding agent follows when it works in a project. It obtains ArcLint context for the paths it will change, records a new or changed meaning in the domain recording before implementing it, implements, and runs the project's check before it finishes. Guidance names a step the observed work skipped and the next action to take. Guidance advises the agent and its user; it never blocks their work. The instructions ArcLint gives an agent (the domain-librarian skill, the AGENTS.md workflow block and the hooks' text) are the same whatever format the domain recording is written in: the agent learns which file it is from arclint context and arclint domain, and records through arclint domain define and arclint domain remove, so ArcLint writes the format. The AGENTS.md block also carries a snapshot of the Rules and the recorded domain, and the project's check reports the block when that snapshot is stale."
+  domainVisionStatement = "Order of a coding agent workflow in a project: obtain context for changed paths, record domain changes first, implement, and verify before finishing. Guidance names skipped steps and advises without blocking. Instructions match YAML and CML formats, while AGENTS.md snapshots rules and recorded domain and flags stale snapshots during checks."
   "Compares an Activity with the session's Progress and returns the Guidance the Activity calls for, together with the Progress that includes it. A session receives each reminder once, so repeated actions do not repeat it."
   Service WorkflowGuide {
     void Advise();
@@ -64,7 +64,7 @@ BoundedContext agent {
 BoundedContext vocabulary {
   domainVisionStatement = "The project's recorded Ubiquitous Language and the MetaModel it is checked against. A project writes one DomainRecording in YAML or CML. Authors consult and refine the language while describing features. Feature drafts carry prose and deliberate term references without becoming another domain recording. Rule expansion reads the language; conformance judges code against it."
   Module vocabulary {
-    "The file a project writes its Ubiquitous Language down in: the file's path from the directory that holds the ruleset, and the format the file is written in. The ruleset may name the file under domain.file; when it names none, the DomainRecording is the first of domain.arclint.yaml, domain.arclint.yml and domain.arclint.cml that exists, YAML first because YAML is the preferred format, and domain.arclint.yaml when none does. A default-named file that is not the DomainRecording is ignored. When discovery chose, the files it passed over are reported; a file the ruleset names is the project's own choice, and nothing is reported about the files beside it. A DomainRecording may hold more than the language, as a CML model does, and what it holds beyond the language is left as it is. Every command, hook, finding and report that names the project's domain file names its DomainRecording."
+    "The repository Ubiquitous Language file and format: domain.file when configured, else the first existing of domain.arclint.yaml, domain.arclint.yml, or domain.arclint.cml. Unselected defaults are warned as ignored; YAML or CML comments and extra model elements are preserved cleanly."
     ValueObject DomainRecording {
       "A DomainRecording is written in the format its file's extension names, YAML for .yaml or .yml and CML for .cml, so a file whose extension names neither is never a DomainRecording."
       def void ensureFormatNamedByExtension();
@@ -93,39 +93,30 @@ BoundedContext vocabulary {
 
 BoundedContext rule {
   domainVisionStatement = "The rule bounded context: the Rule aggregate's home, holding everything a Rule is made of and everything it names. The ruleset is rules.arclint.yaml; it may name the project's domain file under domain.file."
+  "Checks ruleset-level invariants across assembled Rules, including unique qualified RuleIDs across local, built-in, and pattern-distributed Rules."
+  Service RulesetCheck {
+    void ValidateRuleset();
+    "Two Rules with the same qualified RuleID cannot both exist in one repository; a repository Rule spelled with the RuleID of a Rule an extended Pattern distributes is rejected at load."
+    void assertUniqueQualifiedId() hint = "arclint.on=ValidateRuleset,arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID";
+  }
+
   Aggregate Rule {
-    "One enforceable architecture constraint configured in rules.arclint.yaml. A Rule keeps its RuleID while everything human-facing about it can be renamed. Aggregate evidence, from the rules.arclint.yaml header: \"Rule is the sole aggregate\". A Rule's identity, its Rationale, its Scope, and its Severity change together in one edit of rules.arclint.yaml."
+    "Enforceable architecture constraint configured in rules.arclint.yaml. Keeps its RuleID while rationale, scope, or severity change together. Aggregate evidence from rules.arclint.yaml header: Rule is the sole aggregate."
     Entity Rule {
       aggregateRoot
       RuleID id key
       "A Rule's Constraint must accept its Scope."
       def void ensureConstraintAcceptsScope();
       "A Rule may carry an Expansion only as a structure Rule, and its parameters must be exactly the Expansion's resolution against the recorded language. When nothing is recorded the parameters are empty and the generated proposition says so."
-      def void ensureExpansionOnlyAsStructure();
+      def void ensureExpansionOnlyAsStructure() hint = "arclint.verified_by=internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods";
       "A Rule carries exactly one Constraint; a Rule written with two constraint keys, or with none and no Override target, is rejected at load."
-      def void ensureExactlyOneConstraint();
-      "Two Rules with the same qualified RuleID cannot both exist in one repository; a repository Rule spelled with the RuleID of a Rule an extended Pattern distributes is rejected at load."
-      def void ensureUniqueQualifiedId();
-      "A Zone in a repository ruleset has at least one path; a Zone written with no paths is legal only in a Pattern file, where a Binding supplies them later."
-      def void ensureZoneHasAPath();
-      "A Pattern lists its Zones without paths, and every Rule the Pattern distributes names only Zones the Pattern lists."
-      def void ensurePatternListsZonesWithoutPaths();
+      def void ensureExactlyOneConstraint() hint = "arclint.verified_by=internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods";
       Repository RuleRepository
-    }
-
-    "A named group of repository paths an architecture speaks about, identified by its ZoneName. A repository Zone owns paths and may affiliate with one bounded context; a Pattern Zone carries only a description and suggested paths."
-    Entity Zone {
-      ZoneName id key
-    }
-
-    "A named, namespaced collection of Rules and Zones published for other repositories to extend, with a documentation link and the Languages it covers. A Pattern carries no repository policy: the runtime a repository targets, what it scans, what it extends and where it records its domain stay the adopting repository's own choices. A Pattern keeps its namespace and name across versions; a repository always extends one exact version through a PatternReference. Every Rule a Pattern distributes carries the Pattern's namespace in its RuleID. Recorded inside the Rule aggregate because rules.arclint.yaml makes Rule the sole aggregate and Pattern lives in its home."
-    Entity Pattern {
-      PatternReference id key
     }
   }
 
   Module rule {
-    "The stable identity of a Rule, spelled explicitly in rules.arclint.yaml. A repository Rule's RuleID is local; a Rule a Pattern distributes is qualified by that Pattern's namespace/name, spelled namespace/name:local, so two Patterns may distribute the same local identity and both apply under distinct RuleIDs. Every record arclint keeps about a Rule over time keys on it, so it outlives renames of anything else about the Rule, and it never carries a version."
+    "Stable identity of a Rule spelled in rules.arclint.yaml. Repository rules use a local name; pattern rules qualify by namespace/name:local without version so records outlive renames of other fields."
     ValueObject RuleID {
       "A distributed Rule's RuleID is qualified by the full namespace/name of its Pattern, never by the namespace alone, so Patterns that share a namespace may distribute the same local identity without colliding."
       def void ensureQualifiedByFullPatternName();
@@ -137,7 +128,7 @@ BoundedContext rule {
     "The author's explanation of why a Rule's Constraint is needed. It is optional: a Rule with no supplied explanation has no Rationale. An Expansion changes the resolved Constraint, never the author's Rationale. The explanation is never generated from the Constraint."
     ValueObject Rationale
 
-    "The one checkable proposition a Rule carries, written in rules.arclint.yaml as exactly one constraint key with its parameters: imports, structure, naming, invariants, layers, imported_by, independent, acyclic, content, or uses. The key alone decides how the Rule is evaluated; a Rule never carries two."
+    "The one checkable proposition a Rule carries in rules.arclint.yaml: imports, structure, naming, layers, imported_by, independent, acyclic, content, or uses. The single constraint key decides evaluation; no Rule carries two."
     ValueObject Constraint
 
     "Which code a Rule applies to: the repository or selected Zones, optionally narrowed by file paths, with Exclusions removing selected code from evaluation. A Scope is carried by its Rule and has no independent identity."
@@ -155,7 +146,7 @@ BoundedContext rule {
     "The exact spelling namespace/name@version by which a repository extends one published version of a Pattern. A Rule a Pattern distributes carries the PatternReference as its provenance, and two references with the same spelling resolve to the same Pattern version."
     ValueObject PatternReference
 
-    "How a structure Rule's globs derive from one recorded vocabulary collection: an ExpansionSource plus authored globs whose {name:<case>} placeholders resolve once per recorded term. It is pure substitution, with no predicates, filters, or joins. Logic beyond substitution belongs in an extension. The Rule stays the sole aggregate: an expanded Rule is one Rule stating one universally quantified proposition."
+    "Pure substitution deriving structure globs per item of an ExpansionSource via {name:<case>} placeholders. Logic beyond substitution belongs in an extension; the expanded Rule remains one universally quantified aggregate Rule."
     ValueObject Expansion {
       "An Expansion must name a published ExpansionSource, declare at least one require or forbid glob, and use braces only as {name:<case>} placeholders with a published TermCase. Anything else is rejected at construction, never loaded."
       def void ensureWellFormed();
@@ -164,7 +155,7 @@ BoundedContext rule {
     "The recorded collection an Expansion derives from, one of the closed set domain.aggregates, domain.entities, domain.value_objects, domain.events, domain.contexts, domain.invariants, domain.assertions, domain.specifications. A new source is a deliberate design act, never a syntax feature."
     ValueObject ExpansionSource
 
-    "One published rendering of a recorded term as a path or identifier segment: flatcase, snake_case, kebab-case, camelCase, or PascalCase. One producing implementation serves both surfaces, the rules.arclint.yaml {name:<case>} placeholders and the extension SDK's ctx.caseTerm, so whatever the ruleset grammar expresses an extension can see. A CaseSpec checks names; a TermCase produces them."
+    "Published identifier or path casing: flatcase, snake_case, kebab-case, camelCase, or PascalCase. One shared implementation powers rules.arclint.yaml placeholders and extension SDK caseTerm, while CaseSpec checks existing filenames."
     ValueObject TermCase {
       "A TermCase never renders an empty segment: a term without letters or digits is rejected at resolution."
       def void ensureNeverEmptySegment();
@@ -173,16 +164,16 @@ BoundedContext rule {
     "The finite case vocabulary a naming Rule matches file stems against in rules.arclint.yaml: kebab-case, snake_case, camelCase, PascalCase, or a regex, combined as alternatives."
     ValueObject CaseSpec
 
-    "The project's domain file as the ruleset knows it: the DomainRecording rules.arclint.yaml names under domain.file, that init writes there, or that a translation moves the language into. A path a person writes becomes the project's DomainRecording only as a DomainFile, because only the ruleset says which file holds the project's language. A default-named file that discovery finds is held to the same rule, so no command ever reads or writes the ruleset as a language."
+    "The repository domain file chosen by rules.arclint.yaml or default YAML/CML discovery, ensuring commands never mistake rules.arclint.yaml for the domain language."
     ValueObject DomainFile {
       "A project's domain file is never rules.arclint.yaml, not even through a link."
       def void ensureNeverTheRuleset();
     }
 
-    "How strongly a Rule's enforcement decides its Constraint: exact, partial, heuristic, or advisory. Assurance is independent from Severity. It speaks for the Constraint as written, never for the Rationale. A content Rule is exact for its pattern: a line the pattern matches is found, and nothing checks that the pattern covers what the Rationale explains. So wherever a content Rule's Assurance is shown, it reads exact for its pattern, with its rationale not checked."
+    "Evidence strength deciding a Constraint: exact, partial, heuristic, or advisory, independent of Severity. Content rules judge only their configured pattern at exact pattern depth without proving the authored Rationale."
     ValueObject Assurance
 
-    "One fixture scenario for one Rule, kept under .arclint/tests: fixture files and the complete result the Rule must produce on them. A RuleTest whose expected result holds at least one violation is a failing case; it shows a bad example the Rule catches. Since a content Rule's check decides only its pattern, every enabled content Rule needs at least one failing case drawn from its Rationale, and arclint rules test names each one that has none."
+    "Offline fixture scenario under .arclint/tests verifying one Rule against minimal sample files and expected results. Enabled content Rules require at least one failing violation case drawn from Rationale."
     ValueObject RuleTest
 
     "How long one Extension Rule's check may run before it stops and the Rule is reported as not evaluated. The Rule or an Override sets it; otherwise the 5-second default applies, as it always does to registration."
@@ -196,27 +187,38 @@ BoundedContext rule {
       "A Project always has a name."
       def void ensureNamed() hint = "arclint.verified_by=internal/domain/rule/project_test.go:TestProjectIsNeverNameless";
     }
-  }
-  // @arclint question "pattern-holds-rules" "In code a Pattern carries the Rules it distributes, which reads like a boundary of its own, while rules.arclint.yaml keeps Rule the sole aggregate and forbids a pattern home. Is Pattern a member of the Rule aggregate, as recorded here, or an aggregate whose members are Rules?"
-}
 
-BoundedContext adoption {
-  domainVisionStatement = "How one repository takes on Rules a Pattern distributes: binding the Pattern's Zones to paths and deciding, per Rule, what to disable, exclude, or suppress."
-  Module adoption {
-    "The paths an adopting repository gives to one Zone of a Pattern it extends, spelled under bind as one glob or a list of globs. A Binding is the only place a Pattern Zone's paths live; the Pattern's Rules never change when the folders do."
-    ValueObject Binding {
-      "A Binding names a Zone the extended Pattern lists and gives it at least one path; a Binding for a Zone the Pattern does not list is rejected at load."
-      def void ensureNamesAListedZone();
-      "Every Zone an extended Pattern lists has a Binding before the Pattern's Rules evaluate; a Zone left unbound is rejected at load."
-      def void ensureEveryZoneBound();
+    "Normalized evidence class required by Enforcement: file_tree, imports, declarations, calls, resolved_calls, or field_types."
+    ValueObject Fact
+
+    "Declared language coverage, required Facts, evidence method, Assurance, and limitations of a Rule."
+    ValueObject Enforcement {
+      "Enforcement requires non-empty facts, evidence, and assurance; resolved_calls requires calls and field_types requires declarations."
+      def void ensureFactDependencyClosure() hint = "arclint.verified_by=internal/domain/rule/builtin_test.go:TestBuiltInEnforcementFollowsTheInvariantsFacts";
     }
 
-    "One adopting repository's decision on a distributed or built-in Rule, keyed by its RuleID. It is not a second Rule: it only disables the Rule, changes its Severity or TimeLimit, excludes subjects, or suppresses findings."
-    ValueObject Override {
-      "An Override names a distributed or built-in Rule; an Override whose RuleID matches neither is rejected at load."
-      def void ensureNamesADistributedRule();
-      "An Override carries no Constraint and no Rationale; adding either is rejected at load with the advice to add a new local Rule under a new RuleID."
-      def void ensureCarriesNoAssertion();
+    "Validated repository-relative path matcher supporting segment wildcards and subtree prefixes while forbidding brace alternation."
+    ValueObject Glob {
+      "Glob rejects empty segments and brace alternation instead of silently matching nothing."
+      def void ensureNoEmptySegmentsOrBraces() hint = "arclint.verified_by=internal/domain/rule/glob_test.go:TestGlobConstructionRejectsInvalid";
+    }
+
+    "Evaluated target identified either as one repository-relative file or one declared Zone."
+    ValueObject Subject {
+      "Every Subject identifies either one repository-relative file or one declared Zone."
+      def void ensureIdentifiesFileOrZone() hint = "arclint.verified_by=internal/domain/rule/builtin_test.go:TestContextSubject";
+    }
+
+    "A named group of repository paths an architecture speaks about, identified by its ZoneName. A repository Zone owns paths and may affiliate with one bounded context; a Pattern Zone carries only a description and suggested paths."
+    ValueObject Zone {
+      "A Zone in a repository ruleset has at least one path; a Zone written with no paths is legal only in a Pattern file, where a Binding supplies them later."
+      def void ensureZoneHasAPath() hint = "arclint.verified_by=internal/domain/rule/rule_test.go:TestZoneRequiresAtLeastOnePath";
+    }
+
+    "Named namespaced bundle of Rules, Zones, and Extensions published for repositories to extend at an exact PatternReference version. Distributed Rules qualify their RuleID by the Pattern name; repository runtime, scan, and domain choices stay local."
+    ValueObject Pattern {
+      "A Pattern lists its Zones without paths, and every Rule the Pattern distributes names only Zones the Pattern lists."
+      def void ensurePatternListsZonesWithoutPaths() hint = "arclint.verified_by=internal/domain/rule/rule_test.go:TestPatternRejectsMalformedSpecs";
     }
 
     "The decision to stop evaluating one Rule for the repository, with a reason. The Rule and its provenance stay inspectable and the reason is reported wherever the Rule is listed."
@@ -236,8 +238,29 @@ BoundedContext adoption {
       "A Suppression names at least one path and carries a reason; a Suppression without either is rejected at load."
       def void ensureNamesAPathWithAReason();
     }
+  }
+}
 
-    "The decision to extend one Pattern, recorded in rules.arclint.yaml as one extends entry that names the PatternReference and carries a Binding for every Zone the Pattern lists, drafted from the paths the Pattern suggests. Installing a Pattern the binary does not embed keeps a VendoredPattern first, so the repository resolves the PatternReference offline."
+BoundedContext adoption {
+  domainVisionStatement = "How one repository takes on Rules a Pattern distributes: binding the Pattern's Zones to paths and deciding, per Rule, what to disable, exclude, or suppress."
+  Module adoption {
+    "Maps each Pattern Zone under bind to one or more repository globs, keeping Pattern Rules decoupled from repository folder layouts."
+    ValueObject Binding {
+      "A Binding names a Zone the extended Pattern lists and gives it at least one path; a Binding for a Zone the Pattern does not list is rejected at load."
+      def void ensureNamesAListedZone();
+      "Every Zone an extended Pattern lists has a Binding before the Pattern's Rules evaluate; a Zone left unbound is rejected at load."
+      def void ensureEveryZoneBound();
+    }
+
+    "One adopting repository's decision on a distributed or built-in Rule, keyed by its RuleID. It is not a second Rule: it only disables the Rule, changes its Severity or TimeLimit, excludes subjects, or suppresses findings."
+    ValueObject Override {
+      "An Override names a distributed or built-in Rule; an Override whose RuleID matches neither is rejected at load."
+      def void ensureNamesADistributedRule();
+      "An Override carries no Constraint and no Rationale; adding either is rejected at load with the advice to add a new local Rule under a new RuleID."
+      def void ensureCarriesNoAssertion();
+    }
+
+    "Adopts a Pattern in rules.arclint.yaml with its PatternReference and Zone Bindings, keeping a local VendoredPattern offline when not embedded in the binary."
     ValueObject Installation {
       "An Installation of a Pattern whose namespace and name the repository already extends replaces the extended version and keeps every Binding; it never records a second extends entry for one namespace and name."
       def void ensureOneExtendsPerPattern();
@@ -270,7 +293,7 @@ BoundedContext conformance {
       def void ensureQualifiedPathIsADependency() hint = "arclint.verified_by=internal/infrastructure/language/rust/rust_test.go:TestQualifiedPathRetainedAsDependency";
     }
 
-    "The collected information supplied to a consumer, with one meaning regardless of how a Rule is evaluated. For a Rule, the available information is determined by its required fact classes, Scope, Exclusions, and the evidence its Constraint needs. Selected subjects and evidence locations are distinct: an incoming dependency may originate outside the selected code without granting access to that file. Facts have no independent identity; equal supplied information and access are interchangeable. Repository inspection requests its own fact classes without inventing a Rule; its information uses the same observation and dependency meanings."
+    "Uniform observation projection scoped to a Rule required fact classes, Scope, Exclusions, and Constraint evidence. Incident dependency paths remain visible as evidence without exposing excluded file contents."
     ValueObject Facts {
       "Facts contains only evidence present in the supplied observations, never inferred runtime relationships."
       def void ensureObservedEvidenceOnly();
@@ -282,7 +305,7 @@ BoundedContext conformance {
       def void ensureOnlyRequiredFacts();
       "Facts supplied to a Rule exposes content and declarations only for files selected by its Scope after file Exclusions."
       def void ensureScopeBoundsFileAccess();
-      "Facts supplies dependency evidence according to the Rule's Constraint, retaining incoming and outgoing evidence when the Constraint needs it. Excluding a file from evaluation does not erase the existence of its Folder as dependency evidence. An unsupported evidence query is not an observed empty result."
+      "Facts supplies incoming or outgoing dependency evidence requested by the Constraint without letting file Exclusions hide folder identity or equating unsupported queries with empty results."
       def void ensureEvidenceFollowsTheConstraint();
       "Facts never grants file access merely because a DependencyImport references that file."
       def void ensureImportsGrantNoAccess();
@@ -296,7 +319,7 @@ BoundedContext conformance {
       def void ensureInlineTestsOnlyForTheirCheck() hint = "arclint.verified_by=internal/domain/conformance/check_verifying_tests_test.go:TestRustInlineTestsIsolatedToVerifyingCheck";
     }
 
-    "One suspected breach of a Rule, anchored at a file and line and carrying the PatternReference of the Pattern that distributed the Rule when one did. It has no lifecycle: every assessment derives its Violations fresh, and two Violations with the same values are the same finding."
+    "One suspected breach of a Rule at a file and line, carrying optional Pattern provenance and computed fresh at each assessment without independent identity."
     ValueObject Violation
 
     "Why an Extension Rule was not evaluated: its Extension ran past its TimeLimit, or its code failed. It names its source, phase, the TimeLimit in force, how long it ran, the file last read when known, and any error raised."
@@ -328,13 +351,50 @@ BoundedContext conformance {
       "An UndeterminedUse always states why resolution cannot confirm whether its reference reaches a recorded term."
       def void ensureStatesItsReason();
     }
+
+    "Honest conclusion of one Rule evaluation: conforms, violates, suspected_violation, undetermined, unsupported, not_applicable, or failed."
+    ValueObject Outcome {
+      "Outcome accepts only the seven defined evaluation states and rejects unknown spellings."
+      def void ensureClosedSevenOutcomes() hint = "arclint.verified_by=internal/domain/conformance/outcome_test.go:TestParseOutcome";
+    }
+
+    "Result of checking one Rule on one Subject, carrying its Outcome, Enforcement, and Violations."
+    ValueObject Evaluation {
+      "Partial or exact evidence proves violates, heuristic evidence produces suspected_violation, and only exact assurance justifies conforms."
+      def void ensureEvidenceStrengthMapsOutcome() hint = "arclint.verified_by=internal/domain/conformance/check_test.go:TestConformanceCheckScenario";
+      "When reference resolution cannot confirm conformance, a findingless evaluation concludes undetermined instead of conforms."
+      def void ensureUnresolvedReferencesPreventConforms() hint = "arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution";
+    }
+
+    "Complete repository check result aggregating all Evaluations, operational and coverage Diagnostics, and applied rules."
+    ValueObject Assessment {
+      "An incomplete Assessment records stopped rules in diagnostics and rejects results for unevaluated rules."
+      def void ensureStoppedRuleNeverCarriesEvaluation() hint = "arclint.verified_by=internal/domain/conformance/extension_failure_test.go:TestAssessmentRejectsAStoppedRuleWithAResult";
+    }
+
+    "User-visible operational, coverage, violation, or stopped-rule note produced while loading or evaluating conformance."
+    ValueObject Diagnostic {
+      "Each Diagnostic carries its kind-specific anchor, message, severity, or failure detail and never defaults silently."
+      def void ensureKindRequiresMatchingFields() hint = "arclint.verified_by=internal/domain/conformance/extension_failure_test.go:TestAssessmentRejectsAStoppedRuleWithAResult";
+    }
+
+    "Validated snapshot of scanned production files, isolated named tests, imports, declarations, calls, and resolved references."
+    ValueObject Observations {
+      "Observations allows only ten declaration kinds and rejects invalid abstract or generic modifiers."
+      def void ensureClosedDeclarationKinds() hint = "arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution";
+      "Test files read for verifying checks never overlap production files and strip calls and field types."
+      def void ensureIsolatedNamedTests() hint = "arclint.verified_by=internal/domain/conformance/observation_content_test.go:TestObservationsWithContent";
+    }
+
+    "Declaration file and line carrying a recorded domain contract in code."
+    ValueObject Carrier
   }
 }
 
 BoundedContext distribution {
   domainVisionStatement = "Moving published Patterns between repositories without changing them: what a Registry publishes, what a repository vendors, and how a version proves it is the one that was published."
   Module distribution {
-    "Every Pattern the resolving PatternSources carry, one entry per PatternReference in source order, with the agreeing copies of one reference kept beside the first. A listing reads the Catalog to say where a Pattern resolves from and what the repository carries of it; a check resolves the PatternReferences it extends through the Catalog."
+    "Ordered collection of Patterns available across embedded, vendored, and Registry PatternSources, keeping agreeing copies beside each reference for lookup and extension resolution."
     ValueObject Catalog
 
     "The sha256 content hash, spelled sha256:<hex>, that identifies the exact bytes of one PatternFile, or of a whole Pattern through the sorted list of its PatternFile paths and their Digests. Two copies of one published version share one Digest."
@@ -343,7 +403,7 @@ BoundedContext distribution {
       def void ensureDeterministic();
     }
 
-    "A Registry's complete listing of the Pattern versions it publishes, one entry per PatternReference carrying the version's Digest and documentation, ordered by namespace, name, then version. The Index is read before any Manifest or PatternFile, so a Registry is listed and a Selection resolved without fetching a Pattern."
+    "Complete Registry listing of published Pattern versions, Digests, and docs ordered by namespace, name, and version so commands resolve selections before fetching files."
     ValueObject Index {
       "An Index lists one PatternReference at most once; a listing that repeats a reference is rejected at construction, because a published version is immutable."
       def void ensureOneEntryPerReference();
@@ -360,7 +420,7 @@ BoundedContext distribution {
     "One file a Pattern ships: a forward-slash path relative to the Pattern's own directory and the file's bytes. The pattern.yaml file is always one of them, and every Extension the Pattern distributes lives under extensions/."
     ValueObject PatternFile
 
-    "One place arclint resolves a PatternReference from: the Patterns embedded in the binary, the Patterns kept under .arclint/patterns in the repository, or a Registry. A check resolves through the first two only; a Registry is read when a command asks to vendor or install a Pattern."
+    "Where arclint resolves a PatternReference: embedded binary Patterns, local .arclint/patterns, or a Registry during install and vendor commands, whereas checks read offline sources only."
     ValueObject PatternSource {
       "Two PatternSources that carry one PatternReference must agree on its Digest; a disagreement is rejected at load, because a published version is immutable."
       def void ensureSourcesAgreeOnADigest();
@@ -382,6 +442,31 @@ BoundedContext distribution {
     ValueObject VendoredPattern {
       "A VendoredPattern whose PatternFiles no longer match its Manifest is rejected at load, never used silently."
       def void ensureMatchesItsManifest();
+    }
+  }
+}
+
+BoundedContext baseline {
+  domainVisionStatement = "Immutable point-in-time snapshot distinguishing previously adopted rule findings from newly introduced violations."
+  Module baseline {
+    "One captured Baseline of applied Rule identities and active Entry fingerprints."
+    ValueObject Snapshot {
+      "Capturing a Snapshot refuses an incomplete Assessment and names every rule that did not evaluate."
+      def void ensureCompleteAssessmentRequired() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestNotEvaluatedRuleKeepsItsBaseline";
+      "Applying a Snapshot treats findings of unevaluated rules as unknown rather than reporting them stale."
+      def void ensureUnevaluatedRulesNeverStale() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestNotEvaluatedRuleKeepsItsBaseline";
+      "A Snapshot rejects duplicate entry fingerprints so captured match counts never collide."
+      def void ensureUniqueFingerprints() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestAmbiguousIdentitiesRejected";
+      "Refreshing a Snapshot drops resolved findings and reduces counts without adopting newly introduced violations."
+      def void ensureRefreshNeverAddsFindings() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestSnapshotPruneNeverAddsNewFindings";
+    }
+
+    "Stable line-independent fingerprint and match count for one captured Violation."
+    ValueObject Entry {
+      "Entry hashes qualified rule identity, subject identity, and message independent of line numbers."
+      def void ensureLineIndependentFingerprint() hint = "arclint.verified_by=internal/domain/conformance/check_test.go:TestFingerprintIsLineIndependent";
+      "Every Entry requires complete identity fields and a positive match count."
+      def void ensurePositiveCount() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestCaptureAndApply";
     }
   }
 }

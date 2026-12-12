@@ -25,6 +25,8 @@ type FileInfo struct {
 // ctx.imports(path) and ctx.facts(path).imports, for every active language target.
 type ImportInfo struct {
 	Path string `json:"path"`
+	// Name carries an alias, dot (.), or blank (_) specifier name in Go imports, else "".
+	Name string `json:"name"`
 	Line int    `json:"line"`
 	// Class is stdlib | internal | external | unknown | cgo.
 	Class string `json:"class"`

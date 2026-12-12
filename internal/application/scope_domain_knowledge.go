@@ -104,15 +104,6 @@ func (s domainScope) containsSource(source string) bool {
 	return s.contains(path)
 }
 
-func zoneNamesContext(zone rule.ZoneName, context string) bool {
-	want, err := rule.CaseTerm(context, "flatcase")
-	if err != nil {
-		return false
-	}
-	got, err := rule.CaseTerm(string(zone), "flatcase")
-	return err == nil && got == want
-}
-
 // namesContext reports whether a selected Zone is named for the
 // context: both names rendered to flatcase agree, and any explicit
 // context affiliation on the Zone agrees with name.

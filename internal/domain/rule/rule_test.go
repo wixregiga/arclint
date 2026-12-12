@@ -296,23 +296,6 @@ func mustPatternZone(t *testing.T, name, description string, paths ...string) ru
 	return m
 }
 
-func mustBinding(t *testing.T, name string, paths ...string) rule.Binding {
-	t.Helper()
-	n, err := rule.NewZoneName(name)
-	if err != nil {
-		t.Fatalf("NewZoneName(%q): %v", name, err)
-	}
-	globs, err := rule.NewGlobs(paths)
-	if err != nil {
-		t.Fatalf("NewGlobs(%v): %v", paths, err)
-	}
-	b, err := rule.NewBinding(n, globs)
-	if err != nil {
-		t.Fatalf("NewBinding(%q): %v", name, err)
-	}
-	return b
-}
-
 func validPatternSpec(t *testing.T) rule.PatternSpec {
 	t.Helper()
 	r, err := rule.New(validConsumesSpec(t))
@@ -351,7 +334,7 @@ func TestPatternReferenceParsing(t *testing.T) {
 	}
 }
 
-func TestPatternZoneAndBinding(t *testing.T) {
+func TestPatternZone(t *testing.T) {
 	m := mustPatternZone(t, "domain", "  The model.  ", "internal/domain/**")
 	if m.Name().String() != "domain" || m.Description() != "The model." {
 		t.Errorf("zone = %+v", m)
@@ -372,16 +355,6 @@ func TestPatternZoneAndBinding(t *testing.T) {
 	}
 	if _, err := rule.NewPatternZone("domain", "desc", []rule.Glob{{}}); err == nil {
 		t.Errorf("an unconstructed suggested path must be rejected")
-	}
-	b := mustBinding(t, "domain", "src/domain/**", "lib/domain/**")
-	if b.Zone().String() != "domain" || len(b.Paths()) != 2 {
-		t.Errorf("binding = %+v", b)
-	}
-	if _, err := rule.NewBinding("domain", nil); err == nil {
-		t.Errorf("a binding without paths must be rejected")
-	}
-	if _, err := rule.NewBinding("domain", []rule.Glob{{}}); err == nil {
-		t.Errorf("an unconstructed bound path must be rejected")
 	}
 }
 
@@ -450,42 +423,6 @@ func TestPatternRejectsMalformedSpecs(t *testing.T) {
 		if _, err := rule.NewPattern(spec); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
-	}
-}
-
-func TestPatternBind(t *testing.T) {
-	spec := validPatternSpec(t)
-	spec.Zones = append(spec.Zones, mustPatternZone(t, "application", "Use cases."))
-	p, err := rule.NewPattern(spec)
-	if err != nil {
-		t.Fatalf("NewPattern: %v", err)
-	}
-	bound, err := p.Bind([]rule.Binding{
-		mustBinding(t, "application", "internal/application/**"),
-		mustBinding(t, "domain", "internal/domain/**", "pkg/model/**"),
-	})
-	if err != nil {
-		t.Fatalf("Bind: %v", err)
-	}
-	if len(bound) != 2 || bound[0].Name().String() != "domain" || bound[1].Name().String() != "application" {
-		t.Fatalf("Bind must follow the pattern's declared order; got %+v", bound)
-	}
-	if bound[0].Description() != "The model." || len(bound[0].Paths()) != 2 || !bound[0].Contains("pkg/model/x.go") {
-		t.Errorf("bound domain = %+v", bound[0])
-	}
-	if _, err := p.Bind([]rule.Binding{mustBinding(t, "domain", "internal/domain/**")}); err == nil ||
-		!strings.Contains(err.Error(), "unbound zones application") {
-		t.Errorf("unbound zone: got %v", err)
-	}
-	if _, err := p.Bind([]rule.Binding{
-		mustBinding(t, "domain", "a/**"), mustBinding(t, "application", "b/**"), mustBinding(t, "shared", "c/**"),
-	}); err == nil || !strings.Contains(err.Error(), "does not list: shared") {
-		t.Errorf("unknown binding: got %v", err)
-	}
-	if _, err := p.Bind([]rule.Binding{
-		mustBinding(t, "domain", "a/**"), mustBinding(t, "domain", "b/**"), mustBinding(t, "application", "c/**"),
-	}); err == nil || !strings.Contains(err.Error(), "bound twice") {
-		t.Errorf("double binding: got %v", err)
 	}
 }
 
@@ -813,5 +750,25 @@ func TestZoneContextAffiliationAndValidation(t *testing.T) {
 		t.Fatal(err)
 	} else if err := contra.ValidateContext(lang); err == nil || !strings.Contains(err.Error(), "spells bounded context") {
 		t.Errorf("flatcase contradiction = %v", err)
+	}
+}
+
+func TestZoneRequiresAtLeastOnePath(t *testing.T) {
+	if _, err := rule.NewZone("domain", "domain code", nil); err == nil {
+		t.Fatal("Zone without paths accepted")
+	}
+	if _, err := rule.NewZone("domain", "domain code", []rule.Glob{{}}); err == nil {
+		t.Fatal("Zone with zero glob accepted")
+	}
+	glob, err := rule.NewGlob("internal/domain/**")
+	if err != nil {
+		t.Fatalf("NewGlob: %v", err)
+	}
+	z, err := rule.NewZone("domain", "domain code", []rule.Glob{glob})
+	if err != nil {
+		t.Fatalf("valid NewZone: %v", err)
+	}
+	if len(z.Paths()) != 1 {
+		t.Fatalf("Zone paths = %d, want 1", len(z.Paths()))
 	}
 }

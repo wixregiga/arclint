@@ -156,22 +156,19 @@ func stoppedByExtension(ds []Diagnostic) bool {
 // rejects references to undeclared Zones: a Rule bound to nothing
 // must fail loudly, never evaluate vacuously.
 func validRules(rules []rule.Rule, mem membership) ([]rule.Rule, error) {
-	seen := map[string]bool{}
 	out := append([]rule.Rule(nil), rules...)
 	for _, r := range out {
 		if err := r.Validate(); err != nil {
 			return nil, fmt.Errorf("conformance: %w", err)
 		}
-		q := r.ID().Qualified()
-		if seen[q] {
-			return nil, fmt.Errorf("conformance: duplicate rule id %q", q)
-		}
-		seen[q] = true
 		for _, m := range r.ReferencedZones() {
 			if !mem.declared[m] {
 				return nil, fmt.Errorf("conformance: rule %s references undeclared zone %q", r.ID(), m)
 			}
 		}
+	}
+	if err := (rule.RulesetCheck{}).ValidateRuleset(out); err != nil {
+		return nil, fmt.Errorf("conformance: %w", err)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].ID().Qualified() < out[j].ID().Qualified()

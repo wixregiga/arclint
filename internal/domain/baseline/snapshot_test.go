@@ -210,3 +210,118 @@ func TestNotEvaluatedRuleKeepsItsBaseline(t *testing.T) {
 		t.Errorf("Capture over a Rule not evaluated = %v, want a refusal naming m/spin", err)
 	}
 }
+
+func TestSnapshotPruneNeverAddsNewFindings(t *testing.T) {
+	before := assess(t, "m/BadOne.go", "m/BadKeep.go")
+	snapshot, err := baseline.Capture(before, "rev-1")
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	after := assess(t, "m/good_one.go", "m/BadKeep.go", "m/NewBad.go")
+	pruned, stale, err := snapshot.Prune(after)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if pruned.Identity() != "rev-1" {
+		t.Errorf("Identity = %q, want rev-1", pruned.Identity())
+	}
+	if len(stale) != 1 || stale[0].Subject() != "m/BadOne.go" {
+		t.Errorf("stale = %+v, want m/BadOne.go", stale)
+	}
+	entries := pruned.Entries()
+	if len(entries) != 1 || entries[0].Subject() != "m/BadKeep.go" {
+		t.Errorf("pruned entries = %+v, want only m/BadKeep.go", entries)
+	}
+}
+
+func TestSnapshotPruneReducesCountAndDropsResolved(t *testing.T) {
+	dup, err := baseline.NewEntry("t/p:m/snake", "m/BadKeep.go", "file name \"BadKeep.go\" violates naming rule snake_case", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := baseline.New([]string{"t/p:m/snake"}, []baseline.Entry{dup}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := assess(t, "m/BadKeep.go")
+	pruned, stale, err := snapshot.Prune(after)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(stale) != 1 || stale[0].Count() != 2 {
+		t.Errorf("stale = %+v, want count 2 dropped", stale)
+	}
+	if got := pruned.Entries(); len(got) != 1 || got[0].Count() != 1 {
+		t.Errorf("pruned entries = %+v, want count 1 retained", got)
+	}
+}
+
+func TestSnapshotPruneRefusesIncomplete(t *testing.T) {
+	snapshot, err := baseline.New([]string{"t/p:m/snake"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := assessStopped(t, "m/a.go")
+	if _, _, err := snapshot.Prune(stopped); err == nil || !strings.Contains(err.Error(), "m/spin") {
+		t.Errorf("Prune over incomplete assessment = %v, want refusal naming m/spin", err)
+	}
+}
+
+func TestSnapshotPruneRefusesFailedEvaluations(t *testing.T) {
+	entry, err := baseline.NewEntry("t/p:m/imports", "m/bad.go", "forbidden import", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := baseline.New([]string{"t/p:m/imports"}, []baseline.Entry{entry}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	glob, err := rule.NewGlob("m/**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := rule.NewZone("m", "", []rule.Glob{glob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow, err := rule.NewAllowList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rule.New(rule.Spec{
+		ID:     "t/p:m/imports",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &allow, External: rule.ImportForbid},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := conformance.NewObservations(
+		[]conformance.ObservedFile{{Path: "m/bad.go"}},
+		map[string]conformance.LanguageFacts{
+			"m/bad.go": {Language: rule.LanguageGo, ImportsAvailable: true, ParseFailure: "syntax error"},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := conformance.Run(conformance.Request{
+		Rules:        []rule.Rule{r},
+		Zones:        []rule.Zone{zone},
+		Observations: obs,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !failed.Complete() {
+		t.Fatal("parse failure must not set incomplete; it yields OutcomeFailed")
+	}
+	if _, _, err := snapshot.Prune(failed); err == nil || !strings.Contains(err.Error(), "failed evaluations") {
+		t.Errorf("Prune over failed evaluation = %v, want refusal naming failed evaluations", err)
+	}
+}

@@ -1,0 +1,11 @@
+rule: application/no-panic
+files:
+  internal/application/run.go: |
+    package application
+    func Run() {
+        panic("boom")
+    }
+expect:
+  - path: internal/application/run.go
+    line: 3
+    message: 'forbidden content matching /\bpanic\(/'

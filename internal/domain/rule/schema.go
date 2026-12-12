@@ -1,7 +1,6 @@
 package rule
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -206,21 +205,17 @@ const (
 	SchemaID       = "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/" + SchemaFileName
 )
 
-// Schema returns the published Rule Schema: a deterministic, indented
-// JSON Schema (draft 2020-12) document describing the complete ruleset
+// SchemaDocument returns the published Rule Schema structure: a JSON
+// Schema (draft 2020-12) document describing the complete ruleset
 // grammar: the document shape, runtime targets, scan settings, extended
 // Patterns and their Bindings, Zone declarations, the rules map with
 // every Constraint shape and the Override shape, and the Pattern
 // identity header of a distribution file. Runtime validation and this
 // published editor schema accept the same values; the committed
-// docs/schemas copy holds exactly these bytes, and a differential test
+// docs/schemas copy holds its marshaled bytes, and a differential test
 // proves both properties against the real loader.
-func Schema() ([]byte, error) {
-	out, err := json.MarshalIndent(schemaDocument(), "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal rule schema: %w", err)
-	}
-	return append(out, '\n'), nil
+func SchemaDocument() map[string]any {
+	return schemaDocument()
 }
 
 // String patterns for schema formats, each derived from the domain
@@ -281,7 +276,7 @@ func caseSpecPattern() string {
 
 // schemaDocument builds the complete ruleset document schema. Every
 // enum is sourced from the published domain values; map key order is
-// irrelevant because encoding/json emits object keys sorted.
+// irrelevant because JSON encoders emit object keys sorted.
 func schemaDocument() map[string]any {
 	return map[string]any{
 		"$schema":              "https://json-schema.org/draft/2020-12/schema",

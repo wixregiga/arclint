@@ -1,0 +1,11 @@
+rule: infrastructure/no-panic
+files:
+  internal/infrastructure/cache.go: |
+    package infrastructure
+    func Open() {
+        panic("boom")
+    }
+expect:
+  - path: internal/infrastructure/cache.go
+    line: 3
+    message: 'forbidden content matching /\bpanic\(/'

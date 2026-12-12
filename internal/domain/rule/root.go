@@ -149,6 +149,12 @@ func New(spec Spec) (Rule, error) {
 		provenance:  provenance,
 		expansion:   expansion,
 	}
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}
@@ -195,6 +201,34 @@ func deriveExpandedProposition(a Scope, p StructureConstraint, e Expansion) stri
 func (r Rule) EnsureConstraintAcceptsScope() error {
 	if r.constraint == nil || !r.constraint.AcceptsScope(r.scope) {
 		return fmt.Errorf("rule %s: constraint does not accept its scope", r.id)
+	}
+	return nil
+}
+
+// EnsureExactlyOneConstraint enforces that a Rule carries a valid single
+// Constraint, allowing an empty structure Constraint only when expanded from an
+// empty recorded collection.
+func (r Rule) EnsureExactlyOneConstraint() error {
+	if err := validateConstraint(r.constraint, r.expansion); err != nil {
+		return fmt.Errorf("rule %s: %v", r.id, err)
+	}
+	return nil
+}
+
+// EnsureExpansionOnlyAsStructure enforces that an Expansion appears only on a
+// structure Rule and is non-zero.
+func (r Rule) EnsureExpansionOnlyAsStructure() error {
+	if r.expansion == nil {
+		return nil
+	}
+	if r.expansion.IsZero() {
+		return fmt.Errorf("rule %s: unconstructed expansion", r.id)
+	}
+	if r.constraint == nil || r.constraint.Kind() != TypeStructure {
+		return fmt.Errorf("rule %s: expansion: only structure rules expand over the recorded vocabulary", r.id)
+	}
+	if _, ok := r.constraint.(StructureConstraint); !ok {
+		return fmt.Errorf("rule %s: expansion: structure rule with %T params", r.id, r.constraint)
 	}
 	return nil
 }
@@ -315,6 +349,12 @@ func (r Rule) Expansion() (Expansion, bool) {
 // fixture's own vocabulary; a Rule without an Expansion is returned
 // unchanged.
 func (r Rule) Reexpand(lang vocab.UbiquitousLanguage) (Rule, error) {
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}
@@ -326,6 +366,12 @@ func (r Rule) Reexpand(lang vocab.UbiquitousLanguage) (Rule, error) {
 		return Rule{}, fmt.Errorf("rule %s: %v", r.id, err)
 	}
 	r.constraint = params
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}
@@ -391,8 +437,11 @@ func (r Rule) Validate() error {
 	if r.id.IsZero() {
 		return fmt.Errorf("rule: unconstructed (zero value)")
 	}
-	if err := validateConstraint(r.constraint, r.expansion); err != nil {
-		return fmt.Errorf("rule %s: %v", r.id, err)
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return err
 	}
 	if !r.severity.Valid() {
 		return fmt.Errorf("rule %s: severity %q invalid", r.id, r.severity)
@@ -411,6 +460,12 @@ func (r Rule) WithSeverity(s Severity) (Rule, error) {
 		return Rule{}, fmt.Errorf("rule %s: severity %q invalid", r.id, s)
 	}
 	r.severity = s
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}
@@ -429,6 +484,12 @@ func (r Rule) WithTimeLimit(t TimeLimit) (Rule, error) {
 	}
 	c.TimeLimit = t
 	r.constraint = c
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}
@@ -439,6 +500,12 @@ func (r Rule) WithTimeLimit(t TimeLimit) (Rule, error) {
 // identity is unchanged; excluded subjects evaluate not-applicable.
 func (r Rule) Exclude(e Exclusion) (Rule, error) {
 	r.scope = r.scope.Excluding(e)
+	if err := r.EnsureExactlyOneConstraint(); err != nil {
+		return Rule{}, err
+	}
+	if err := r.EnsureExpansionOnlyAsStructure(); err != nil {
+		return Rule{}, err
+	}
 	if err := r.EnsureConstraintAcceptsScope(); err != nil {
 		return Rule{}, err
 	}

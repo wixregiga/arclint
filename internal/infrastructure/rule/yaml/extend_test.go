@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 	yamlrule "github.com/wixregiga/arclint/internal/infrastructure/rule/yaml"
 )
 
 // installationFixture drafts the Installation of a Pattern with one
 // Zone suggesting a path and one left unbound.
-func installationFixture(t *testing.T, version string) rule.Installation {
+func installationFixture(t *testing.T, version string) adoption.Installation {
 	t.Helper()
 	scope, err := rule.ZoneScope([]rule.ZoneName{"domain"})
 	if err != nil {
@@ -51,7 +52,7 @@ func installationFixture(t *testing.T, version string) rule.Installation {
 	if err != nil {
 		t.Fatalf("NewPattern: %v", err)
 	}
-	inst, err := rule.NewInstallation(p)
+	inst, err := adoption.NewInstallation(p)
 	if err != nil {
 		t.Fatalf("NewInstallation: %v", err)
 	}

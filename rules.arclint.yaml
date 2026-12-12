@@ -17,6 +17,8 @@ scan:
   unknown_imports: error
   exclude:
     - ".claude/worktrees/**"
+    # Local agent harness metadata directory, not repository source code.
+    - ".omp/**"
     - ".wixregiga-ignore/**"
     - "**/generated/**"
     - "**/mock_*.go"
@@ -78,16 +80,26 @@ zones:
   source:
     paths: "internal/**"
     description: "Common source invariants for internal packages."
+  domain_recording:
+    paths: "domain.arclint.yaml"
+    description: "Recorded ubiquitous language file kept in business terms free of adapter or vendor names."
   # Context-named zones: a bounded context recorded in
   # domain.arclint.cml locates its code from the declarations that
   # spell its recorded terms, searched across the whole repository. A
   # Zone spelled with the context's name narrows that search to its
   # paths; these give the built-in context rules the full extent
-  # of each context's code. adoption names no Zone: its values are
-  # declared directly in the rule package, found the same way.
+  # Bounded-context zones: named for a recorded bounded context so
+  # `arclint domain` rules and `arclint context --zone <name>` know the home
+  # of each context's code.
   vocabulary:
     paths: "internal/domain/vocab/**"
     description: "The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against."
+  baseline:
+    paths: "internal/domain/baseline/**"
+    description: "The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations."
+  adoption:
+    paths: "internal/domain/adoption/**"
+    description: "The adoption bounded context: Pattern Bindings, Installations, and Overrides."
   rule:
     paths: "internal/domain/rule/**"
     description: "The rule bounded context: the Rule aggregate's home."
@@ -204,6 +216,60 @@ rules:
         - "internal/domain/{name:flatcase}/root.go"
         - "internal/domain/{name:flatcase}/repository.go"
 
+  domain/context-folders-match-recording:
+    rationale: "Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist."
+    on: [domain, domain_recording]
+    uses: context-folders-match-recording
+    with:
+      domainRoot: "internal/domain/"
+      aliases:
+        - context: "vocabulary"
+          folder: "vocab"
+
+  architecture/no-adapter-vocabulary-in-core:
+    rationale: "Adapter and vendor names remain inside adapter folders, never in domain or application packages."
+    on: [domain, application]
+    uses: no-adapter-vocabulary-leak
+    with:
+      terms:
+        - "cobra"
+        - "lipgloss"
+        - "sobek"
+        - "esbuild"
+        - "treesitter"
+        - "gotreesitter"
+        - "tygo"
+        - "vite"
+        - "react"
+        - "codemirror"
+        - "opentelemetry"
+        - "otel"
+        - "otlp"
+        - "sqlite"
+        - "sqlx"
+
+  vocabulary/no-adapter-names-in-domain-recording:
+    rationale: "The recorded ubiquitous language stays in business language free of adapter or vendor names."
+    on: domain_recording
+    uses: no-adapter-vocabulary-in-domain
+    with:
+      terms:
+        - "cobra"
+        - "lipgloss"
+        - "sobek"
+        - "esbuild"
+        - "treesitter"
+        - "gotreesitter"
+        - "tygo"
+        - "vite"
+        - "react"
+        - "codemirror"
+        - "opentelemetry"
+        - "otel"
+        - "otlp"
+        - "sqlite"
+        - "sqlx"
+
   # ---- application ---------------------------------------------------
 
   application/use-cases-through-ports:
@@ -212,6 +278,31 @@ rules:
     imports:
       internal: [domain]
       external: forbid
+
+  application/files-speak-the-vocabulary:
+    rationale: "Application files are named for a use case, never a generic container."
+    on: application
+    structure:
+      forbid:
+        - "internal/application/**/model.go"
+        - "internal/application/**/models.go"
+        - "internal/application/**/types.go"
+        - "internal/application/**/util.go"
+        - "internal/application/**/utils.go"
+        - "internal/application/**/helper.go"
+        - "internal/application/**/helpers.go"
+        - "internal/application/**/common.go"
+        - "internal/application/**/misc.go"
+        - "internal/application/**/manager.go"
+        - "internal/application/**/handler.go"
+        - "internal/application/**/processor.go"
+
+  application/no-panic:
+    rationale: "Application use cases return errors and never panic in production code."
+    on: application
+    files: "internal/application/**/*.go"
+    content:
+      forbid: '\bpanic\('
 
   application/core-actions-present:
     rationale: "The core use cases exist under their action names."
@@ -231,6 +322,46 @@ rules:
     imports:
       internal: [application, domain]
 
+  infrastructure/sibling-languages-independent:
+    rationale: "Sibling language adapter folders stay decoupled and never import each other."
+    on: infrastructure
+    uses: adapter-folder-isolation
+    with:
+      root: "internal/infrastructure/language/"
+      excludeFolders: ["fanout"]
+
+  infrastructure/sibling-pattern-sources-independent:
+    rationale: "Sibling pattern source adapters stay decoupled and never import each other."
+    on: infrastructure
+    uses: adapter-folder-isolation
+    with:
+      root: "internal/infrastructure/pattern/"
+      excludeFolders: ["files"]
+
+  infrastructure/sibling-vocab-adapters-independent:
+    rationale: "Sibling vocabulary format adapters under vocab/ stay decoupled."
+    on: infrastructure
+    uses: adapter-folder-isolation
+    with:
+      root: "internal/infrastructure/vocab/"
+
+  infrastructure/sibling-agent-adapters-independent:
+    rationale: "Sibling coding-agent integration adapters stay decoupled."
+    on: infrastructure
+    uses: adapter-folder-isolation
+    with:
+      root: "internal/infrastructure/agents/"
+
+  infrastructure/no-panic:
+    rationale: "Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation."
+    on: infrastructure
+    files: "internal/infrastructure/**/*.go"
+    exclude:
+      paths: ["internal/infrastructure/extension/sobek/runtime.go"]
+      reason: "Sobek JS runtime propagates Go host errors into the VM via panic."
+    content:
+      forbid: '\bpanic\('
+
   # Every shipped language adapter embeds its generated stdlib table:
   # exact import classification, never heuristics.
   infrastructure/stdlib-table-present:
@@ -247,6 +378,13 @@ rules:
     on: delivery
     imports:
       internal: [application, domain]
+
+  delivery/no-panic:
+    rationale: "Delivery handlers and renderers return errors instead of panicking."
+    on: delivery
+    files: "internal/delivery/**/*.go"
+    content:
+      forbid: '\bpanic\('
 
   delivery/cli-seal-present:
     rationale: "The CLI seal and the report seal are both complete."

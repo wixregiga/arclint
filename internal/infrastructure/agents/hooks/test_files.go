@@ -13,7 +13,7 @@ var testDirectories = map[string]bool{"test": true, "tests": true, "__tests__": 
 var scriptExtensions = map[string]bool{".ts": true, ".tsx": true, ".mts": true, ".cts": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true}
 
 // TestConventions tells test files apart by the naming conventions of Go,
-// TypeScript, JavaScript and Python and their test runners.
+// TypeScript, JavaScript, Python, and Rust and their test runners.
 type TestConventions struct{}
 
 // Test reports whether the slash-separated, project-relative path is a
@@ -35,6 +35,9 @@ func (TestConventions) Test(name string) bool {
 		return true
 	case extension == ".py":
 		return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") || stem == "conftest"
+	case extension == ".rs":
+		// Cargo tests/ directories are covered above; treat tests.rs, *_test.rs, and *_tests.rs as Rust test files.
+		return strings.HasSuffix(stem, "_test") || strings.HasSuffix(stem, "_tests") || stem == "tests"
 	}
 	return false
 }

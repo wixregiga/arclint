@@ -404,6 +404,38 @@ func TestRefreshBaselineDropsStaleEntries(t *testing.T) {
 	}
 }
 
+func TestRefreshBaselineNeverAdoptsNewViolations(t *testing.T) {
+	initialCfg, initialObs := fixture(t, "m/BadOne.go", "m/BadKeep.go")
+	before, err := newAssess(t, initialCfg, initialObs, &fakeBaselineSource{}).
+		Execute(application.AssessConformanceRequest{SkipBaseline: true})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	snapshot, err := baseline.Capture(before, "")
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+
+	laterCfg, laterObs := fixture(t, "m/good_one.go", "m/BadKeep.go", "m/NewBad.go")
+	source := &fakeBaselineSource{snapshot: snapshot, present: true}
+	output := &fakeBaselineOutput{}
+	refresh, err := application.NewRefreshBaseline(
+		newAssess(t, laterCfg, laterObs, source), source, output)
+	if err != nil {
+		t.Fatalf("NewRefreshBaseline: %v", err)
+	}
+	result, err := refresh.Execute()
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if result.RemovedStale != 1 || result.Findings != 1 {
+		t.Fatalf("result = %+v, want 1 dropped stale and 1 remaining finding (never 2)", result)
+	}
+	if len(output.written) != 1 || len(output.written[0].Entries()) != 1 || output.written[0].Entries()[0].Subject() != "m/BadKeep.go" {
+		t.Fatalf("refreshed entries = %+v, want only m/BadKeep.go", output.written)
+	}
+}
+
 // fakePatternSource serves Patterns as one source kind; each Pattern
 // travels with a synthetic pattern.yaml so its Digest is defined.
 type fakePatternSource struct {

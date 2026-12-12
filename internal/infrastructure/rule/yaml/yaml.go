@@ -230,7 +230,7 @@ type patternHeader struct {
 type extension struct {
 	where    string
 	ref      rule.PatternReference
-	bindings []rule.Binding
+	bindings []adoption.Binding
 }
 
 // zoneEntry is one zones entry; paths is nil when the entry
@@ -483,12 +483,12 @@ func parseExtends(n *yaml.Node) ([]extension, error) {
 
 // parseBindings reads one extends entry's bind map: Pattern Zone
 // name to the local paths that stand in for it.
-func parseBindings(n *yaml.Node, where string) ([]rule.Binding, error) {
+func parseBindings(n *yaml.Node, where string) ([]adoption.Binding, error) {
 	bm, err := asMapping(n, where)
 	if err != nil {
 		return nil, err
 	}
-	var out []rule.Binding
+	var out []adoption.Binding
 	for _, key := range bm.keys() {
 		name, err := rule.NewZoneName(key)
 		if err != nil {
@@ -502,7 +502,7 @@ func parseBindings(n *yaml.Node, where string) ([]rule.Binding, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s.%s: %v", where, key, err)
 		}
-		b, err := rule.NewBinding(name, globs)
+		b, err := adoption.NewBinding(name, globs)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", where, err)
 		}
@@ -945,7 +945,7 @@ func (d *document) repository(lang vocab.UbiquitousLanguage, available []rule.Pa
 		if !ok {
 			return fail("%s: pattern %s is not available; known patterns: %s", ext.where, ext.ref, knownPatterns(available))
 		}
-		bound, err := p.Bind(ext.bindings)
+		bound, err := adoption.Bind(p, ext.bindings)
 		if err != nil {
 			return fail("%s: %v", ext.where, err)
 		}
@@ -1036,6 +1036,9 @@ func (d *document) repository(lang vocab.UbiquitousLanguage, available []rule.Pa
 			return fail("%v", err)
 		}
 		rules = append(rules, r)
+	}
+	if err := (rule.RulesetCheck{}).ValidateRuleset(rules); err != nil {
+		return fail("%v", err)
 	}
 	return rule.Configured{
 		Rules:      rules,

@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-languages-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/language/golang/golang.go: |
+    package golang
+    type Extractor struct{}
+  internal/infrastructure/language/rust/rust.go: |
+    package rust
+    import "fixture/internal/infrastructure/language/golang"
+    func Leak(_ golang.Extractor) {}
+expect:
+  - path: internal/infrastructure/language/rust/rust.go
+    line: 2
+    message: 'Adapter folder "internal/infrastructure/language/rust" cannot import sibling adapter folder "internal/infrastructure/language/golang"'
