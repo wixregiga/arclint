@@ -20,14 +20,21 @@ contexts:
           finishing its turn. A changed file carries the Zones that own it and
           whether it bears domain meaning.
         invariants:
-          context-shows-owning-and-named-zones: >-
-            An Activity of obtaining context shows the Zones that own each path
-            it names together with the Zones it names, and every Zone when it
-            names neither.
-          domain-meaning-in-the-models-code: >-
-            An Activity bears domain meaning exactly when its changed file is
-            not a test and lies in the model's code: a Zone named for a context,
-            or anywhere while no context is recorded or one lacks its Zone.
+          context-shows-owning-and-named-zones:
+            statement: >-
+              An Activity of obtaining context shows the Zones that own each
+              path it names together with the Zones it names, and every Zone
+              when it names neither.
+            verified_by:
+              - internal/domain/agent/activity_test.go:TestObtainedContextShowsOwningAndNamedZones
+          domain-meaning-in-the-models-code:
+            statement: >-
+              An Activity bears domain meaning exactly when its changed file is
+              not a test and lies in the model's code: a Zone named for a
+              context, or anywhere while no context is recorded or one lacks its
+              Zone.
+            verified_by:
+              - internal/domain/agent/activity_test.go:TestChangedFileBearsDomainMeaningOnlyInTheModelsCode
       Guidance:
         definition: >-
           Advice naming the workflow step an Activity skipped and the paths it
@@ -51,17 +58,23 @@ contexts:
               WorkflowGuide advises running the project's check when a turn
               finishes with changes no check has verified and no earlier
               Guidance has named.
+            verified_by:
+              - internal/domain/agent/guide_test.go:TestCheckBeforeFinishRepeatsOnlyForNewChanges
           context-before-change:
             on: Advise
             statement: >-
               WorkflowGuide advises obtaining context, once for each path, when
               a file changes before context has shown every Zone that owns it.
+            verified_by:
+              - internal/domain/agent/guide_test.go:TestContextBeforeChangeNamesEachPathOnce
           domain-before-change:
             on: Advise
             statement: >-
               WorkflowGuide advises recording new or changed meaning first, once
               in a session, when a file that bears domain meaning changes before
               the domain recording has changed.
+            verified_by:
+              - internal/domain/agent/guide_test.go:TestDomainBeforeChangeRemindsOnce
   vocabulary:
     definition: >-
       The project's recorded Ubiquitous Language and the MetaModel it is checked
@@ -79,19 +92,35 @@ contexts:
           warned as ignored; YAML or CML comments and extra model elements are
           preserved cleanly.
         invariants:
-          format-named-by-extension: >-
-            A DomainRecording is written in the format its file's extension
-            names, YAML for .yaml or .yml and CML for .cml, so a file whose
-            extension names neither is never a DomainRecording.
-          inside-the-repository: >-
-            A DomainRecording's file, followed through any link, lies inside the
-            repository, the directory that holds the ruleset.
+          format-named-by-extension:
+            statement: >-
+              A DomainRecording is written in the format its file's extension
+              names, YAML for .yaml or .yml and CML for .cml, so a file whose
+              extension names neither is never a DomainRecording.
+            verified_by:
+              - internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingNamesTheFormatByTheExtension
+              - internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingRefusesAnExtensionThatNamesNoFormat
+          inside-the-repository:
+            statement: >-
+              A DomainRecording's file, followed through any link, lies inside
+              the repository, the directory that holds the ruleset.
+            verified_by:
+              - internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingStaysInsideTheRepository
       WordLimit:
         definition: >-
           The most words one kind of recorded text may hold: 40 for an entry's
           definition or an invariant's or assertion's statement, 60 for a
           bounded context's definition, 100 for the project description. A
           definition says what a word means.
+        invariants:
+          published-per-text-kind:
+            statement: >-
+              WordLimitOf publishes exactly one fixed word limit per bounded
+              text kind: 40 definition or statement, 60 context, 100 project
+              description.
+            verified_by:
+              - internal/domain/vocab/word_limit_test.go:TestWordLimitsArePublishedOncePerKind
+              - internal/domain/vocab/word_limit_test.go:TestDefineRefusesTextOverItsWordLimitAndAcceptsItsLimit
       MetaModel:
         definition: >-
           The Domain-Driven Design building blocks arclint speaks about a
@@ -99,24 +128,68 @@ contexts:
           Each cited work has a tier: tier 1 may ground a rule, tier 2 guidance,
           tier 3 only illustrates.
         invariants:
-          rules-grounded-in-the-canon: >-
-            Every MetaModel invariant and every fundamental guidance cites at
-            least one tier 1 work that grounds it rather than only illustrating
-            it.
-          entries-grounded: >-
-            Every cited MetaModel definition and every other guidance cites at
-            least one tier 1 or tier 2 work that grounds it rather than only
-            illustrating it.
-          practitioners-only-illustrate: >-
-            A MetaModel citation of a tier 3 work is marked illustrative.
-          carried-pages-shown-unverified: >-
-            A MetaModel citation of a page carried from the draft without being
-            checked is always shown to a reader as an unverified page beside its
-            tier.
-          conventions-quote-their-entry: >-
-            A MetaModel label naming arclint's own convention quotes words of
-            the entry it labels, so a reader sees which words no cited source
-            states.
+          rules-grounded-in-the-canon:
+            statement: >-
+              Every MetaModel invariant and every fundamental guidance cites at
+              least one tier 1 work that grounds it rather than only
+              illustrating it.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestValidateRejects
+              - internal/domain/vocab/metamodel_test.go:TestDDDValidates
+          entries-grounded:
+            statement: >-
+              Every cited MetaModel definition and every other guidance cites at
+              least one tier 1 or tier 2 work that grounds it rather than only
+              illustrating it.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestValidateRejects
+          practitioners-only-illustrate:
+            statement: >-
+              A MetaModel citation of a tier 3 work is marked illustrative.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestValidateAcceptsIllustratingBlog
+              - internal/domain/vocab/metamodel_test.go:TestValidateRejects
+          carried-pages-shown-unverified:
+            statement: >-
+              A MetaModel citation of a page carried from the draft without
+              being checked is always shown to a reader as an unverified page
+              beside its tier.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestReferenceShowsTierAndVerification
+              - internal/domain/vocab/metamodel_test.go:TestDDDReferencesShowTheirVerification
+          conventions-quote-their-entry:
+            statement: >-
+              A MetaModel label naming arclint's own convention quotes words of
+              the entry it labels, so a reader sees which words no cited source
+              states.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestValidateAcceptsGroundedGuidanceAndLabelledConventions
+              - internal/domain/vocab/metamodel_test.go:TestValidateRejects
+      UbiquitousLanguage:
+        definition: >-
+          Validated project Ubiquitous Language holding the project name,
+          bounded contexts, tactical entries, and context map relations.
+        invariants:
+          named-project-and-valid-blocks:
+            statement: >-
+              A UbiquitousLanguage requires a project name and validates every
+              bounded context, tactical entry, key, and relation at
+              construction.
+            verified_by:
+              - internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageRequiresAProject
+              - internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageAppliesTheLoaderInvariants
+      VerifyingTest:
+        definition: >-
+          Repository-relative test file path and test name spelled path:name,
+          linking an invariant or assertion to an automated test.
+        invariants:
+          relative-path-and-test-name:
+            statement: >-
+              A VerifyingTest stays on one line, uses a forward-slash
+              repository-relative path without dot segments, and carries a
+              non-empty trimmed test name.
+            verified_by:
+              - internal/domain/vocab/language_test.go:TestParseVerifyingTest
   rule:
     definition: >-
       The rule bounded context: the Rule aggregate's home, holding everything a
@@ -706,23 +779,36 @@ contexts:
           sorted list of its PatternFile paths and their Digests. Two copies of
           one published version share one Digest.
         invariants:
-          deterministic: >-
-            A Digest computed twice over the same PatternFiles is the same
-            Digest; file order, platform, and time never enter it.
+          deterministic:
+            statement: >-
+              A Digest computed twice over the same PatternFiles is the same
+              Digest; file order, platform, and time never enter it.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestManifestDigestIsDeterministicAndOrderFree
       Index:
         definition: >-
           Complete Registry listing of published Pattern versions, Digests, and
           docs ordered by namespace, name, and version so commands resolve
           selections before fetching files.
         invariants:
-          one-entry-per-reference: >-
-            An Index lists one PatternReference at most once; a listing that
-            repeats a reference is rejected at construction, because a published
-            version is immutable.
+          one-entry-per-reference:
+            statement: >-
+              An Index lists one PatternReference at most once; a listing that
+              repeats a reference is rejected at construction, because a
+              published version is immutable.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation
           fetched-digest-agrees: >-
             A Pattern fetched from a Registry must carry the Digest its Index
             records; a fetched version whose Digest disagrees with the Index is
             rejected, never vendored.
+          sorted-by-semver:
+            statement: >-
+              An Index orders entries deterministically by namespace, name, and
+              SemVer 2.0 version precedence.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation
+              - internal/domain/distribution/distribution_test.go:TestCompareVersions
       Manifest:
         definition: >-
           The record a published Pattern version travels with: its
@@ -730,10 +816,20 @@ contexts:
           PatternFile it ships. A Manifest is written beside a VendoredPattern
           and read from a Registry before any PatternFile is fetched.
         invariants:
-          lists-every-file-inside-the-pattern: >-
-            A Manifest lists every PatternFile of the Pattern and none outside
-            the Pattern's directory; a path that is absolute, escapes the
-            directory, or appears twice is rejected at construction.
+          lists-every-file-inside-the-pattern:
+            statement: >-
+              A Manifest lists every PatternFile of the Pattern and none outside
+              the Pattern's directory; a path that is absolute, escapes the
+              directory, or appears twice is rejected at construction.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestManifestConstructionRejectsInconsistency
+              - internal/domain/distribution/distribution_test.go:TestPatternFileRejectsEscapingPaths
+          requires-pattern-document:
+            statement: >-
+              A Manifest must list pattern.yaml and carry a Digest equal to the
+              canonical hash of its sorted entries.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestManifestConstructionRejectsInconsistency
       PatternFile:
         definition: >-
           One file a Pattern ships: a forward-slash path relative to the
@@ -746,10 +842,20 @@ contexts:
           local .arclint/patterns, or a Registry during install and vendor
           commands, whereas checks read offline sources only.
         invariants:
-          sources-agree-on-a-digest: >-
-            Two PatternSources that carry one PatternReference must agree on its
-            Digest; a disagreement is rejected at load, because a published
-            version is immutable.
+          sources-agree-on-a-digest:
+            statement: >-
+              Two PatternSources that carry one PatternReference must agree on
+              its Digest; a disagreement is rejected at load, because a
+              published version is immutable.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestCatalogDeduplicatesByReferenceAndRejectsDrift
+              - internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns
+          single-source-kind:
+            statement: >-
+              A PatternSource holds Available Patterns from one SourceKind only
+              and never mixes embedded, local, and registry entries.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns
       Registry:
         definition: >-
           A location, reachable by URL, that publishes Patterns by
@@ -767,10 +873,13 @@ contexts:
           namespace/name meaning its highest version, or a bare name meaning the
           highest version of the one namespace/name that carries it.
         invariants:
-          bare-name-never-ambiguous: >-
-            A bare-name Selection carried by more than one namespace/name is
-            rejected as ambiguous, with every matching reference spelled out;
-            nothing is chosen on the caller's behalf.
+          bare-name-never-ambiguous:
+            statement: >-
+              A bare-name Selection carried by more than one namespace/name is
+              rejected as ambiguous, with every matching reference spelled out;
+              nothing is chosen on the caller's behalf.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestSelectionSpellings
       VendoredPattern:
         definition: >-
           An exact copy of one published Pattern version kept under
@@ -778,9 +887,37 @@ contexts:
           the repository resolves the PatternReference offline. One name in one
           namespace has one vendored version.
         invariants:
-          matches-its-manifest: >-
-            A VendoredPattern whose PatternFiles no longer match its Manifest is
-            rejected at load, never used silently.
+          matches-its-manifest:
+            statement: >-
+              A VendoredPattern whose PatternFiles no longer match its Manifest
+              is rejected at load, never used silently.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestVendoredPatternPairsFilesWithManifest
+              - internal/domain/distribution/distribution_test.go:TestManifestVerifyNamesTheDrift
+      IndexEntry:
+        definition: >-
+          One published Pattern version listed in a Registry Index with its
+          PatternReference, Digest, language coverage, and rule and extension
+          counts.
+        invariants:
+          at-least-one-rule:
+            statement: >-
+              An IndexEntry requires a PatternReference, Digest, valid distinct
+              coverage languages, non-negative extensions, and at least one
+              distributed Rule.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestIndexEntryAndIndexValidation
+      Available:
+        definition: >-
+          One loaded Pattern paired with its SourceKind and VendoredPattern
+          files so copies across sources can be verified byte for byte.
+        invariants:
+          manifest-matches-pattern:
+            statement: >-
+              An Available Pattern carries a valid SourceKind and requires its
+              VendoredPattern Manifest reference to match its PatternReference.
+            verified_by:
+              - internal/domain/distribution/distribution_test.go:TestPatternSourceProtectsAvailablePatterns
   baseline:
     definition: >-
       Immutable point-in-time snapshot distinguishing previously adopted rule

@@ -412,3 +412,135 @@ func TestSelectionNormalizesSpellingAndRejectsZero(t *testing.T) {
 		t.Fatal("unconstructed selection accepted")
 	}
 }
+
+func TestIndexEntryAndIndexValidation(t *testing.T) {
+	ref := mustRef(t, "arclint/vertical@0.2.0")
+	digest := distribution.DigestOf([]byte("entry"))
+
+	// Reject malformed IndexEntry specs.
+	for name, fn := range map[string]func() (distribution.IndexEntry, error){
+		"zero reference": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(rule.PatternReference{}, digest, "", []rule.Language{rule.LanguageGo}, 1, 0)
+		},
+		"zero digest": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, distribution.Digest{}, "", []rule.Language{rule.LanguageGo}, 1, 0)
+		},
+		"zero rules": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, digest, "", []rule.Language{rule.LanguageGo}, 0, 0)
+		},
+		"negative rules": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, digest, "", []rule.Language{rule.LanguageGo}, -1, 0)
+		},
+		"negative extensions": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, digest, "", []rule.Language{rule.LanguageGo}, 1, -1)
+		},
+		"unsupported language": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, digest, "", []rule.Language{"java"}, 1, 0)
+		},
+		"duplicate language": func() (distribution.IndexEntry, error) {
+			return distribution.NewIndexEntry(ref, digest, "", []rule.Language{rule.LanguageGo, rule.LanguageGo}, 1, 0)
+		},
+	} {
+		t.Run("IndexEntry/"+name, func(t *testing.T) {
+			if _, err := fn(); err == nil {
+				t.Fatalf("expected error for %s", name)
+			}
+		})
+	}
+
+	// Valid IndexEntry returns defensive coverage copy.
+	langs := []rule.Language{rule.LanguageGo, rule.LanguageTypeScript}
+	entry, err := distribution.NewIndexEntry(ref, digest, "https://example.com/vertical", langs, 2, 1)
+	if err != nil {
+		t.Fatalf("NewIndexEntry valid: %v", err)
+	}
+	langs[0] = rule.LanguageRust
+	gotCoverage := entry.Coverage()
+	gotCoverage[0] = rule.LanguagePython
+	if entry.Coverage()[0] != rule.LanguageGo || entry.Rules() != 2 || entry.Extensions() != 1 || entry.IsZero() {
+		t.Fatalf("entry mutated or wrong fields: coverage=%v rules=%d ext=%d", entry.Coverage(), entry.Rules(), entry.Extensions())
+	}
+
+	// Index rejects zero entries and duplicate references.
+	if _, err := distribution.NewIndex([]distribution.IndexEntry{{}}); err == nil {
+		t.Fatal("zero IndexEntry accepted in Index")
+	}
+	if _, err := distribution.NewIndex([]distribution.IndexEntry{entry, entry}); err == nil {
+		t.Fatal("duplicate reference accepted in Index")
+	}
+
+	// Index sorts deterministically by namespace, name, then SemVer 2.0 order.
+	mustEntry := func(s string) distribution.IndexEntry {
+		t.Helper()
+		e, err := distribution.NewIndexEntry(mustRef(t, s), digest, "", []rule.Language{rule.LanguageGo}, 1, 0)
+		if err != nil {
+			t.Fatalf("NewIndexEntry(%s): %v", s, err)
+		}
+		return e
+	}
+	unsorted := []distribution.IndexEntry{
+		mustEntry("beta/hex@1.0.0"),
+		mustEntry("arclint/vertical@0.2.0"),
+		mustEntry("arclint/vertical@0.1.0"),
+		mustEntry("arclint/vertical@0.1.0-beta.2"),
+		mustEntry("arclint/vertical@0.1.0-beta.1"),
+		mustEntry("arclint/hex@1.0.0"),
+	}
+	idx, err := distribution.NewIndex(unsorted)
+	if err != nil {
+		t.Fatalf("NewIndex sorted: %v", err)
+	}
+	wantOrder := []string{
+		"arclint/hex@1.0.0",
+		"arclint/vertical@0.1.0-beta.1",
+		"arclint/vertical@0.1.0-beta.2",
+		"arclint/vertical@0.1.0",
+		"arclint/vertical@0.2.0",
+		"beta/hex@1.0.0",
+	}
+	refs := idx.References()
+	if len(refs) != len(wantOrder) {
+		t.Fatalf("len(References) = %d, want %d", len(refs), len(wantOrder))
+	}
+	for i, want := range wantOrder {
+		if refs[i].String() != want {
+			t.Errorf("refs[%d] = %s, want %s", i, refs[i], want)
+		}
+	}
+	if _, ok := idx.Lookup(mustRef(t, "arclint/vertical@0.1.0-beta.2")); !ok {
+		t.Fatal("Lookup missed listed entry")
+	}
+	if _, ok := idx.Lookup(mustRef(t, "arclint/vertical@9.9.9")); ok {
+		t.Fatal("Lookup hit unlisted entry")
+	}
+
+	// Index.With rejects zero entry and replaces/adds cleanly in sorted order.
+	if _, err := idx.With(distribution.IndexEntry{}); err == nil {
+		t.Fatal("Index.With accepted zero entry")
+	}
+	updatedDigest := distribution.DigestOf([]byte("updated"))
+	replacement, err := distribution.NewIndexEntry(mustRef(t, "arclint/vertical@0.1.0"), updatedDigest, "", []rule.Language{rule.LanguageGo}, 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedIdx, err := idx.With(replacement)
+	if err != nil {
+		t.Fatalf("Index.With replacement: %v", err)
+	}
+	gotReplaced, ok := updatedIdx.Lookup(mustRef(t, "arclint/vertical@0.1.0"))
+	if !ok || !gotReplaced.Digest().Equals(updatedDigest) || gotReplaced.Rules() != 3 {
+		t.Fatalf("replacement not stored cleanly: %+v ok=%v", gotReplaced, ok)
+	}
+
+	// NewAvailable rejects invalid source kind, zero Pattern, zero VendoredPattern.
+	valid := available(t, distribution.SourceEmbedded, "arclint/vertical@0.1.0", "doc")
+	if _, err := distribution.NewAvailable("invalid", valid.Pattern, valid.Vendored, false); err == nil {
+		t.Fatal("NewAvailable accepted invalid SourceKind")
+	}
+	if _, err := distribution.NewAvailable(distribution.SourceEmbedded, rule.Pattern{}, valid.Vendored, false); err == nil {
+		t.Fatal("NewAvailable accepted zero Pattern")
+	}
+	if _, err := distribution.NewAvailable(distribution.SourceEmbedded, valid.Pattern, distribution.VendoredPattern{}, false); err == nil {
+		t.Fatal("NewAvailable accepted zero VendoredPattern")
+	}
+}
