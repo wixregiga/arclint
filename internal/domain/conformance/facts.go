@@ -39,7 +39,7 @@ func NewFacts(r rule.Rule, zones []rule.Zone, obs Observations) (Facts, error) {
 	if err != nil {
 		return Facts{}, err
 	}
-	if _, err := validRules([]rule.Rule{r}, source.membership); err != nil {
+	if _, err := validRules([]rule.Rule{r}, zones); err != nil {
 		return Facts{}, err
 	}
 	return source.forRule(r), nil

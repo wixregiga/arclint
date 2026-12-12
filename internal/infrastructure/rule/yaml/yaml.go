@@ -1037,7 +1037,7 @@ func (d *document) repository(lang vocab.UbiquitousLanguage, available []rule.Pa
 		}
 		rules = append(rules, r)
 	}
-	if err := (rule.RulesetCheck{}).ValidateRuleset(rules); err != nil {
+	if err := (rule.RulesetCheck{}).ValidateConfigured(rules, zones); err != nil {
 		return fail("%v", err)
 	}
 	return rule.Configured{

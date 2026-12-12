@@ -260,6 +260,19 @@ contexts:
           against minimal sample files and expected results. Enabled content
           Rules require at least one failing violation case drawn from
           Rationale.
+        invariants:
+          unique-fixture-paths:
+            statement: >-
+              A RuleTest requires a name, target RuleID, at least one fixture
+              file, and unique fixture paths.
+            verified_by:
+              - internal/domain/rule/test_test.go:TestNewRuleTestConstructionRejections
+          unique-valid-expectations:
+            statement: >-
+              Every expected finding in a RuleTest carries a valid kind, path,
+              message, non-negative line, and appears at most once.
+            verified_by:
+              - internal/domain/rule/test_test.go:TestNewRuleTestConstructionRejections
       TimeLimit:
         definition: >-
           How long one Extension Rule's check may run before it stops and the
@@ -373,12 +386,25 @@ contexts:
           names-a-path-with-a-reason: >-
             A Suppression names at least one path and carries a reason; a
             Suppression without either is rejected at load.
+      UnknownImportPolicy:
+        definition: >-
+          Repository scan policy governing imports that classify neither stdlib,
+          internal, nor external: error, warn, or ignore, defaulting empty to
+          warn.
+        invariants:
+          closed-set:
+            statement: >-
+              UnknownImportPolicy accepts only error, warn, ignore, or empty
+              defaulting to warn; any other spelling is rejected at
+              construction.
+            verified_by:
+              - internal/domain/rule/ruleset_check_test.go:TestParseUnknownImportPolicy
     services:
       RulesetCheck:
         definition: >-
-          Checks ruleset-level invariants across assembled Rules, including
-          unique qualified RuleIDs across local, built-in, and
-          pattern-distributed Rules.
+          Checks ruleset-level invariants across assembled Rules and Zones:
+          unique qualified RuleIDs, unique ZoneNames, and declared Zone
+          references across local, built-in, and pattern-distributed Rules.
         assertions:
           unique-qualified-id:
             on: ValidateRuleset
@@ -388,6 +414,20 @@ contexts:
               extended Pattern distributes is rejected at load.
             verified_by:
               - internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID
+          unique-zone-names:
+            on: ValidateConfigured
+            statement: >-
+              No two Zones in one repository carry the same ZoneName; duplicate
+              Zones are rejected.
+            verified_by:
+              - internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateZoneNames
+          referenced-zones-declared:
+            on: ValidateConfigured
+            statement: >-
+              Every Zone a Rule selects or names in its Constraint must be a
+              declared Zone.
+            verified_by:
+              - internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsUndeclaredReferencedZones
   adoption:
     definition: >-
       How one repository takes on Rules a Pattern distributes: binding the

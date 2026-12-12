@@ -31,11 +31,11 @@ func newMembership(zones []rule.Zone, obs Observations) (membership, error) {
 		zoneFiles:    map[rule.ZoneName][]string{},
 		dirZones:     map[string][]rule.ZoneName{},
 	}
-	byName := map[rule.ZoneName]rule.Zone{}
+	if err := (rule.RulesetCheck{}).AssertUniqueZoneNames(zones); err != nil {
+		return membership{}, fmt.Errorf("conformance: %w", err)
+	}
+	byName := make(map[rule.ZoneName]rule.Zone, len(zones))
 	for _, m := range zones {
-		if mem.declared[m.Name()] {
-			return membership{}, fmt.Errorf("conformance: duplicate zone %q", m.Name())
-		}
 		mem.declared[m.Name()] = true
 		byName[m.Name()] = m
 		mem.names = append(mem.names, m.Name())
