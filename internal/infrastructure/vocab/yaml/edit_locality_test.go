@@ -41,14 +41,14 @@ func TestRecordEditsOnlyTheEditedElementOnceNormalized(t *testing.T) {
 			},
 		},
 		{
-			"an aggregate member's definition",
-			"          Pattern:",
+			"an aggregate invariant's statement",
+			"          expansion-only-as-structure:",
 			func(l *vocab.UbiquitousLanguage) bool {
 				for ci := range l.Contexts {
 					for ai := range l.Contexts[ci].Aggregates {
-						for ei := range l.Contexts[ci].Aggregates[ai].Entities {
-							if e := &l.Contexts[ci].Aggregates[ai].Entities[ei]; e.Name == "Pattern" {
-								e.Definition += " This sentence is the edit."
+						for ii := range l.Contexts[ci].Aggregates[ai].Invariants {
+							if inv := &l.Contexts[ci].Aggregates[ai].Invariants[ii]; inv.Key == "expansion-only-as-structure" {
+								inv.Statement += " This sentence is the edit."
 								return true
 							}
 						}

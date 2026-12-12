@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/distribution"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
@@ -46,7 +47,7 @@ type RulesetEditor interface {
 	// namespace and name keeping its bindings. A Zone the ruleset
 	// already declares under the Pattern Zone's name is bound to the
 	// declared paths, and the declaration is folded into the Binding.
-	Extend(inst rule.Installation) (RulesetChange, error)
+	Extend(inst adoption.Installation) (RulesetChange, error)
 }
 
 // RulesetChange reports what the edit wrote.
@@ -58,7 +59,7 @@ type RulesetChange struct {
 	Replaced string
 	// Installation is the extends entry as written, with any Binding
 	// taken over from a declared Zone.
-	Installation rule.Installation
+	Installation adoption.Installation
 	// Adopted lists the declared Zones folded into Bindings.
 	Adopted []rule.ZoneName
 }

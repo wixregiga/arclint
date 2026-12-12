@@ -174,7 +174,7 @@ func TestSelfCheckClean(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("self-check exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "0 active finding(s)") {
+	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "0 baselined") {
 		t.Errorf("self-check output: %s", stdout)
 	}
 }

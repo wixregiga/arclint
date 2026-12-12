@@ -87,14 +87,18 @@ zones:
   # spell its recorded terms, searched across the whole repository. A
   # Zone spelled with the context's name narrows that search to its
   # paths; these give the built-in context rules the full extent
-  # of each context's code. adoption names no Zone: its values are
-  # declared directly in the rule package, found the same way.
+  # Bounded-context zones: named for a recorded bounded context so
+  # `arclint domain` rules and `arclint context --zone <name>` know the home
+  # of each context's code.
   vocabulary:
     paths: "internal/domain/vocab/**"
     description: "The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against."
   baseline:
     paths: "internal/domain/baseline/**"
     description: "The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations."
+  adoption:
+    paths: "internal/domain/adoption/**"
+    description: "The adoption bounded context: Pattern Bindings, Installations, and Overrides."
   rule:
     paths: "internal/domain/rule/**"
     description: "The rule bounded context: the Rule aggregate's home."

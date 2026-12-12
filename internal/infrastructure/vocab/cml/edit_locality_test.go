@@ -138,6 +138,9 @@ func editLocalityElement(t *testing.T, lang *vocab.UbiquitousLanguage, kind stri
 	case "specification":
 		c.Specifications = append(c.Specifications, vocab.Specification{Name: "FormatterSpecification", Definition: "Formatter locality change."})
 		return "", []string{quote("Formatter locality change."), "ValueObject FormatterSpecification {", "def boolean satisfiedBy();", "}"}
+	case "question":
+		c.Questions = append(c.Questions, vocab.Question{Key: "formatter-question", Text: "Formatter locality change."})
+		return "", []string{`// @arclint question "formatter-question" "Formatter locality change."`}
 	case "assertion":
 		for ci := range lang.Contexts {
 			if len(lang.Contexts[ci].Aggregates) > 0 {

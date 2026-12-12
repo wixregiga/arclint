@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/distribution"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
@@ -129,7 +130,7 @@ func (uc InitializeRepository) rulesetContent(selection string, languages []stri
 	if err != nil {
 		return "", err
 	}
-	inst, err := rule.NewInstallation(p)
+	inst, err := adoption.NewInstallation(p)
 	if err != nil {
 		return "", fmt.Errorf("initialize repository: %w", err)
 	}
@@ -239,7 +240,7 @@ func starterRuleset(languages []string, domain string) string {
 // drafted Installation. A Zone the Installation leaves unbound is
 // written as a commented bind entry: the loader then names it unbound,
 // so the owner binds it before the first check.
-func adoptingRuleset(p rule.Pattern, inst rule.Installation, languages []string, domain string) string {
+func adoptingRuleset(p rule.Pattern, inst adoption.Installation, languages []string, domain string) string {
 	ref := p.Reference().String()
 	var b strings.Builder
 	fmt.Fprintf(&b, "# ArcLint architecture contracts: this repository adopts %s.\n", ref)
@@ -273,7 +274,7 @@ func adoptingRuleset(p rule.Pattern, inst rule.Installation, languages []string,
 // the Installation leaves the Zone unbound. When nothing is bound the
 // whole bind block is commented, so the document stays valid and the
 // loader names the unbound Zones.
-func extendsEntry(inst rule.Installation, indent string) string {
+func extendsEntry(inst adoption.Installation, indent string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s- pattern: %s\n", indent, inst.Reference())
 	fmt.Fprintf(&b, "%s  # bind maps every Pattern Zone to the paths it owns here. Paths live\n", indent)

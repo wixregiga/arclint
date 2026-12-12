@@ -62,8 +62,8 @@ func TestLoadTargetRuleset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConfiguredRules: %v", err)
 	}
-	if len(cfg.Zones) != 30 {
-		t.Errorf("zones = %d, want 30", len(cfg.Zones))
+	if len(cfg.Zones) != 31 {
+		t.Errorf("zones = %d, want 31", len(cfg.Zones))
 	}
 	builtIn, err := rule.BuiltIn()
 	if err != nil {

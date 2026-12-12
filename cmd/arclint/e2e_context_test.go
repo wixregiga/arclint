@@ -132,16 +132,15 @@ func TestContextWorksiteScopesDomain(t *testing.T) {
 		"  used here, context rule:\n",
 		"    value object RuleID, identity of Rule: internal/domain/rule/root.go:",
 		"  undetermined here: ",
-		"    aggregates: Rule (RuleID; Zone, Pattern)\n",
+		"    aggregates: Rule (RuleID)\n",
 		"    invariants:\n",
-		"  unanchored contracts: 5 missing\n",
-		"    missing: invariant unique-qualified-id of Rule (context rule)\n",
-		"      expected method EnsureUniqueQualifiedId (go) or ensureUniqueQualifiedId (typescript) on Rule\n",
-		"    arclint check reports each as a Violation of the built-in rule of its block\n",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("scoped context missing %q:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, "unanchored contracts:") {
+		t.Errorf("clean scoped context reported unanchored contracts:\n%s", stdout)
 	}
 	for _, absent := range []string{"declared here, context agent:", "declared here, context vocabulary:", "declared here, context adoption:", "declared here, context conformance:", "declared here, context distribution:", "declared here, context baseline:"} {
 		if strings.Contains(stdout, absent) {
@@ -156,10 +155,13 @@ func TestContextWorksiteScopesDomain(t *testing.T) {
 	if strings.Contains(full, "--full") {
 		t.Errorf("a full listing must not point at --full:\n%s", full)
 	}
-	for _, want := range []string{"context agent:", "context vocabulary:", "context rule:", "context adoption:", "context conformance:", "context distribution:", "context baseline:", "unanchored contracts: 5 missing"} {
+	for _, want := range []string{"context agent:", "context vocabulary:", "context rule:", "context adoption:", "context conformance:", "context distribution:", "context baseline:"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("full context missing %q:\n%s", want, full)
 		}
+	}
+	if strings.Contains(full, "unanchored contracts:") {
+		t.Errorf("clean full context reported unanchored contracts:\n%s", full)
 	}
 
 	stdout, stderr, code = runBin(t, repoRoot(t), os.Environ(), "context", "internal/domain/rule/root.go", "--format", "json")
@@ -193,30 +195,83 @@ func TestContextWorksiteScopesDomain(t *testing.T) {
 	if !d.Scoped || !d.Located {
 		t.Fatalf("scoped=%v located=%v", d.Scoped, d.Located)
 	}
-	if d.Counts.Contexts != 7 || d.Shown.Contexts != 1 || d.Shown.Invariants != 6 {
+	if d.Counts.Contexts != 7 || d.Shown.Contexts != 1 || d.Shown.Invariants != 3 {
 		t.Fatalf("counts %+v shown %+v", d.Counts, d.Shown)
 	}
 	if len(d.Contexts) != 1 || d.Contexts[0].Name != "rule" {
 		t.Fatalf("contexts = %+v", d.Contexts)
 	}
 	for _, inv := range d.Contexts[0].Invariants {
-		if inv.Key == "constraint-accepts-scope" {
-			if inv.Owner != "Rule" || inv.Anchor != "found" || !strings.HasPrefix(inv.Source, "internal/domain/rule/root.go:") {
-				t.Errorf("scope invariant not anchored at the root: %+v", inv)
-			}
-			continue
-		}
-		if inv.Owner != "Rule" || inv.Anchor != "missing" || inv.Source != "" {
-			t.Errorf("invariant = %+v", inv)
+		if inv.Owner != "Rule" || inv.Anchor != "found" || !strings.HasPrefix(inv.Source, "internal/domain/rule/root.go:") {
+			t.Errorf("invariant not anchored at root: %+v", inv)
 		}
 	}
-	if len(d.Unanchored) != 5 {
+	if len(d.Unanchored) != 0 {
 		t.Fatalf("unanchored = %+v", d.Unanchored)
 	}
-	for _, u := range d.Unanchored {
-		if u.Kind != "invariant" || u.Context != "rule" || u.Owner != "Rule" || u.Key == "" || !strings.HasPrefix(u.Expected, "method ") {
-			t.Errorf("unanchored entry = %+v", u)
+}
+
+// TestContextReportsUnanchoredContracts pins the unanchored-contract headline
+// and JSON entries when a recorded invariant lacks its ensure method on the root.
+func TestContextReportsUnanchoredContracts(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "go.mod", "module example.test/shop\n\ngo 1.24\n")
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+domain:
+  file: domain.arclint.yaml
+zones:
+  ordering:
+    paths: "internal/domain/ordering/**"
+    description: "Ordering bounded context."
+`)
+	write(t, root, "domain.arclint.yaml", `version: 1
+project: shop
+contexts:
+  ordering:
+    definition: "Customer orders."
+    aggregates:
+      Order:
+        definition: "A customer order."
+        identity: OrderID
+        invariants:
+          has-lines: "An Order carries at least one line item."
+    value_objects:
+      OrderID:
+        definition: "Identifies an Order."
+`)
+	write(t, root, "internal/domain/ordering/root.go", "package ordering\n\ntype OrderID string\ntype Order struct{ ID OrderID }\nfunc NewOrder(id OrderID) Order { return Order{ID: id} }\n")
+
+	stdout, stderr, code := runBin(t, root, os.Environ(), "context", "internal/domain/ordering/root.go")
+	if code != 0 {
+		t.Fatalf("context ordering/root.go: exit %d\nstderr: %s", code, stderr)
+	}
+	for _, want := range []string{
+		"  unanchored contracts: 1 missing\n",
+		"    missing: invariant has-lines of Order (context ordering)\n",
+		"      expected method EnsureHasLines on Order\n",
+		"    arclint check reports each as a Violation of the built-in rule of its block\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("missing %q:\n%s", want, stdout)
 		}
+	}
+
+	jsonOut, stderr, code := runBin(t, root, os.Environ(), "context", "internal/domain/ordering/root.go", "--format", "json")
+	if code != 0 {
+		t.Fatalf("context ordering/root.go json: exit %d\nstderr: %s", code, stderr)
+	}
+	var doc struct {
+		Domain struct {
+			Unanchored []struct {
+				Kind, Context, Owner, Key, Expected string
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil {
+		t.Fatalf("context json: %v\n%s", err, jsonOut)
+	}
+	if len(doc.Domain.Unanchored) != 1 || doc.Domain.Unanchored[0].Kind != "invariant" || doc.Domain.Unanchored[0].Key != "has-lines" {
+		t.Fatalf("unanchored = %+v", doc.Domain.Unanchored)
 	}
 }
 
@@ -275,10 +330,10 @@ func TestContextZoneNamedForContextKeepsItWhole(t *testing.T) {
 	if ruleCtx == nil {
 		t.Fatalf("context rule missing: %+v", ctx.Domain.Contexts)
 	}
-	if len(ruleCtx.Aggregates) != 1 || ruleCtx.Aggregates[0].Name != "Rule" || ruleCtx.Aggregates[0].Identity != "RuleID" || len(ruleCtx.Aggregates[0].Entities) != 2 {
+	if len(ruleCtx.Aggregates) != 1 || ruleCtx.Aggregates[0].Name != "Rule" || ruleCtx.Aggregates[0].Identity != "RuleID" || len(ruleCtx.Aggregates[0].Entities) != 0 {
 		t.Fatalf("context rule is not whole: %+v", *ruleCtx)
 	}
-	if len(ruleCtx.ValueObjects) != 21 || len(ruleCtx.Invariants) != 16 {
+	if len(ruleCtx.ValueObjects) != 26 || len(ruleCtx.Invariants) != 18 {
 		t.Fatalf("context rule is not whole: %d value objects, %d invariants in %+v", len(ruleCtx.ValueObjects), len(ruleCtx.Invariants), *ruleCtx)
 	}
 }

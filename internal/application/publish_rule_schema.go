@@ -1,14 +1,15 @@
 package application
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
 // PublishRuleSchema renders and writes the Rule Schema,
-// rules.arclint.schema.json, from rule.Schema(), the single source of
-// the ruleset grammar editors validate and autocomplete against.
+// rules.arclint.schema.json, from rule.SchemaDocument(), the single
+// source of the ruleset grammar editors validate and autocomplete against.
 type PublishRuleSchema struct {
 	writer ArtifactWriter
 }
@@ -21,13 +22,13 @@ func NewPublishRuleSchema(writer ArtifactWriter) (PublishRuleSchema, error) {
 	return PublishRuleSchema{writer: writer}, nil
 }
 
-// Render returns the schema bytes from rule.Schema().
+// Render encodes rule.SchemaDocument() as deterministic indented JSON.
 func (uc PublishRuleSchema) Render() ([]byte, error) {
-	out, err := rule.Schema()
+	out, err := json.MarshalIndent(rule.SchemaDocument(), "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("publish rule schema: %w", err)
+		return nil, fmt.Errorf("publish rule schema: marshal rule schema: %w", err)
 	}
-	return out, nil
+	return append(out, '\n'), nil
 }
 
 // Execute writes the schema under dir (default SchemaDirectory when

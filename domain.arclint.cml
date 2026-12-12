@@ -24,9 +24,6 @@ ContextMap {
   // @arclint description "adoption consumes the distribution model unchanged: an Installation keeps a VendoredPattern and resolves through PatternSources, so dependence flows adoption -> distribution and never back."
   distribution [U]->[D,CF] adoption
 
-  // @arclint description "conformance applies adoption's decisions as adoption records them: a Disablement stops a Rule's evaluation, an Exclusion removes subjects from what a Rule judges, and a Suppression keeps a finding reported without its gate effect, so dependence flows conformance -> adoption and never back."
-  adoption [U]->[D,CF] conformance
-
   // @arclint description "agent names Zones exactly as the ruleset declares them: context shows the Zones that own a path, and a change is covered once every Zone that owns it has been shown, so dependence flows agent -> rule and never back."
   rule [U]->[D,CF] agent
 
@@ -96,6 +93,13 @@ BoundedContext vocabulary {
 
 BoundedContext rule {
   domainVisionStatement = "The rule bounded context: the Rule aggregate's home, holding everything a Rule is made of and everything it names. The ruleset is rules.arclint.yaml; it may name the project's domain file under domain.file."
+  "Checks ruleset-level invariants across assembled Rules, including unique qualified RuleIDs across local, built-in, and pattern-distributed Rules."
+  Service RulesetCheck {
+    void ValidateRuleset();
+    "Two Rules with the same qualified RuleID cannot both exist in one repository; a repository Rule spelled with the RuleID of a Rule an extended Pattern distributes is rejected at load."
+    void assertUniqueQualifiedId() hint = "arclint.on=ValidateRuleset,arclint.verified_by=internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID";
+  }
+
   Aggregate Rule {
     "Enforceable architecture constraint configured in rules.arclint.yaml. Keeps its RuleID while rationale, scope, or severity change together. Aggregate evidence from rules.arclint.yaml header: Rule is the sole aggregate."
     Entity Rule {
@@ -104,26 +108,10 @@ BoundedContext rule {
       "A Rule's Constraint must accept its Scope."
       def void ensureConstraintAcceptsScope();
       "A Rule may carry an Expansion only as a structure Rule, and its parameters must be exactly the Expansion's resolution against the recorded language. When nothing is recorded the parameters are empty and the generated proposition says so."
-      def void ensureExpansionOnlyAsStructure();
+      def void ensureExpansionOnlyAsStructure() hint = "arclint.verified_by=internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods";
       "A Rule carries exactly one Constraint; a Rule written with two constraint keys, or with none and no Override target, is rejected at load."
-      def void ensureExactlyOneConstraint();
-      "Two Rules with the same qualified RuleID cannot both exist in one repository; a repository Rule spelled with the RuleID of a Rule an extended Pattern distributes is rejected at load."
-      def void ensureUniqueQualifiedId();
-      "A Zone in a repository ruleset has at least one path; a Zone written with no paths is legal only in a Pattern file, where a Binding supplies them later."
-      def void ensureZoneHasAPath();
-      "A Pattern lists its Zones without paths, and every Rule the Pattern distributes names only Zones the Pattern lists."
-      def void ensurePatternListsZonesWithoutPaths();
+      def void ensureExactlyOneConstraint() hint = "arclint.verified_by=internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods";
       Repository RuleRepository
-    }
-
-    "A named group of repository paths an architecture speaks about, identified by its ZoneName. A repository Zone owns paths and may affiliate with one bounded context; a Pattern Zone carries only a description and suggested paths."
-    Entity Zone {
-      ZoneName id key
-    }
-
-    "Named namespaced bundle of Rules, Zones, and Extensions published for repositories to extend at an exact PatternReference version. Distributed Rules qualify their RuleID by the Pattern name; repository runtime, scan, and domain choices stay local."
-    Entity Pattern {
-      PatternReference id key
     }
   }
 
@@ -220,8 +208,37 @@ BoundedContext rule {
       "Every Subject identifies either one repository-relative file or one declared Zone."
       def void ensureIdentifiesFileOrZone() hint = "arclint.verified_by=internal/domain/rule/builtin_test.go:TestContextSubject";
     }
+
+    "A named group of repository paths an architecture speaks about, identified by its ZoneName. A repository Zone owns paths and may affiliate with one bounded context; a Pattern Zone carries only a description and suggested paths."
+    ValueObject Zone {
+      "A Zone in a repository ruleset has at least one path; a Zone written with no paths is legal only in a Pattern file, where a Binding supplies them later."
+      def void ensureZoneHasAPath() hint = "arclint.verified_by=internal/domain/rule/rule_test.go:TestZoneRequiresAtLeastOnePath";
+    }
+
+    "Named namespaced bundle of Rules, Zones, and Extensions published for repositories to extend at an exact PatternReference version. Distributed Rules qualify their RuleID by the Pattern name; repository runtime, scan, and domain choices stay local."
+    ValueObject Pattern {
+      "A Pattern lists its Zones without paths, and every Rule the Pattern distributes names only Zones the Pattern lists."
+      def void ensurePatternListsZonesWithoutPaths() hint = "arclint.verified_by=internal/domain/rule/rule_test.go:TestPatternRejectsMalformedSpecs";
+    }
+
+    "The decision to stop evaluating one Rule for the repository, with a reason. The Rule and its provenance stay inspectable and the reason is reported wherever the Rule is listed."
+    ValueObject Disablement {
+      "A Disablement carries a reason; disabling without one is rejected at load."
+      def void ensureCarriesAReason();
+    }
+
+    "The decision removing selected paths or Zones from what one Rule judges, with a reason. Excluded subjects are reported as not applicable, never silently dropped."
+    ValueObject Exclusion {
+      "An Exclusion names at least one path or Zone and carries a reason; an Exclusion without either is rejected at load."
+      def void ensureNamesASubjectWithAReason();
+    }
+
+    "The decision keeping a finding one Rule produced at selected paths while removing its gate effect, with a reason. The finding is still reported as suppressed."
+    ValueObject Suppression {
+      "A Suppression names at least one path and carries a reason; a Suppression without either is rejected at load."
+      def void ensureNamesAPathWithAReason();
+    }
   }
-  // @arclint question "pattern-holds-rules" "In code a Pattern carries the Rules it distributes, which reads like a boundary of its own, while rules.arclint.yaml keeps Rule the sole aggregate and forbids a pattern home. Is Pattern a member of the Rule aggregate, as recorded here, or an aggregate whose members are Rules?"
 }
 
 BoundedContext adoption {
@@ -241,24 +258,6 @@ BoundedContext adoption {
       def void ensureNamesADistributedRule();
       "An Override carries no Constraint and no Rationale; adding either is rejected at load with the advice to add a new local Rule under a new RuleID."
       def void ensureCarriesNoAssertion();
-    }
-
-    "The decision to stop evaluating one Rule for the repository, with a reason. The Rule and its provenance stay inspectable and the reason is reported wherever the Rule is listed."
-    ValueObject Disablement {
-      "A Disablement carries a reason; disabling without one is rejected at load."
-      def void ensureCarriesAReason();
-    }
-
-    "The decision removing selected paths or Zones from what one Rule judges, with a reason. Excluded subjects are reported as not applicable, never silently dropped."
-    ValueObject Exclusion {
-      "An Exclusion names at least one path or Zone and carries a reason; an Exclusion without either is rejected at load."
-      def void ensureNamesASubjectWithAReason();
-    }
-
-    "The decision keeping a finding one Rule produced at selected paths while removing its gate effect, with a reason. The finding is still reported as suppressed."
-    ValueObject Suppression {
-      "A Suppression names at least one path and carries a reason; a Suppression without either is rejected at load."
-      def void ensureNamesAPathWithAReason();
     }
 
     "Adopts a Pattern in rules.arclint.yaml with its PatternReference and Zone Bindings, keeping a local VendoredPattern offline when not embedded in the binary."

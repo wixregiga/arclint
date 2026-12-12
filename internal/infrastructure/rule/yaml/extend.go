@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/wixregiga/arclint/internal/application"
+	"github.com/wixregiga/arclint/internal/domain/adoption"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
@@ -55,7 +56,7 @@ func (e Editor) Exists() (bool, error) {
 // is appended; a Zone the ruleset declares itself under a Pattern
 // Zone's name is bound to its declared paths and the declaration is
 // removed, because a Zone cannot be both declared and bound.
-func (e Editor) Extend(inst rule.Installation) (application.RulesetChange, error) {
+func (e Editor) Extend(inst adoption.Installation) (application.RulesetChange, error) {
 	if inst.IsZero() {
 		return application.RulesetChange{}, fmt.Errorf("extend ruleset: unconstructed installation")
 	}
@@ -166,7 +167,7 @@ func (d *editableDocument) nextTopKeyLine(i int) int {
 	return len(d.lines)
 }
 
-func (d *editableDocument) extend(inst rule.Installation) (application.RulesetChange, error) {
+func (d *editableDocument) extend(inst adoption.Installation) (application.RulesetChange, error) {
 	extendsKey, extendsVal, extendsIdx := d.key(keyExtends)
 	if extendsVal != nil && extendsVal.Kind == yaml.SequenceNode {
 		if existing := d.sameNamedEntry(extendsVal, inst.Reference()); existing != nil {
@@ -225,7 +226,7 @@ func (d *editableDocument) sameNamedEntry(seq *yaml.Node, ref rule.PatternRefere
 
 // replaceEntry moves an existing entry to the Installation's version,
 // keeping its bindings; the reported Installation carries them.
-func (d *editableDocument) replaceEntry(item *yaml.Node, inst rule.Installation) (application.RulesetChange, error) {
+func (d *editableDocument) replaceEntry(item *yaml.Node, inst adoption.Installation) (application.RulesetChange, error) {
 	pv := mappingValue(item, keyPattern)
 	existing, err := rule.ParsePatternReference(pv.Value)
 	if err != nil {
@@ -280,7 +281,7 @@ func (d *editableDocument) replaceScalar(n *yaml.Node, value string) error {
 var emptyFlowExtends = regexp.MustCompile(`^(\s*)extends\s*:\s*\[\s*\]\s*(#.*)?$`)
 
 // replaceEmptyFlowExtends turns `extends: []` into a block list.
-func (d *editableDocument) replaceEmptyFlowExtends(keyNode *yaml.Node, inst rule.Installation) error {
+func (d *editableDocument) replaceEmptyFlowExtends(keyNode *yaml.Node, inst adoption.Installation) error {
 	line := keyNode.Line - 1
 	m := emptyFlowExtends.FindStringSubmatch(d.lines[line])
 	if m == nil {
@@ -296,7 +297,7 @@ func (d *editableDocument) replaceEmptyFlowExtends(keyNode *yaml.Node, inst rule
 
 // insertExtendsBlock adds a whole extends section before zones, else
 // before rules, else at the end of the document.
-func (d *editableDocument) insertExtendsBlock(inst rule.Installation) {
+func (d *editableDocument) insertExtendsBlock(inst adoption.Installation) {
 	block := append([]string{"extends:"}, entryLines(inst, "  ")...)
 	at := len(d.lines)
 	for _, name := range []string{keyZones, keyRules} {
@@ -316,7 +317,7 @@ func (d *editableDocument) insertExtendsBlock(inst rule.Installation) {
 
 // foldDeclaredZones rebinds every Pattern Zone the ruleset declares
 // under zones to the declared paths and removes the declarations.
-func (d *editableDocument) foldDeclaredZones(inst *rule.Installation) ([]rule.ZoneName, error) {
+func (d *editableDocument) foldDeclaredZones(inst *adoption.Installation) ([]rule.ZoneName, error) {
 	_, zonesVal, zonesIdx := d.key(keyZones)
 	if zonesVal == nil || zonesVal.Kind != yaml.MappingNode {
 		return nil, nil
@@ -378,7 +379,7 @@ func (d *editableDocument) foldDeclaredZones(inst *rule.Installation) ([]rule.Zo
 
 // foldFlowZones refuses to edit a flow-style zones map, which has
 // no line structure to splice; the owner rewrites it as a block map.
-func (d *editableDocument) foldFlowZones(zonesVal *yaml.Node, inst *rule.Installation) error {
+func (d *editableDocument) foldFlowZones(zonesVal *yaml.Node, inst *adoption.Installation) error {
 	for _, m := range inst.Zones() {
 		if mappingValue(zonesVal, m.Name().String()) != nil {
 			return fmt.Errorf("zones declares %q, which the pattern binds, as part of a flow map; write zones as a block map and retry", m.Name())
@@ -457,7 +458,7 @@ func (d *editableDocument) bytes() []byte {
 // the Installation leaves the Zone unbound. When nothing is bound the
 // whole bind block is commented, so the document stays valid and the
 // loader names the unbound Zones.
-func entryLines(inst rule.Installation, indent string) []string {
+func entryLines(inst adoption.Installation, indent string) []string {
 	lines := []string{indent + "- pattern: " + inst.Reference().String()}
 	off := ""
 	if len(inst.Bindings()) == 0 {

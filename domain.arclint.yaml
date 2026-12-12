@@ -131,44 +131,24 @@ contexts:
           Aggregate evidence from rules.arclint.yaml header: Rule is the sole
           aggregate.
         identity: RuleID
-        entities:
-          Zone:
-            definition: >-
-              A named group of repository paths an architecture speaks about,
-              identified by its ZoneName. A repository Zone owns paths and may
-              affiliate with one bounded context; a Pattern Zone carries only a
-              description and suggested paths.
-            identity: ZoneName
-          Pattern:
-            definition: >-
-              Named namespaced bundle of Rules, Zones, and Extensions published
-              for repositories to extend at an exact PatternReference version.
-              Distributed Rules qualify their RuleID by the Pattern name;
-              repository runtime, scan, and domain choices stay local.
-            identity: PatternReference
         invariants:
           constraint-accepts-scope: >-
             A Rule's Constraint must accept its Scope.
-          expansion-only-as-structure: >-
-            A Rule may carry an Expansion only as a structure Rule, and its
-            parameters must be exactly the Expansion's resolution against the
-            recorded language. When nothing is recorded the parameters are empty
-            and the generated proposition says so.
-          exactly-one-constraint: >-
-            A Rule carries exactly one Constraint; a Rule written with two
-            constraint keys, or with none and no Override target, is rejected at
-            load.
-          unique-qualified-id: >-
-            Two Rules with the same qualified RuleID cannot both exist in one
-            repository; a repository Rule spelled with the RuleID of a Rule an
-            extended Pattern distributes is rejected at load.
-          zone-has-a-path: >-
-            A Zone in a repository ruleset has at least one path; a Zone written
-            with no paths is legal only in a Pattern file, where a Binding
-            supplies them later.
-          pattern-lists-zones-without-paths: >-
-            A Pattern lists its Zones without paths, and every Rule the Pattern
-            distributes names only Zones the Pattern lists.
+          expansion-only-as-structure:
+            statement: >-
+              A Rule may carry an Expansion only as a structure Rule, and its
+              parameters must be exactly the Expansion's resolution against the
+              recorded language. When nothing is recorded the parameters are
+              empty and the generated proposition says so.
+            verified_by:
+              - internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods
+          exactly-one-constraint:
+            statement: >-
+              A Rule carries exactly one Constraint; a Rule written with two
+              constraint keys, or with none and no Override target, is rejected
+              at load.
+            verified_by:
+              - internal/domain/rule/scope_test.go:TestRuleRootEnsureMethods
         repository: RuleRepository
     value_objects:
       RuleID:
@@ -339,12 +319,75 @@ contexts:
               one declared Zone.
             verified_by:
               - internal/domain/rule/builtin_test.go:TestContextSubject
-    questions:
-      pattern-holds-rules: >-
-        In code a Pattern carries the Rules it distributes, which reads like a
-        boundary of its own, while rules.arclint.yaml keeps Rule the sole
-        aggregate and forbids a pattern home. Is Pattern a member of the Rule
-        aggregate, as recorded here, or an aggregate whose members are Rules?
+      Zone:
+        definition: >-
+          A named group of repository paths an architecture speaks about,
+          identified by its ZoneName. A repository Zone owns paths and may
+          affiliate with one bounded context; a Pattern Zone carries only a
+          description and suggested paths.
+        invariants:
+          zone-has-a-path:
+            statement: >-
+              A Zone in a repository ruleset has at least one path; a Zone
+              written with no paths is legal only in a Pattern file, where a
+              Binding supplies them later.
+            verified_by:
+              - internal/domain/rule/rule_test.go:TestZoneRequiresAtLeastOnePath
+      Pattern:
+        definition: >-
+          Named namespaced bundle of Rules, Zones, and Extensions published for
+          repositories to extend at an exact PatternReference version.
+          Distributed Rules qualify their RuleID by the Pattern name; repository
+          runtime, scan, and domain choices stay local.
+        invariants:
+          pattern-lists-zones-without-paths:
+            statement: >-
+              A Pattern lists its Zones without paths, and every Rule the
+              Pattern distributes names only Zones the Pattern lists.
+            verified_by:
+              - internal/domain/rule/rule_test.go:TestPatternRejectsMalformedSpecs
+      Disablement:
+        definition: >-
+          The decision to stop evaluating one Rule for the repository, with a
+          reason. The Rule and its provenance stay inspectable and the reason is
+          reported wherever the Rule is listed.
+        invariants:
+          carries-a-reason: >-
+            A Disablement carries a reason; disabling without one is rejected at
+            load.
+      Exclusion:
+        definition: >-
+          The decision removing selected paths or Zones from what one Rule
+          judges, with a reason. Excluded subjects are reported as not
+          applicable, never silently dropped.
+        invariants:
+          names-a-subject-with-a-reason: >-
+            An Exclusion names at least one path or Zone and carries a reason;
+            an Exclusion without either is rejected at load.
+      Suppression:
+        definition: >-
+          The decision keeping a finding one Rule produced at selected paths
+          while removing its gate effect, with a reason. The finding is still
+          reported as suppressed.
+        invariants:
+          names-a-path-with-a-reason: >-
+            A Suppression names at least one path and carries a reason; a
+            Suppression without either is rejected at load.
+    services:
+      RulesetCheck:
+        definition: >-
+          Checks ruleset-level invariants across assembled Rules, including
+          unique qualified RuleIDs across local, built-in, and
+          pattern-distributed Rules.
+        assertions:
+          unique-qualified-id:
+            on: ValidateRuleset
+            statement: >-
+              Two Rules with the same qualified RuleID cannot both exist in one
+              repository; a repository Rule spelled with the RuleID of a Rule an
+              extended Pattern distributes is rejected at load.
+            verified_by:
+              - internal/domain/rule/ruleset_check_test.go:TestRulesetCheckRejectsDuplicateQualifiedID
   adoption:
     definition: >-
       How one repository takes on Rules a Pattern distributes: binding the
@@ -377,33 +420,6 @@ contexts:
             An Override carries no Constraint and no Rationale; adding either is
             rejected at load with the advice to add a new local Rule under a new
             RuleID.
-      Disablement:
-        definition: >-
-          The decision to stop evaluating one Rule for the repository, with a
-          reason. The Rule and its provenance stay inspectable and the reason is
-          reported wherever the Rule is listed.
-        invariants:
-          carries-a-reason: >-
-            A Disablement carries a reason; disabling without one is rejected at
-            load.
-      Exclusion:
-        definition: >-
-          The decision removing selected paths or Zones from what one Rule
-          judges, with a reason. Excluded subjects are reported as not
-          applicable, never silently dropped.
-        invariants:
-          names-a-subject-with-a-reason: >-
-            An Exclusion names at least one path or Zone and carries a reason;
-            an Exclusion without either is rejected at load.
-      Suppression:
-        definition: >-
-          The decision keeping a finding one Rule produced at selected paths
-          while removing its gate effect, with a reason. The finding is still
-          reported as suppressed.
-        invariants:
-          names-a-path-with-a-reason: >-
-            A Suppression names at least one path and carries a reason; a
-            Suppression without either is rejected at load.
       Installation:
         definition: >-
           Adopts a Pattern in rules.arclint.yaml with its PatternReference and
@@ -820,14 +836,6 @@ relations:
       adoption consumes the distribution model unchanged: an Installation keeps
       a VendoredPattern and resolves through PatternSources, so dependence flows
       adoption -> distribution and never back.
-  - from: adoption
-    to: conformance
-    kind: conformist
-    description: >-
-      conformance applies adoption's decisions as adoption records them: a
-      Disablement stops a Rule's evaluation, an Exclusion removes subjects from
-      what a Rule judges, and a Suppression keeps a finding reported without its
-      gate effect, so dependence flows conformance -> adoption and never back.
   - from: rule
     to: agent
     kind: conformist

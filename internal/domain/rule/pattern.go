@@ -3,7 +3,6 @@ package rule
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -129,34 +128,6 @@ func (m PatternZone) SuggestedPaths() []Glob {
 	return append([]Glob(nil), m.suggestedPaths...)
 }
 
-// Binding gives one PatternZone its paths in an adopting repository.
-type Binding struct {
-	zone  ZoneName
-	paths []Glob
-}
-
-// NewBinding requires a valid Zone name and at least one path.
-func NewBinding(zone ZoneName, paths []Glob) (Binding, error) {
-	if err := zone.validate(); err != nil {
-		return Binding{}, err
-	}
-	if len(paths) == 0 {
-		return Binding{}, fmt.Errorf("binding %s: at least one path required", zone)
-	}
-	for _, g := range paths {
-		if g.IsZero() {
-			return Binding{}, fmt.Errorf("binding %s: unconstructed path", zone)
-		}
-	}
-	return Binding{zone: zone, paths: append([]Glob(nil), paths...)}, nil
-}
-
-// Zone is the bound PatternZone's name.
-func (b Binding) Zone() ZoneName { return b.zone }
-
-// Paths are the globs the repository gives the Zone.
-func (b Binding) Paths() []Glob { return append([]Glob(nil), b.paths...) }
-
 // PatternSpec is the complete input for constructing a Pattern.
 type PatternSpec struct {
 	Namespace     string
@@ -281,51 +252,7 @@ func (p Pattern) Extensions() []PatternExtension {
 	return append([]PatternExtension(nil), p.extensions...)
 }
 
-// Bind gives every Zone the Pattern lists its repository paths. Every
-// listed Zone must be bound and no Binding may name a Zone the
-// Pattern does not list; the result is the concrete Zones, in the
-// Pattern's declared order, each carrying the Pattern's description.
-func (p Pattern) Bind(bindings []Binding) ([]Zone, error) {
-	byName := map[ZoneName]Binding{}
-	for _, b := range bindings {
-		if _, dup := byName[b.zone]; dup {
-			return nil, fmt.Errorf("pattern %s: zone %q bound twice", p.ref, b.zone)
-		}
-		byName[b.zone] = b
-	}
-	declared := map[ZoneName]bool{}
-	out := make([]Zone, 0, len(p.zones))
-	var unbound []string
-	for _, m := range p.zones {
-		declared[m.name] = true
-		b, ok := byName[m.name]
-		if !ok {
-			unbound = append(unbound, string(m.name))
-			continue
-		}
-		mod, err := NewZone(m.name, m.description, b.paths)
-		if err != nil {
-			return nil, fmt.Errorf("pattern %s: %v", p.ref, err)
-		}
-		out = append(out, mod)
-	}
-	if len(unbound) > 0 {
-		return nil, fmt.Errorf("pattern %s: unbound zones %s; bind each under extends[].bind", p.ref, strings.Join(unbound, ", "))
-	}
-	var unknown []string
-	for name := range byName {
-		if !declared[name] {
-			unknown = append(unknown, string(name))
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		return nil, fmt.Errorf("pattern %s: bind names zones the pattern does not list: %s", p.ref, strings.Join(unknown, ", "))
-	}
-	return out, nil
-}
-
-// PatternExtension is one installable Sobek entry file carried by a Pattern.
+// PatternExtension is one installable extension entry file carried by a Pattern.
 type PatternExtension struct {
 	fileName string
 	source   string
@@ -349,7 +276,7 @@ func (e PatternExtension) FileName() string { return e.fileName }
 func (e PatternExtension) Source() string { return e.source }
 
 // InstallableExtensionFileName reports whether fileName is an installable
-// Sobek entry basename: a non-hidden .ts or .js file that is not a
+// extension entry basename: a non-hidden .ts or .js file that is not a
 // declaration file.
 func InstallableExtensionFileName(fileName string) bool {
 	return validateExtensionFileName(fileName) == nil

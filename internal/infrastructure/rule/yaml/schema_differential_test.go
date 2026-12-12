@@ -30,15 +30,21 @@ func repoRoot(t *testing.T) string {
 	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..")
 }
 
+func marshalRuleSchema(t *testing.T) []byte {
+	t.Helper()
+	out, err := json.MarshalIndent(rule.SchemaDocument(), "", "  ")
+	if err != nil {
+		t.Fatalf("marshal rule schema: %v", err)
+	}
+	return append(out, '\n')
+}
+
 // TestPublishedSchemaMatchesDomain is the drift half of the Rule Schema
 // invariant: the release copy under docs/schemas and the dogfood copy
-// under .arclint/schemas are both byte-for-byte what rule.Schema()
-// produces. Regenerate with make schemas.
+// under .arclint/schemas are both byte-for-byte what rule.SchemaDocument()
+// produces when marshaled. Regenerate with make schemas.
 func TestPublishedSchemaMatchesDomain(t *testing.T) {
-	want, err := rule.Schema()
-	if err != nil {
-		t.Fatalf("rule.Schema: %v", err)
-	}
+	want := marshalRuleSchema(t)
 	for _, dir := range []string{"docs/schemas", ".arclint/schemas"} {
 		published := filepath.Join(repoRoot(t), filepath.FromSlash(dir), rule.SchemaFileName)
 		got, err := os.ReadFile(published)
@@ -56,10 +62,7 @@ func TestPublishedSchemaMatchesDomain(t *testing.T) {
 // reference repeats, the contract the Spectral ruleset enforces on the
 // committed file and editors rely on for hover text.
 func TestPublishedSchemaIdentifiesItself(t *testing.T) {
-	data, err := rule.Schema()
-	if err != nil {
-		t.Fatalf("rule.Schema: %v", err)
-	}
+	data := marshalRuleSchema(t)
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("unmarshal schema: %v", err)
@@ -115,10 +118,7 @@ func TestPublishedSchemaIdentifiesItself(t *testing.T) {
 // engine uses for extension parameter schemas.
 func compileRuleSchema(t *testing.T) *sj.Schema {
 	t.Helper()
-	data, err := rule.Schema()
-	if err != nil {
-		t.Fatalf("rule.Schema: %v", err)
-	}
+	data := marshalRuleSchema(t)
 	doc, err := sj.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("unmarshal schema: %v", err)

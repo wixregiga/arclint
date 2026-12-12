@@ -12,14 +12,16 @@ import (
 // reproducible: identical across calls, valid JSON, indented, and
 // newline-terminated so the committed file compares byte-for-byte.
 func TestSchemaIsDeterministicIndentedJSON(t *testing.T) {
-	first, err := rule.Schema()
+	first, err := json.MarshalIndent(rule.SchemaDocument(), "", "  ")
 	if err != nil {
-		t.Fatalf("Schema: %v", err)
+		t.Fatalf("SchemaDocument marshal: %v", err)
 	}
-	second, err := rule.Schema()
+	first = append(first, '\n')
+	second, err := json.MarshalIndent(rule.SchemaDocument(), "", "  ")
 	if err != nil {
-		t.Fatalf("Schema (second call): %v", err)
+		t.Fatalf("SchemaDocument marshal (second call): %v", err)
 	}
+	second = append(second, '\n')
 	if !bytes.Equal(first, second) {
 		t.Errorf("Schema output differs between calls")
 	}
@@ -191,10 +193,11 @@ func containsString(list []any, want string) bool {
 
 func schemaTree(t *testing.T) map[string]any {
 	t.Helper()
-	data, err := rule.Schema()
+	data, err := json.MarshalIndent(rule.SchemaDocument(), "", "  ")
 	if err != nil {
-		t.Fatalf("Schema: %v", err)
+		t.Fatalf("SchemaDocument marshal: %v", err)
 	}
+	data = append(data, '\n')
 	var doc map[string]any
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("unmarshal schema: %v", err)
