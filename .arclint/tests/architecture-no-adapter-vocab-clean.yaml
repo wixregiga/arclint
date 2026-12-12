@@ -1,0 +1,10 @@
+rule: architecture/no-adapter-vocabulary-in-core
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/domain/booking/hotel.go: |
+    package booking
+    type HotelDashboard struct{}
+    type TelemetryReport struct{}
+expect: []

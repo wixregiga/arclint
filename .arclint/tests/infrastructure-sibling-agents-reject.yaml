@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-agent-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/agents/markdown/md.go: |
+    package markdown
+    type Block struct{}
+  internal/infrastructure/agents/hooks/hooks.go: |
+    package hooks
+    import "fixture/internal/infrastructure/agents/markdown"
+    func Leak(_ markdown.Block) {}
+expect:
+  - path: internal/infrastructure/agents/hooks/hooks.go
+    line: 2
+    message: 'Adapter folder "internal/infrastructure/agents/hooks" cannot import sibling adapter folder "internal/infrastructure/agents/markdown"'

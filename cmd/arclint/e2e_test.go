@@ -191,7 +191,7 @@ func TestRulesListsRuleset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuiltIn: %v", err)
 	}
-	const local = 40
+	const local = 50
 	if len(lines) != len(builtIns)+local {
 		t.Errorf("rules listed = %d, want %d built in and %d local\n%s", len(lines), len(builtIns), local, stdout)
 	}

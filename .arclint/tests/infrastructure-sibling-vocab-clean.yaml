@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-vocab-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/vocab/yaml/repo.go: |
+    package yaml
+    type Repo struct{}
+  internal/infrastructure/vocab/cml/syntax/ast.go: |
+    package syntax
+    type Node struct{}
+  internal/infrastructure/vocab/cml/repo.go: |
+    package cml
+    import "fixture/internal/infrastructure/vocab/cml/syntax"
+    func Parse(_ syntax.Node) {}
+expect: []

@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-pattern-sources-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/pattern/filesystem/fs.go: |
+    package filesystem
+    type Source struct{}
+  internal/infrastructure/pattern/registry/reg.go: |
+    package registry
+    import "fixture/internal/infrastructure/pattern/filesystem"
+    func Leak(_ filesystem.Source) {}
+expect:
+  - path: internal/infrastructure/pattern/registry/reg.go
+    line: 2
+    message: 'Adapter folder "internal/infrastructure/pattern/registry" cannot import sibling adapter folder "internal/infrastructure/pattern/filesystem"'

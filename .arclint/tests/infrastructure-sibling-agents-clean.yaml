@@ -1,0 +1,12 @@
+rule: infrastructure/sibling-agent-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/agents/hooks/hooks.go: |
+    package hooks
+    type Activity struct{}
+  internal/infrastructure/agents/markdown/md.go: |
+    package markdown
+    type Block struct{}
+expect: []

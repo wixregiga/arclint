@@ -1,0 +1,13 @@
+rule: infrastructure/sibling-pattern-sources-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/pattern/files/files.go: |
+    package files
+    type Entry struct{}
+  internal/infrastructure/pattern/embedded/embedded.go: |
+    package embedded
+    import "fixture/internal/infrastructure/pattern/files"
+    func Read(_ files.Entry) {}
+expect: []

@@ -1,0 +1,13 @@
+rule: vocabulary/no-adapter-names-in-domain-recording
+files:
+  domain.arclint.yaml: |
+    version: 1
+    project: sample
+    description: Plain business rules.
+    contexts:
+      rules:
+        definition: Uses Tree-Sitter to scan source files.
+expect:
+  - path: domain.arclint.yaml
+    line: 5
+    message: 'Domain recording entry "context rules" mentions adapter/vendor term "treesitter"; keep domain model in business language only'

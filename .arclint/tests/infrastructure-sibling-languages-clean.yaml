@@ -1,0 +1,13 @@
+rule: infrastructure/sibling-languages-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/language/fanout/fanout.go: |
+    package fanout
+    type Batch struct{}
+  internal/infrastructure/language/golang/golang.go: |
+    package golang
+    import "fixture/internal/infrastructure/language/fanout"
+    func Run(_ fanout.Batch) {}
+expect: []

@@ -1,0 +1,7 @@
+rule: application/files-speak-the-vocabulary
+files:
+  internal/application/utils.go: |
+    package application
+expect:
+  - path: internal/application/utils.go
+    message: 'path forbidden by structure rule "internal/application/**/utils.go" of Zone "application"'

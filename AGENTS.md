@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 68 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 78 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -60,6 +60,8 @@ Relations: vocabulary → rule (conformist); vocabulary → conformance (conform
 
 ### Zones and their rules
 
+A rule that selects several zones is stated once under Rules shared by several zones; each zone it selects lists its id under shared rules.
+
 - **domain**: Rule aggregate and domain values; stdlib-only. (paths internal/domain/**)
   - imports no other zone; external imports forbidden
   - rule-is-sole-aggregate: contains files matching ["internal/domain/rule/root.go"] and contains no files matching ["internal/domain/architecture/**", "internal/domain/pattern/**", "internal/domain/baseline/root.go", "internal/domain/conformance/root.go", "internal/domain/distribution/root.go"] Rationale: Rule is the only aggregate: it has a root, and no other aggregate root exists.
@@ -67,14 +69,24 @@ Relations: vocabulary → rule (conformist); vocabulary → conformance (conform
   - files-speak-the-vocabulary: contains no files matching ["internal/domain/**/model.go", "internal/domain/**/types.go", "internal/domain/**/util.go", "internal/domain/**/utils.go", "internal/domain/**/helpers.go", "internal/domain/**/common.go"] Rationale: Domain files are named for the concept they hold, never for a generic container.
   - errors-name-their-subject (exact for its pattern; rationale not checked): contains no line matching /\bErr(NotFound|Invalid|Failed|Exists)\b/ Rationale: Domain errors name their subject; a bare ErrNotFound or ErrInvalid is forbidden.
   - aggregate-skeleton (warning): contains files matching ["internal/domain/rule/root.go", "internal/domain/rule/repository.go"] (derived from each recorded domain.aggregates) Rationale: Every recorded aggregate owns a home declaring its root and its Repository.
+  - shared rules: architecture/no-adapter-vocabulary-in-core
 - **application**: Action-named use cases coordinating domain objects through ports. (paths internal/application/**)
   - imports only: domain; external imports forbidden
+  - files-speak-the-vocabulary: contains no files matching ["internal/application/**/model.go", "internal/application/**/models.go", "internal/application/**/types.go", "internal/application/**/util.go", "internal/application/**/utils.go", "internal/application/**/helper.go", "internal/application/**/helpers.go", "internal/application/**/common.go", "internal/application/**/misc.go", "internal/application/**/manager.go", "internal/application/**/handler.go", "internal/application/**/processor.go"] Rationale: Application files are named for a use case, never a generic container.
+  - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Application use cases return errors and never panic in production code.
   - core-actions-present: contains files matching ["internal/application/list_rules.go", "internal/application/assess_conformance.go", "internal/application/capture_baseline.go", "internal/application/list_patterns.go"] Rationale: The core use cases exist under their action names.
+  - shared rules: architecture/no-adapter-vocabulary-in-core
 - **infrastructure**: Outbound technology adapters implementing inward-owned ports. (paths internal/infrastructure/**)
   - imports only: application, domain
+  - sibling-languages-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [fanout], root: internal/infrastructure/language/) Rationale: Sibling language adapter folders stay decoupled and never import each other.
+  - sibling-pattern-sources-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [files], root: internal/infrastructure/pattern/) Rationale: Sibling pattern source adapters stay decoupled and never import each other.
+  - sibling-vocab-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/vocab/) Rationale: Sibling vocabulary format adapters under vocab/ stay decoupled.
+  - sibling-agent-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/agents/) Rationale: Sibling coding-agent integration adapters stay decoupled.
+  - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation.
   - stdlib-table-present: contains files matching ["internal/infrastructure/language/golang/stdlib_gen.go"] Rationale: The Go language adapter embeds its generated stdlib table.
 - **delivery**: CLI adapters for inbound command translation and outbound Report rendering. (paths internal/delivery/**)
   - imports only: application, domain
+  - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Delivery handlers and renderers return errors instead of panicking.
   - cli-seal-present: contains files matching ["internal/delivery/cli/cli.go", "internal/delivery/cli/factory/factory.go", "internal/delivery/cli/adapters/cobra/cobra.go", "internal/delivery/cli/report.go", "internal/delivery/cli/reportfactory/factory.go", "internal/delivery/cli/adapters/report/plain/plain.go", "internal/delivery/cli/adapters/report/json/json.go", "internal/delivery/cli/adapters/report/lipgloss/lipgloss.go"] Rationale: The CLI seal and the report seal are both complete.
 - **cli_interface**: Framework-neutral CLI commands, reports, and adapter ports. (paths internal/delivery/cli/*.go)
   - imports only: application, domain; external imports forbidden
@@ -95,6 +107,8 @@ Relations: vocabulary → rule (conformist); vocabulary → conformance (conform
   - main-present: contains files matching ["cmd/arclint/main.go"] Rationale: The arclint binary has a main.
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
+- **domain_recording**: Recorded ubiquitous language file kept in business terms free of adapter or vendor names. (paths domain.arclint.yaml)
+  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
 - **vocabulary**: The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against. (paths internal/domain/vocab/**)
 - **rule**: The rule bounded context: the Rule aggregate's home. (paths internal/domain/rule/**)
 - **conformance**: The conformance bounded context, downstream conformist of rule. (paths internal/domain/conformance/**)
@@ -118,6 +132,10 @@ Relations: vocabulary → rule (conformist); vocabulary → conformance (conform
 - **web_shared**: Purpose-named browser libraries, UI primitives, transport contracts, and configuration without project-domain policy. (paths web/src/shared/**)
 - **web_standalone**: Standalone browser startup; chooses the mount target and opts into PWA lifecycle. (paths web/src/app/entrypoints/start-web.ts)
 - **web_pwa**: Standalone PWA registration, updates, and worker lifecycle; never implicit in an embedded mount. (paths web/src/app/pwa/**)
+
+### Rules shared by several zones
+
+- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
 
 ### Built-in rules
 
@@ -167,6 +185,7 @@ Relations: vocabulary → rule (conformist); vocabulary → conformance (conform
 
 ### Extension rules
 
+`.arclint/extensions/anti_slop.ts` default-exports the rule definitions: adapter-folder-isolation, no-adapter-vocabulary-leak, no-adapter-vocabulary-in-domain, context-folders-match-recording.
 `.arclint/extensions/web_boundaries.ts` default-exports the rule definitions: web-source-layout, web-slice-isolation, web-public-interfaces.
 <!-- arclint:agents:end -->
 

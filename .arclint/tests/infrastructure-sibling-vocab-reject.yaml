@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-vocab-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/vocab/yaml/repo.go: |
+    package yaml
+    type Repo struct{}
+  internal/infrastructure/vocab/cml/repo.go: |
+    package cml
+    import "fixture/internal/infrastructure/vocab/yaml"
+    func Leak(_ yaml.Repo) {}
+expect:
+  - path: internal/infrastructure/vocab/cml/repo.go
+    line: 2
+    message: 'Adapter folder "internal/infrastructure/vocab/cml" cannot import sibling adapter folder "internal/infrastructure/vocab/yaml"'
