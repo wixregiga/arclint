@@ -418,6 +418,37 @@ rules:
 	}
 }
 
+// TestBaselineRefreshNeverAbsorbsNewFindings proves refreshing prunes resolved
+// debt without adopting newly introduced active violations.
+func TestBaselineRefreshNeverAbsorbsNewFindings(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+zones:
+  src: src/**
+rules:
+  src/snake:
+    on: src
+    files: "src/**/*.go"
+    naming: snake_case
+`)
+	write(t, root, "src/BadOne.go", "package src\n")
+	write(t, root, "src/BadKeep.go", "package src\n")
+	if _, stderr, code := runBin(t, root, os.Environ(), "baseline", "capture"); code != 0 {
+		t.Fatalf("capture failed (%d): %s", code, stderr)
+	}
+	if err := os.Rename(filepath.Join(root, "src", "BadOne.go"), filepath.Join(root, "src", "good_one.go")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "src/NewBad.go", "package src\n")
+	stdout, stderr, code := runBin(t, root, os.Environ(), "baseline", "refresh")
+	if code != 0 || !strings.Contains(stdout, "1 stale entr(ies) dropped") {
+		t.Fatalf("refresh exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if checkOut, _, checkCode := runBin(t, root, os.Environ(), "check"); checkCode != 1 || !strings.Contains(checkOut, "NewBad.go") {
+		t.Fatalf("check after refresh must gate on NewBad.go, got exit %d\n%s", checkCode, checkOut)
+	}
+}
+
 // TestLegacyFormatRejected pins the strict grammar: the retired
 // ruleset constructs fail loudly as configuration errors.
 func TestLegacyFormatRejected(t *testing.T) {

@@ -167,7 +167,7 @@ func (e *Evaluator) host(supplied conformance.Facts, knowledge vocab.UbiquitousL
 		for _, imp := range observed {
 			targets := zoneNames(imp.TargetZones)
 			out = append(out, ImportInfo{
-				Path: imp.Path, Line: imp.Line, Class: string(imp.Class),
+				Path: imp.Path, Name: imp.Name, Line: imp.Line, Class: string(imp.Class),
 				TargetDir: imp.TargetDir, TargetFile: imp.TargetFile,
 				TargetZones: targets, TargetObserved: imp.TargetObserved,
 			})

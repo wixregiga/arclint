@@ -121,10 +121,14 @@ func TestExtensionContractAcrossExecutionPaths(t *testing.T) {
 		if language.targetKind == "directory" {
 			targetFile = ""
 		}
+		importName := ""
+		if language.name == "go" {
+			importName = "_"
+		}
 		input, err := json.Marshal(map[string]any{
 			"subject": subject, "importer": importer, "excluded": excluded, "outside": outside,
 			"content": language.content, "declaration": language.declaration, "empty": empty,
-			"outgoingImport": map[string]any{"path": language.outgoingSpecifier, "line": language.line,
+			"outgoingImport": map[string]any{"path": language.outgoingSpecifier, "name": importName, "line": language.line,
 				"class": "internal", "targetDir": "outside", "targetFile": targetFile,
 				"targetZones": []string{}, "targetObserved": true},
 			"outgoing": map[string]any{"sourcePath": subject, "targetPath": language.outgoingTarget,

@@ -458,6 +458,8 @@ BoundedContext baseline {
       def void ensureUnevaluatedRulesNeverStale() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestNotEvaluatedRuleKeepsItsBaseline";
       "A Snapshot rejects duplicate entry fingerprints so captured match counts never collide."
       def void ensureUniqueFingerprints() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestAmbiguousIdentitiesRejected";
+      "Refreshing a Snapshot drops resolved findings and reduces counts without adopting newly introduced violations."
+      def void ensureRefreshNeverAddsFindings() hint = "arclint.verified_by=internal/domain/baseline/snapshot_test.go:TestSnapshotPruneNeverAddsNewFindings";
     }
 
     "Stable line-independent fingerprint and match count for one captured Violation."

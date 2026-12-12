@@ -434,3 +434,104 @@ func TestInitializeRepositoryEscapesAControlCharacterInTheDomainFile(t *testing.
 		}
 	}
 }
+
+func TestZonePolicyMergesMultipleRules(t *testing.T) {
+	cfg, _ := fixture(t, "m/ok.go")
+	aAllow, err := rule.NewAllowList("a", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bAllow, err := rule.NewAllowList("b", "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, err := rule.New(rule.Spec{
+		ID:     "first",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &aAllow},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := rule.New(rule.Spec{
+		ID:     "second",
+		Type:   rule.TypeConsumes,
+		Params: rule.ConsumesParams{Internal: &bAllow, External: rule.ImportForbid, Stdlib: rule.ImportForbid},
+		Scope:  scope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Rules = append(cfg.Rules, r1, r2)
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, emptyKnowledge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := uc.Execute(application.ContextRequest{Paths: []string{"m/ok.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ctx.Zones) != 1 {
+		t.Fatalf("zones = %+v", ctx.Zones)
+	}
+	p := ctx.Zones[0]
+	if !p.InternalRestricted || len(p.Internal) != 1 || p.Internal[0] != "b" {
+		t.Errorf("merged Internal = %+v (restricted=%v), want [b]", p.Internal, p.InternalRestricted)
+	}
+	if p.External != "forbid" || p.Stdlib != "forbid" {
+		t.Errorf("merged External=%q Stdlib=%q, want both forbid", p.External, p.Stdlib)
+	}
+}
+
+func TestArchitecturalContextIncludesIndependenceRules(t *testing.T) {
+	cfg, _ := fixture(t, "m/sub/file.go")
+	fg, err := rule.NewGlob("m/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoScope, err := rule.RepositoryScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ind, err := rule.New(rule.Spec{
+		ID:     "m/independent",
+		Type:   rule.TypeIndependence,
+		Params: rule.IndependenceParams{Folders: []rule.Glob{fg}},
+		Scope:  repoScope,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Rules = append(cfg.Rules, ind)
+	uc, err := application.NewGetArchitecturalContext(fakeRepository{cfg}, emptyKnowledge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath, err := uc.Execute(application.ContextRequest{Paths: []string{"m/sub/file.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byZone, err := uc.Execute(application.ContextRequest{Zones: []string{"m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasRule := func(c application.ArchitecturalContext) bool {
+		for _, r := range c.Rules {
+			if r.Summary.ID == "m/independent" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasRule(byPath) {
+		t.Errorf("independence rule missing from path context: %+v", byPath.Rules)
+	}
+	if !hasRule(byZone) {
+		t.Errorf("independence rule missing from zone context: %+v", byZone.Rules)
+	}
+}

@@ -210,3 +210,59 @@ func TestNotEvaluatedRuleKeepsItsBaseline(t *testing.T) {
 		t.Errorf("Capture over a Rule not evaluated = %v, want a refusal naming m/spin", err)
 	}
 }
+
+func TestSnapshotPruneNeverAddsNewFindings(t *testing.T) {
+	before := assess(t, "m/BadOne.go", "m/BadKeep.go")
+	snapshot, err := baseline.Capture(before, "rev-1")
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	after := assess(t, "m/good_one.go", "m/BadKeep.go", "m/NewBad.go")
+	pruned, stale, err := snapshot.Prune(after)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if pruned.Identity() != "rev-1" {
+		t.Errorf("Identity = %q, want rev-1", pruned.Identity())
+	}
+	if len(stale) != 1 || stale[0].Subject() != "m/BadOne.go" {
+		t.Errorf("stale = %+v, want m/BadOne.go", stale)
+	}
+	entries := pruned.Entries()
+	if len(entries) != 1 || entries[0].Subject() != "m/BadKeep.go" {
+		t.Errorf("pruned entries = %+v, want only m/BadKeep.go", entries)
+	}
+}
+
+func TestSnapshotPruneReducesCountAndDropsResolved(t *testing.T) {
+	dup, err := baseline.NewEntry("t/p:m/snake", "m/BadKeep.go", "file name \"BadKeep.go\" violates naming rule snake_case", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := baseline.New([]string{"t/p:m/snake"}, []baseline.Entry{dup}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := assess(t, "m/BadKeep.go")
+	pruned, stale, err := snapshot.Prune(after)
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if len(stale) != 1 || stale[0].Count() != 2 {
+		t.Errorf("stale = %+v, want count 2 dropped", stale)
+	}
+	if got := pruned.Entries(); len(got) != 1 || got[0].Count() != 1 {
+		t.Errorf("pruned entries = %+v, want count 1 retained", got)
+	}
+}
+
+func TestSnapshotPruneRefusesIncomplete(t *testing.T) {
+	snapshot, err := baseline.New([]string{"t/p:m/snake"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := assessStopped(t, "m/a.go")
+	if _, _, err := snapshot.Prune(stopped); err == nil || !strings.Contains(err.Error(), "m/spin") {
+		t.Errorf("Prune over incomplete assessment = %v, want refusal naming m/spin", err)
+	}
+}

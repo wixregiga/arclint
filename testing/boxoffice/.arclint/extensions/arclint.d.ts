@@ -36,6 +36,10 @@ declare module "arclint" {
    */
   export interface ImportInfo {
     path: string;
+    /**
+     * Name carries an alias, dot (.), or blank (_) specifier name in Go imports, else "".
+     */
+    name: string;
     line: number /* int */;
     /**
      * Class is stdlib | internal | external | unknown | cgo.

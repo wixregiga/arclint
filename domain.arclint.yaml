@@ -753,6 +753,12 @@ contexts:
               counts never collide.
             verified_by:
               - internal/domain/baseline/snapshot_test.go:TestAmbiguousIdentitiesRejected
+          refresh-never-adds-findings:
+            statement: >-
+              Refreshing a Snapshot drops resolved findings and reduces counts
+              without adopting newly introduced violations.
+            verified_by:
+              - internal/domain/baseline/snapshot_test.go:TestSnapshotPruneNeverAddsNewFindings
       Entry:
         definition: >-
           Stable line-independent fingerprint and match count for one captured

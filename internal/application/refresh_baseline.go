@@ -1,10 +1,6 @@
 package application
 
-import (
-	"fmt"
-
-	"github.com/wixregiga/arclint/internal/domain/baseline"
-)
+import "fmt"
 
 // RefreshBaselineResult is the plain result value.
 type RefreshBaselineResult struct {
@@ -16,10 +12,9 @@ type RefreshBaselineResult struct {
 	RemovedStale int
 }
 
-// RefreshBaseline replaces the committed Baseline after explicit
-// comparison with a later assessment: stale entries are dropped,
-// current findings are re-adopted, and refusing to refresh a Baseline
-// that does not exist keeps capture an explicit first decision.
+// RefreshBaseline prunes the committed Baseline against a later
+// assessment: resolved findings are dropped and reduced counts shrink,
+// while newly introduced violations are never silently absorbed.
 type RefreshBaseline struct {
 	assess    AssessConformance
 	baselines BaselineSource
@@ -43,7 +38,7 @@ func NewRefreshBaseline(assess AssessConformance, baselines BaselineSource,
 	return RefreshBaseline{assess: assess, baselines: baselines, output: output}, nil
 }
 
-// Execute compares, replaces, and persists.
+// Execute prunes stale entries and persists the narrowed Snapshot.
 func (uc RefreshBaseline) Execute() (RefreshBaselineResult, error) {
 	existing, present, err := uc.baselines.Load()
 	if err != nil {
@@ -56,13 +51,9 @@ func (uc RefreshBaseline) Execute() (RefreshBaselineResult, error) {
 	if err != nil {
 		return RefreshBaselineResult{}, err
 	}
-	stale, err := existing.StaleEntries(assessment)
+	snapshot, stale, err := existing.Prune(assessment)
 	if err != nil {
-		return RefreshBaselineResult{}, fmt.Errorf("compare baseline: %w", err)
-	}
-	snapshot, err := baseline.Capture(assessment, existing.Identity())
-	if err != nil {
-		return RefreshBaselineResult{}, fmt.Errorf("capture baseline: %w", err)
+		return RefreshBaselineResult{}, fmt.Errorf("prune baseline: %w", err)
 	}
 	if err := uc.output.Write(snapshot); err != nil {
 		return RefreshBaselineResult{}, fmt.Errorf("write baseline: %w", err)

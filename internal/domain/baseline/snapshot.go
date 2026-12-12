@@ -147,8 +147,47 @@ func (s Snapshot) Apply(a conformance.Assessment) (conformance.Assessment, []Ent
 			stale = append(stale, s.entries[fp].withCount(n))
 		}
 	}
-	sort.Slice(stale, func(i, j int) bool {
-		a, b := stale[i], stale[j]
+	sortEntries(stale)
+	return relabeled, stale, nil
+}
+
+// Prune reconciles an existing Snapshot against a later completed
+// Assessment: resolved findings drop, reduced counts shrink to what
+// still occurs, and newly introduced violations are never absorbed.
+func (s Snapshot) Prune(a conformance.Assessment) (Snapshot, []Entry, error) {
+	if !a.Complete() {
+		return Snapshot{}, nil, fmt.Errorf("baseline: rule(s) %s were not evaluated; prune after every rule evaluates",
+			strings.Join(a.NotEvaluatedRules(), ", "))
+	}
+	observed := map[string]int{}
+	for _, v := range a.ActiveViolations() {
+		observed[v.Fingerprint()]++
+	}
+	var kept []Entry
+	var stale []Entry
+	for fp, e := range s.entries {
+		obs := observed[fp]
+		if obs >= e.count {
+			kept = append(kept, e)
+			continue
+		}
+		stale = append(stale, e.withCount(e.count-obs))
+		if obs > 0 {
+			kept = append(kept, e.withCount(obs))
+		}
+	}
+	sortEntries(kept)
+	sortEntries(stale)
+	pruned, err := New(a.AppliedRules(), kept, s.identity)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	return pruned, stale, nil
+}
+
+func sortEntries(entries []Entry) {
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
 		if a.ruleID != b.ruleID {
 			return a.ruleID < b.ruleID
 		}
@@ -157,7 +196,6 @@ func (s Snapshot) Apply(a conformance.Assessment) (conformance.Assessment, []Ent
 		}
 		return a.message < b.message
 	})
-	return relabeled, stale, nil
 }
 
 // StaleEntries returns captured findings absent from a later
