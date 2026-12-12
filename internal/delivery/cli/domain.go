@@ -645,8 +645,10 @@ func runGuidedDefine(ctx Context, define application.DefineDomainDefinition, rec
 		}
 	}
 	switch chosen.concept {
-	case vocab.ConceptEntity, vocab.ConceptAssertion:
+	case vocab.ConceptEntity:
 		req.Owner, err = s.ask("Aggregate it belongs to:", "The owning aggregate is required.")
+	case vocab.ConceptAssertion:
+		req.Owner, err = s.ask("Aggregate or domain service it belongs to:", "The owning aggregate or domain service is required.")
 	case vocab.ConceptInvariant:
 		req.Owner, err = s.ask("Aggregate or value object it belongs to:", "The owner is required: the aggregate whose root enforces it, or the value object whose constructor does.")
 	default:
@@ -681,7 +683,7 @@ func runGuidedDefine(ctx Context, define application.DefineDomainDefinition, rec
 		req.Change.SetStatement = true
 		summary = append(summary, "  Statement: "+req.Change.Statement)
 		if chosen.concept == vocab.ConceptAssertion {
-			req.Change.On, err = s.ask("Checked on (the operation of the root):", "The operation is required.")
+			req.Change.On, err = s.ask("Checked on (the operation of the root or domain service):", "The operation is required.")
 			if err != nil {
 				return err
 			}

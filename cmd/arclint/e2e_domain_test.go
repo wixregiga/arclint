@@ -779,6 +779,41 @@ func testDomainGuided(t *testing.T) {
 		t.Fatalf("guided invariant file content:\n%s", data)
 	}
 
+	// An assertion asks for either an aggregate root or a domain service,
+	// and its checked-on operation.
+	mustRunDomain(t, root, "domain", "define", "domain_service", "Discounter", "--context", "ordering", "--definition", "Applies order discounts.")
+	stdin = strings.Join([]string{
+		"Assertion",
+		"ordering",
+		"Discounter",
+		"never-exceeds-total",
+		"A discount never exceeds the order total.",
+		"Discount",
+		"src/discounter_test.go:TestNeverExceedsTotal",
+		"",
+		"y",
+		"",
+	}, "\n")
+	stdout, stderr, code = runBinStdin(t, root, os.Environ(), stdin, "domain", "define", "--guided")
+	if code != 0 {
+		t.Fatalf("guided assertion: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	for _, want := range []string{
+		"Aggregate or domain service it belongs to:\n",
+		"Checked on (the operation of the root or domain service):\n",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("guided assertion stdout missing %q:\n%s", want, stdout)
+		}
+	}
+	data, err = os.ReadFile(filepath.Join(root, "domain.arclint.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "          never-exceeds-total:\n            on: Discount\n            statement: A discount never exceeds the order total.\n            verified_by:\n              - src/discounter_test.go:TestNeverExceedsTotal\n") {
+		t.Fatalf("guided assertion file content:\n%s", data)
+	}
+
 	// The concept may be named instead of numbered; a decline writes
 	// nothing, and a project with no file gets none.
 	rootNo := domainFixture(t)
