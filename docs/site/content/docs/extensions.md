@@ -166,6 +166,8 @@ same shape `arclint domain --format json` prints:
 {
   source: string;  // repository-relative path of the domain file
   project: string;
+  description?: string;
+  descriptionLine?: number;
   contexts: Array<{
     name: string;
     definition: string;

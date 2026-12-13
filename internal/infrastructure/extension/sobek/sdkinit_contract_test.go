@@ -196,6 +196,9 @@ export default defineRule({type: "host-contract", description: "contract", capab
 	}
 	// The JS field mapper exposes optional fields even at their zero value;
 	// Go's JSON encoder omits them. Both satisfy the published optional types.
+	expectedDomain := expected.(map[string]any)["domain"].(map[string]any)
+	expectedDomain["description"] = ""
+	expectedDomain["descriptionLine"] = float64(0)
 	expectedFacts := expected.(map[string]any)["facts"].(map[string]any)
 	expectedFacts["parseError"] = ""
 	decl := expectedFacts["decls"].([]any)[0].(map[string]any)

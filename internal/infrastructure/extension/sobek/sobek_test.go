@@ -738,3 +738,64 @@ func TestEvaluatorDomainSourceIsTheProjectsRecording(t *testing.T) {
 		}
 	}
 }
+
+const domainDescriptionProbeRule = `
+import { defineRule } from "arclint";
+
+export default defineRule({
+  type: "domain-description-probe",
+  check(ctx) {
+    const domain = ctx.domain();
+    ctx.report({
+      path: domain.source || "domain",
+      line: domain.descriptionLine ?? 0,
+      message: (domain.description || "<none>") + ":" + String(domain.descriptionLine ?? 0),
+    });
+  },
+});
+`
+
+func TestEvaluatorDomainExposesOptionalDescription(t *testing.T) {
+	root := writeExtensions(t, map[string]string{"description.ts": domainDescriptionProbeRule})
+	eval, err := sobekextension.NewEvaluator(root)
+	if err != nil {
+		t.Fatalf("NewEvaluator: %v", err)
+	}
+	obs, err := conformance.NewObservations([]conformance.ObservedFile{{Path: "m/a.go", Size: 1}}, nil)
+	if err != nil {
+		t.Fatalf("NewObservations: %v", err)
+	}
+	recording, err := vocab.NewDomainRecording("domain.arclint.yaml")
+	if err != nil {
+		t.Fatalf("NewDomainRecording: %v", err)
+	}
+
+	withDesc, err := vocab.NewUbiquitousLanguage("shop", "Order tracking for ticket buyers.", []vocab.BoundedContext{{Name: "ordering", Definition: "Taking orders."}}, nil)
+	if err != nil {
+		t.Fatalf("NewUbiquitousLanguage(withDesc): %v", err)
+	}
+	withDesc.Recording = recording
+	withDesc.DescriptionLine = 3
+
+	findings, err := evaluate(eval, "domain-description-probe", nil, extensionFacts(t, []string{"m/a.go"}, obs), withDesc)
+	if err != nil {
+		t.Fatalf("Evaluate(withDesc): %v", err)
+	}
+	if len(findings) != 1 || findings[0].Line != 3 || findings[0].Message != "Order tracking for ticket buyers.:3" {
+		t.Fatalf("withDesc findings = %+v, want line 3 with description text", findings)
+	}
+
+	withoutDesc, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{{Name: "ordering", Definition: "Taking orders."}}, nil)
+	if err != nil {
+		t.Fatalf("NewUbiquitousLanguage(withoutDesc): %v", err)
+	}
+	withoutDesc.Recording = recording
+
+	findings, err = evaluate(eval, "domain-description-probe", nil, extensionFacts(t, []string{"m/a.go"}, obs), withoutDesc)
+	if err != nil {
+		t.Fatalf("Evaluate(withoutDesc): %v", err)
+	}
+	if len(findings) != 1 || findings[0].Line != 0 || findings[0].Message != "<none>:0" {
+		t.Fatalf("withoutDesc findings = %+v, want empty description at line 0", findings)
+	}
+}

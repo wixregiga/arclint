@@ -1,0 +1,13 @@
+rule: vocabulary/no-adapter-names-in-domain-recording
+files:
+  domain.arclint.yaml: |
+    version: 1
+    project: sample
+    description: CLI powered by Cobra commands.
+    contexts:
+      rules:
+        definition: Plain business rules.
+expect:
+  - path: domain.arclint.yaml
+    line: 3
+    message: 'Domain recording entry "project description" mentions adapter/vendor term "cobra"; keep domain model in business language only'

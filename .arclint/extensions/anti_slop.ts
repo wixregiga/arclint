@@ -217,6 +217,9 @@ export default [
       if (domain.project) {
         checkText(`project ${domain.project}`, domain.project, 1);
       }
+      if (domain.description) {
+        checkText("project description", domain.description, domain.descriptionLine ?? 1);
+      }
       for (const bound of domain.contexts) {
         checkText(`context ${bound.name}`, `${bound.name} ${bound.definition}`, bound.line);
         for (const agg of bound.aggregates) {

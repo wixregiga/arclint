@@ -402,11 +402,15 @@ export interface DomainRelationInfo {
  * Source is the repository-relative path of the domain file the model
  * is (or would be) recorded in, so a finding about a recorded term
  * anchors there without the extension spelling the file name. Project
- * names the software whose domain is recorded.
+ * names the software whose domain is recorded. Description holds the
+ * optional project domain description (empty when omitted), and
+ * DescriptionLine is its 1-based line in the domain file (0 when omitted).
  */
 export interface DomainInfo {
   source: string;
   project: string;
+  description?: string;
+  descriptionLine?: number /* int */;
   contexts: DomainContextInfo[];
   relations: DomainRelationInfo[];
 }
