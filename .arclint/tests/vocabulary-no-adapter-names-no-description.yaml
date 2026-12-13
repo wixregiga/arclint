@@ -1,0 +1,9 @@
+rule: vocabulary/no-adapter-names-in-domain-recording
+files:
+  domain.arclint.yaml: |
+    version: 1
+    project: sample
+    contexts:
+      stay:
+        definition: Manages Hotel bookings and Dashboard summaries cleanly.
+expect: []

@@ -312,10 +312,14 @@ type DomainRelationInfo struct {
 // Source is the repository-relative path of the domain file the model
 // is (or would be) recorded in, so a finding about a recorded term
 // anchors there without the extension spelling the file name. Project
-// names the software whose domain is recorded.
+// names the software whose domain is recorded. Description holds the
+// optional project domain description (empty when omitted), and
+// DescriptionLine is its 1-based line in the domain file (0 when omitted).
 type DomainInfo struct {
-	Source    string               `json:"source"`
-	Project   string               `json:"project"`
-	Contexts  []DomainContextInfo  `json:"contexts"`
-	Relations []DomainRelationInfo `json:"relations"`
+	Source          string               `json:"source"`
+	Project         string               `json:"project"`
+	Description     string               `json:"description,omitempty"`
+	DescriptionLine int                  `json:"descriptionLine,omitempty"`
+	Contexts        []DomainContextInfo  `json:"contexts"`
+	Relations       []DomainRelationInfo `json:"relations"`
 }
