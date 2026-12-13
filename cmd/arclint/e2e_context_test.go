@@ -352,3 +352,112 @@ func TestCompletionZoneNames(t *testing.T) {
 		t.Errorf("--zone comma completion: exit %d\n%s", code, stdout)
 	}
 }
+
+func TestContextAndRulesSurfaceExtensionWithAndRationale(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, ".arclint/extensions/ext.ts", `import { defineRule, s } from "arclint";
+export default [
+  defineRule({
+    type: "forbid-packages",
+    params: s.object({ packages: s.array(s.string()) }),
+    check() {},
+  }),
+  defineRule({
+    type: "layout-check",
+    check() {},
+  }),
+];
+`)
+	write(t, root, "rules.arclint.yaml", `runtime: [go]
+zones:
+  domain: domain/**
+rules:
+  domain/no-io:
+    rationale: "Domain performs no I/O; adapters do."
+    on: domain
+    uses: forbid-packages
+    with:
+      packages: [os, net]
+  repo/layout:
+    rationale: "Keep repository files organized."
+    uses: layout-check
+`)
+	write(t, root, "domain/order.go", "package domain\n")
+
+	for _, mode := range []string{"plain", "default"} {
+		args := []string{"context", "domain/order.go"}
+		if mode == "plain" {
+			args = append(args, "--no-color")
+		}
+		stdout, stderr, code := runBin(t, root, os.Environ(), args...)
+		if code != 0 {
+			t.Fatalf("context (%s): exit %d\nstderr: %s", mode, code, stderr)
+		}
+		for _, want := range []string{
+			"    with: packages: [os, net]\n",
+			"    rationale: Domain performs no I/O; adapters do.\n",
+			"    rationale: Keep repository files organized.\n",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("context (%s) missing %q:\n%s", mode, want, stdout)
+			}
+		}
+	}
+
+	stdout, stderr, code := runBin(t, root, os.Environ(), "context", "domain/order.go", "--format", "json")
+	if code != 0 {
+		t.Fatalf("context json: exit %d\nstderr: %s", code, stderr)
+	}
+	var doc struct {
+		Rules []struct {
+			Summary map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, stdout)
+	}
+	byID := map[string]map[string]any{}
+	for _, r := range doc.Rules {
+		byID[r.Summary["ID"].(string)] = r.Summary
+	}
+	noIO := byID["domain/no-io"]
+	if noIO["Rationale"] != "Domain performs no I/O; adapters do." {
+		t.Errorf("JSON Rationale = %v", noIO["Rationale"])
+	}
+	pkgs, ok := noIO["With"].(map[string]any)["packages"].([]any)
+	if !ok || len(pkgs) != 2 || pkgs[0] != "os" || pkgs[1] != "net" {
+		t.Errorf("JSON With = %v", noIO["With"])
+	}
+	if _, present := byID["repo/layout"]["With"]; present {
+		t.Errorf("JSON With should be omitted when absent: %v", byID["repo/layout"])
+	}
+
+	for _, mode := range []string{"plain", "default"} {
+		args := []string{"rules", "domain/no-io"}
+		if mode == "plain" {
+			args = append(args, "--no-color")
+		}
+		stdout, stderr, code = runBin(t, root, os.Environ(), args...)
+		if code != 0 {
+			t.Fatalf("rules (%s): exit %d\nstderr: %s", mode, code, stderr)
+		}
+		if !strings.Contains(stdout, "packages: [os, net]") || !strings.Contains(stdout, "Domain performs no I/O; adapters do.") {
+			t.Errorf("rules %s output missing with/rationale:\n%s", mode, stdout)
+		}
+	}
+
+	stdout, stderr, code = runBin(t, root, os.Environ(), "rules", "domain/no-io", "--format", "json")
+	if code != 0 {
+		t.Fatalf("rules json: exit %d\nstderr: %s", code, stderr)
+	}
+	var detailDoc struct {
+		Summary map[string]any `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &detailDoc); err != nil {
+		t.Fatalf("rules detail unmarshal: %v\n%s", err, stdout)
+	}
+	detailPkgs, ok := detailDoc.Summary["with"].(map[string]any)["packages"].([]any)
+	if !ok || len(detailPkgs) != 2 || detailPkgs[0] != "os" || detailPkgs[1] != "net" {
+		t.Errorf("rules JSON detail summary.with = %v", detailDoc.Summary["with"])
+	}
+}

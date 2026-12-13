@@ -581,6 +581,8 @@ func formatParamValue(v any) string {
 	switch val := v.(type) {
 	case string:
 		return val
+	case []string:
+		return "[" + strings.Join(val, ", ") + "]"
 	case []any:
 		parts := make([]string, 0, len(val))
 		for _, e := range val {

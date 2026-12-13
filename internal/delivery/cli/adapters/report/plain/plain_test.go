@@ -272,3 +272,35 @@ func TestPlainMapServeBytes(t *testing.T) {
 		t.Fatalf("bytes = %q, want %q", buf.String(), want)
 	}
 }
+
+func TestPlainRuleDetailShowsExtensionWithWhenPresent(t *testing.T) {
+	var withBuf bytes.Buffer
+	if err := New().Render(&withBuf, cli.RuleDetailReport{Detail: application.RuleDetail{
+		Summary: application.RuleSummary{
+			ID:          "r1",
+			Type:        "extension",
+			Proposition: `satisfies extension rule "forbid-packages"`,
+			Rationale:   "Keep domain pure.",
+			With:        map[string]any{"packages": []any{"os", "net"}},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(withBuf.String(), "constraint:  satisfies extension rule \"forbid-packages\"\nwith:        packages: [os, net]\nrationale:   Keep domain pure.\n") {
+		t.Fatalf("detail with params = %q", withBuf.String())
+	}
+
+	var emptyBuf bytes.Buffer
+	if err := New().Render(&emptyBuf, cli.RuleDetailReport{Detail: application.RuleDetail{
+		Summary: application.RuleSummary{
+			ID:          "r2",
+			Type:        "extension",
+			Proposition: `satisfies extension rule "layout-check"`,
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(emptyBuf.String(), "with:") {
+		t.Fatalf("detail without params should omit with row: %q", emptyBuf.String())
+	}
+}
