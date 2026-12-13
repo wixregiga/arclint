@@ -220,6 +220,8 @@ BoundedContext rule {
     ValueObject Enforcement {
       "Enforcement requires non-empty facts, evidence, and assurance; resolved_calls requires calls and field_types requires declarations."
       def void ensureFactDependencyClosure() hint = "arclint.verified_by=internal/domain/rule/builtin_test.go:TestBuiltInEnforcementFollowsTheInvariantsFacts";
+      "An extension Rule Enforcement requires all six normalized fact classes and heuristic assurance because extensions do not declare required facts."
+      def void ensureExtensionRequiresAllFacts() hint = "arclint.verified_by=internal/domain/rule/builtin_test.go:TestExtensionEnforcementRequiresAllSixFacts";
     }
 
     "Validated repository-relative path matcher supporting segment wildcards and subtree prefixes while forbidding brace alternation."
@@ -310,6 +312,8 @@ BoundedContext conformance {
       def void ensureRetainsCheckLimitations();
       "ContractCoverage never presents structural matching as proof of the recorded invariant or assertion."
       def void ensureStructuralChecksAreNotProof();
+      "ContractCoverage never reports a recorded contract as structurally checked when any analyzed file in its context scope failed to parse or lacked a required fact."
+      def void ensurePartialScopeNeverChecked() hint = "arclint.verified_by=internal/domain/conformance/contract_coverage_test.go:TestContractCoverageRefusesPartialOrFailedScope";
     }
 
     "One parsed import with its source file, source location, classification, resolved target, and source and target Zone memberships, including whether the target was observed. Incoming and outgoing are views of the same supplied value; equal attributes are interchangeable."
@@ -394,7 +398,7 @@ BoundedContext conformance {
       "Partial or exact evidence proves violates, heuristic evidence produces suspected_violation, and only exact assurance justifies conforms."
       def void ensureEvidenceStrengthMapsOutcome() hint = "arclint.verified_by=internal/domain/conformance/check_test.go:TestConformanceCheckScenario";
       "When reference resolution cannot confirm conformance, a findingless evaluation concludes undetermined instead of conforms."
-      def void ensureUnresolvedReferencesPreventConforms() hint = "arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution";
+      def void ensureUnresolvedReferencesPreventConforms() hint = "arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution,arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestUnavailableDeclarationsLeaveDomainCheckUndetermined";
     }
 
     "Complete repository check result aggregating all Evaluations, operational and coverage Diagnostics, and applied rules."
@@ -419,7 +423,19 @@ BoundedContext conformance {
 
     "Declaration file and line carrying a recorded domain contract in code."
     ValueObject Carrier
+
+    "Normalized per-file facts reported by a language adapter, pairing available fact classes with an optional whole-file parse failure."
+    ValueObject LanguageFacts {
+      "When LanguageFacts records a parse failure, no fact class is supported for that file."
+      def void ensureWholeFileFailureInvalidatesAllFacts() hint = "arclint.verified_by=internal/domain/conformance/facts_native_test.go:TestNativeFactsKeepFailureDistinctFromMissingAndEmpty,arclint.verified_by=internal/domain/conformance/language_facts_test.go:TestLanguageFactsWholeFileFailureInvalidatesAllFacts";
+      "LanguageFacts supplies resolved calls only with calls and field types only with declarations, and carries references only when resolved."
+      def void ensureResolvedFactsRequireBaseFacts() hint = "arclint.verified_by=internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution";
+      "LanguageFacts preserves available imports when declarations or calls are unavailable without a whole-file parse failure."
+      def void ensureUnavailableDeclarationsPreserveImports() hint = "arclint.verified_by=internal/domain/conformance/language_facts_test.go:TestLanguageFactsUnavailableDeclarationsPreserveImports";
+    }
   }
+  // @arclint question "syntax-error-failure-mode" "Should TypeScript and Python syntax errors trigger whole-file-failure-invalidates-all-facts or unavailable-declarations-preserve-imports, instead of returning available recovered declarations?"
+  // @arclint question "partial-scope-parse-failure-evaluations" "Should graph import checks and non-resolving domain checks also refuse conforms on a single file parse failure, matching ContractCoverage partial-scope-never-checked, or keep reporting only operational parse diagnostics?"
 }
 
 BoundedContext distribution {

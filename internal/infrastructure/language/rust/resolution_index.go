@@ -287,14 +287,16 @@ func resolveFacts(res *resolver, parsed map[string]parsedFile, decls map[string]
 		}
 		if wantFields {
 			idx.resolveFileFieldTypes(fc)
-			f.FieldTypesAvailable = true
+			f = f.WithFieldTypes(fc.df.decls)
+		} else {
+			f.Declarations = fc.df.decls
 		}
 		if wantResolved {
 			idx.resolveFileCalls(fc)
-			f.ResolvedCallsAvailable = true
+			f = f.WithResolvedCalls(fc.df.calls)
+		} else {
+			f.Calls = fc.df.calls
 		}
-		f.Declarations = fc.df.decls
-		f.Calls = fc.df.calls
 		out[rel] = f
 	}
 }

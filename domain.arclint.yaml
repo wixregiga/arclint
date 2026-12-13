@@ -383,6 +383,13 @@ contexts:
               declarations.
             verified_by:
               - internal/domain/rule/builtin_test.go:TestBuiltInEnforcementFollowsTheInvariantsFacts
+          extension-requires-all-facts:
+            statement: >-
+              An extension Rule Enforcement requires all six normalized fact
+              classes and heuristic assurance because extensions do not declare
+              required facts.
+            verified_by:
+              - internal/domain/rule/builtin_test.go:TestExtensionEnforcementRequiresAllSixFacts
       Glob:
         definition: >-
           Validated repository-relative path matcher supporting segment
@@ -563,6 +570,13 @@ contexts:
           structural-checks-are-not-proof: >-
             ContractCoverage never presents structural matching as proof of the
             recorded invariant or assertion.
+          partial-scope-never-checked:
+            statement: >-
+              ContractCoverage never reports a recorded contract as structurally
+              checked when any analyzed file in its context scope failed to
+              parse or lacked a required fact.
+            verified_by:
+              - internal/domain/conformance/contract_coverage_test.go:TestContractCoverageRefusesPartialOrFailedScope
       DependencyImport:
         definition: >-
           One parsed import with its source file, source location,
@@ -719,6 +733,7 @@ contexts:
               findingless evaluation concludes undetermined instead of conforms.
             verified_by:
               - internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution
+              - internal/domain/conformance/check_domain_roles_test.go:TestUnavailableDeclarationsLeaveDomainCheckUndetermined
       Assessment:
         definition: >-
           Complete repository check result aggregating all Evaluations,
@@ -761,6 +776,42 @@ contexts:
       Carrier:
         definition: >-
           Declaration file and line carrying a recorded domain contract in code.
+      LanguageFacts:
+        definition: >-
+          Normalized per-file facts reported by a language adapter, pairing
+          available fact classes with an optional whole-file parse failure.
+        invariants:
+          whole-file-failure-invalidates-all-facts:
+            statement: >-
+              When LanguageFacts records a parse failure, no fact class is
+              supported for that file.
+            verified_by:
+              - internal/domain/conformance/facts_native_test.go:TestNativeFactsKeepFailureDistinctFromMissingAndEmpty
+              - internal/domain/conformance/language_facts_test.go:TestLanguageFactsWholeFileFailureInvalidatesAllFacts
+          resolved-facts-require-base-facts:
+            statement: >-
+              LanguageFacts supplies resolved calls only with calls and field
+              types only with declarations, and carries references only when
+              resolved.
+            verified_by:
+              - internal/domain/conformance/check_domain_roles_test.go:TestObservationsRefuseDishonestResolution
+          unavailable-declarations-preserve-imports:
+            statement: >-
+              LanguageFacts preserves available imports when declarations or
+              calls are unavailable without a whole-file parse failure.
+            verified_by:
+              - internal/domain/conformance/language_facts_test.go:TestLanguageFactsUnavailableDeclarationsPreserveImports
+    questions:
+      syntax-error-failure-mode: >-
+        Should TypeScript and Python syntax errors trigger
+        whole-file-failure-invalidates-all-facts or
+        unavailable-declarations-preserve-imports, instead of returning
+        available recovered declarations?
+      partial-scope-parse-failure-evaluations: >-
+        Should graph import checks and non-resolving domain checks also refuse
+        conforms on a single file parse failure, matching ContractCoverage
+        partial-scope-never-checked, or keep reporting only operational parse
+        diagnostics?
   distribution:
     definition: >-
       Moving published Patterns between repositories without changing them: what

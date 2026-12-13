@@ -126,15 +126,16 @@ func analyzable(rel string) bool {
 // analyzeFile reads one file's imports, still unclassified, and the
 // declarations and calls asked for.
 func analyzeFile(ps *parsers, root, rel string, wantDeclarations, wantCalls bool) conformance.LanguageFacts {
-	facts := conformance.LanguageFacts{Language: rule.LanguageTypeScript, ImportsAvailable: true}
+	facts := conformance.NewLanguageFacts(rule.LanguageTypeScript).WithImports(nil)
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
-		facts.ParseFailure = fmt.Sprintf("read: %v", err)
-		return facts
+		return facts.WithParseFailure(fmt.Sprintf("read: %v", err))
 	}
+	var imports []conformance.Import
 	for _, ri := range extract(string(src)) {
-		facts.Imports = append(facts.Imports, conformance.Import{Path: ri.spec, Line: ri.line})
+		imports = append(imports, conformance.Import{Path: ri.spec, Line: ri.line})
 	}
+	facts = facts.WithImports(imports)
 	if !wantDeclarations && !wantCalls {
 		return facts
 	}
@@ -145,12 +146,10 @@ func analyzeFile(ps *parsers, root, rel string, wantDeclarations, wantCalls bool
 		return facts
 	}
 	if wantDeclarations {
-		facts.DeclarationsAvailable = true
-		facts.Declarations = df.Decls
+		facts = facts.WithDeclarations(df.Decls)
 	}
 	if wantCalls {
-		facts.CallsAvailable = true
-		facts.Calls = df.Calls
+		facts = facts.WithCalls(df.Calls)
 	}
 	return facts
 }

@@ -270,3 +270,57 @@ func TestContractCoverageIsNotApplicableWhenAnExclusionRemovesTheCode(t *testing
 		t.Errorf("coverage = %#v, want not_applicable", cs)
 	}
 }
+
+func TestContractCoverageRefusesPartialOrFailedScope(t *testing.T) {
+	ctx := vocab.BoundedContext{
+		Name: "catalog", Definition: "d",
+		ValueObjects: []vocab.ValueObject{{
+			Name: "Sku", Definition: "d",
+			Invariants: []vocab.Invariant{{Key: "well-formed", Statement: "A Sku is never empty.", Line: 9}},
+		}},
+	}
+	knowledge := oneContext(t, ctx)
+	r := builtInRule(t, "value_object/constructed-through-one-door")
+	zones := []rule.Zone{mustZone(t, "catalog", "catalog/**")}
+	skuFacts := conformance.NewLanguageFacts(rule.LanguageGo).
+		WithPackage("catalog").
+		WithImports(nil).
+		WithDeclarations([]conformance.Declaration{
+			{Kind: "struct", Name: "Sku", StartLine: 1},
+			{Kind: "func", Name: "NewSku", StartLine: 2, Results: []string{"Sku", "error"}},
+		})
+
+	t.Run("parse failure in scope", func(t *testing.T) {
+		a := runOne(t, r, zones, observed("catalog/sku.go", "catalog/broken.go"), map[string]conformance.LanguageFacts{
+			"catalog/sku.go":    skuFacts,
+			"catalog/broken.go": conformance.NewLanguageFacts(rule.LanguageGo).WithImports(nil).WithParseFailure("expected '}'"),
+		}, knowledge)
+		if cs := a.Contracts(); len(cs) != 1 || cs[0].Status() != "failed" {
+			t.Fatalf("coverage = %#v, want status failed", cs)
+		}
+	})
+
+	t.Run("unavailable declarations in scope", func(t *testing.T) {
+		a := runOne(t, r, zones, observed("catalog/sku.go", "catalog/partial.ts"), map[string]conformance.LanguageFacts{
+			"catalog/sku.go":     skuFacts,
+			"catalog/partial.ts": conformance.NewLanguageFacts(rule.LanguageTypeScript).WithImports(nil),
+		}, knowledge)
+		cs := a.Contracts()
+		if len(cs) != 1 || cs[0].Status() != "undetermined" {
+			t.Fatalf("coverage = %#v, want status undetermined", cs)
+		}
+		reasons := strings.Join(cs[0].Checks()[0].Unresolved(), " ")
+		if !strings.Contains(reasons, "1 of 2 analyzed files") {
+			t.Fatalf("unresolved = %q, want substring %q", reasons, "1 of 2 analyzed files")
+		}
+	})
+
+	t.Run("control all scope files analyzed", func(t *testing.T) {
+		a := runOne(t, r, zones, observed("catalog/sku.go"), map[string]conformance.LanguageFacts{
+			"catalog/sku.go": skuFacts,
+		}, knowledge)
+		if cs := a.Contracts(); len(cs) != 1 || cs[0].Status() != "structurally_checked" {
+			t.Fatalf("coverage = %#v, want status structurally_checked", cs)
+		}
+	})
+}

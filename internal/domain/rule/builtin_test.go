@@ -1,6 +1,7 @@
 package rule_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -290,5 +291,18 @@ func TestBuiltInForComposesWhatTheRecordedLanguageCallsFor(t *testing.T) {
 	}
 	if n, wordLimit := ids(recorded); n != len(all) || !wordLimit {
 		t.Errorf("a recorded context composes %d rules, want every built-in Rule (%d)", n, len(all))
+	}
+}
+
+func TestExtensionEnforcementRequiresAllSixFacts(t *testing.T) {
+	e := rule.BuiltinEnforcement(rule.TypeExtension)
+	if !e.CanEvaluate() {
+		t.Fatal("TypeExtension enforcement must be evaluable")
+	}
+	if e.Assurance() != rule.AssuranceHeuristic {
+		t.Errorf("Assurance = %q, want %q", e.Assurance(), rule.AssuranceHeuristic)
+	}
+	if !slices.Equal(e.Facts(), rule.Facts()) {
+		t.Errorf("Facts = %v, want all six fact classes %v", e.Facts(), rule.Facts())
 	}
 }
