@@ -490,6 +490,7 @@ func TestObservationsRefuseDishonestResolution(t *testing.T) {
 		"undetermined without a reason":    resolvedGo("order", nil, conformance.Call{Callee: "Save", Line: 3, Target: conformance.Reference{Resolution: conformance.ResolutionUndetermined}}),
 		"a call left unresolved":           resolvedGo("order", nil, conformance.Call{Callee: "Save", Line: 3}),
 		"a target nobody asked for":        goDecls("order", nil, conformance.Call{Callee: "Save", Line: 3, Target: external("time", "", "Now")}),
+		"resolved calls without calls":     {Language: rule.LanguageGo, ResolvedCallsAvailable: true},
 		"field types without declarations": {Language: rule.LanguageGo, FieldTypesAvailable: true},
 		"a field type nobody asked for": {Language: rule.LanguageGo, DeclarationsAvailable: true, Declarations: []conformance.Declaration{
 			{Kind: "field", Name: "id", Owner: "Order", Holds: []conformance.Reference{external("", "", "int")}, Type: external("", "", "int")},
@@ -569,5 +570,61 @@ func TestRustEntityIdentityAndAggregateBoundaries(t *testing.T) {
 	// repository/not-called-from-aggregates flags Order.place calling OrderRepository.save.
 	if a := runOne(t, builtInRule(t, "repository/not-called-from-aggregates"), nil, files, facts, knowledge); len(a.Violations()) != 1 {
 		t.Errorf("repo-not-called = %v, want 1 violation on Order.place", messagesOf(a))
+	}
+}
+
+func TestUnavailableDeclarationsLeaveDomainCheckUndetermined(t *testing.T) {
+	const orderTS, unparsedTS = "src/ordering/order.ts", "src/billing/unparsed.ts"
+	knowledge := orderingWith(t, vocab.Aggregate{
+		Name: "Order", Definition: "d", Identity: "OrderID", Line: 2,
+		Entities: []vocab.Entity{{Name: "OrderLine", Definition: "d", Identity: "LineID", Line: 3}},
+	})
+	knowledge.Contexts[0].ValueObjects = []vocab.ValueObject{
+		{Name: "OrderID", Definition: "d", Line: 4},
+		{Name: "LineID", Definition: "d", Line: 5},
+	}
+	orderFacts := conformance.LanguageFacts{
+		Language:              rule.LanguageTypeScript,
+		ImportsAvailable:      true,
+		DeclarationsAvailable: true,
+		FieldTypesAvailable:   true,
+		Declarations: []conformance.Declaration{
+			{Kind: "class", Name: "OrderID", Exported: true, StartLine: 1},
+			{Kind: "class", Name: "LineID", Exported: true, StartLine: 2},
+			{Kind: "class", Name: "Order", Exported: true, StartLine: 4},
+			{Kind: "field", Name: "id", Owner: "Order", StartLine: 5, Holds: []conformance.Reference{declared(orderTS, "", "OrderID")}, Type: declared(orderTS, "", "OrderID")},
+			{Kind: "class", Name: "OrderLine", Exported: true, StartLine: 8},
+			{Kind: "field", Name: "lineId", Owner: "OrderLine", StartLine: 9, Holds: []conformance.Reference{declared(orderTS, "", "LineID")}, Type: declared(orderTS, "", "LineID")},
+		},
+	}
+	files := observed(orderTS, unparsedTS)
+	r := builtInRule(t, "aggregate/root-only-references")
+
+	a := runOne(t, r, nil, files, map[string]conformance.LanguageFacts{
+		orderTS:    orderFacts,
+		unparsedTS: {Language: rule.LanguageTypeScript, ImportsAvailable: true},
+	}, knowledge)
+	e := evaluationOf(t, a, r.ID().Qualified(), "ordering")
+	if e.Outcome() != conformance.OutcomeUndetermined {
+		t.Fatalf("outcome = %s, want undetermined when %s lacks declarations and calls", e.Outcome(), unparsedTS)
+	}
+	wantMsg := unparsedTS + ": its declarations and calls are not available"
+	if !strings.Contains(strings.Join(e.Unresolved(), "\n"), wantMsg) {
+		t.Fatalf("unresolved = %v, want substring %q", e.Unresolved(), wantMsg)
+	}
+
+	conforms := runOne(t, r, nil, files, map[string]conformance.LanguageFacts{
+		orderTS: orderFacts,
+		unparsedTS: {
+			Language:              rule.LanguageTypeScript,
+			ImportsAvailable:      true,
+			DeclarationsAvailable: true,
+			FieldTypesAvailable:   true,
+		},
+	}, knowledge)
+	ce := evaluationOf(t, conforms, r.ID().Qualified(), "ordering")
+	if ce.Outcome() != conformance.OutcomeConforms {
+		t.Fatalf("outcome = %s with available declarations/field types (unresolved=%v, violations=%v), want conforms",
+			ce.Outcome(), ce.Unresolved(), ce.Violations())
 	}
 }

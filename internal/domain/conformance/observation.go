@@ -355,6 +355,73 @@ func (f LanguageFacts) Supports(fact rule.Fact) bool {
 	}
 }
 
+// NewLanguageFacts returns an immutable LanguageFacts value for lang
+// with no observed fact classes yet available.
+func NewLanguageFacts(lang rule.Language) LanguageFacts {
+	return LanguageFacts{Language: lang}
+}
+
+// WithPackage returns a copy carrying pkg as its grouping clause.
+func (f LanguageFacts) WithPackage(pkg string) LanguageFacts {
+	f.Package = pkg
+	return f
+}
+
+// WithImports returns a copy carrying classified imports and marking
+// imports available.
+func (f LanguageFacts) WithImports(imports []Import) LanguageFacts {
+	f.ImportsAvailable = true
+	f.Imports = imports
+	return f
+}
+
+// WithDeclarations returns a copy carrying normalized declarations and
+// marking declarations available.
+func (f LanguageFacts) WithDeclarations(decls []Declaration) LanguageFacts {
+	f.DeclarationsAvailable = true
+	f.Declarations = decls
+	return f
+}
+
+// WithCalls returns a copy carrying normalized calls and marking calls
+// available.
+func (f LanguageFacts) WithCalls(calls []Call) LanguageFacts {
+	f.CallsAvailable = true
+	f.Calls = calls
+	return f
+}
+
+// WithFieldTypes returns a copy carrying declarations with resolved
+// field types and marking both declarations and field types available.
+func (f LanguageFacts) WithFieldTypes(decls []Declaration) LanguageFacts {
+	f.DeclarationsAvailable = true
+	f.FieldTypesAvailable = true
+	f.Declarations = decls
+	return f
+}
+
+// WithResolvedCalls returns a copy carrying calls with resolved
+// targets and receivers and marking both calls and resolved calls
+// available.
+func (f LanguageFacts) WithResolvedCalls(calls []Call) LanguageFacts {
+	f.CallsAvailable = true
+	f.ResolvedCallsAvailable = true
+	f.Calls = calls
+	return f
+}
+
+// WithDeclaredTests returns a copy carrying isolated #[test] markers.
+func (f LanguageFacts) WithDeclaredTests(tests []DeclaredTest) LanguageFacts {
+	f.DeclaredTests = tests
+	return f
+}
+
+// WithParseFailure returns a copy recording a whole-file parse failure.
+func (f LanguageFacts) WithParseFailure(reason string) LanguageFacts {
+	f.ParseFailure = reason
+	return f
+}
+
 // ObservedFile is one regular file of the walked repository.
 type ObservedFile struct {
 	// Path is repo-root-relative with forward slashes.

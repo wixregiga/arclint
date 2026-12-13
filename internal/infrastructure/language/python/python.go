@@ -72,18 +72,19 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 func analyzable(rel string) bool { return rule.LanguageOf(rel) == rule.LanguagePython }
 
 func analyzeFile(ps *parsers, res *resolver, modules *sync.Map, root, rel string, wantDeclarations, wantCalls bool) conformance.LanguageFacts {
-	facts := conformance.LanguageFacts{Language: rule.LanguagePython, ImportsAvailable: true}
+	facts := conformance.NewLanguageFacts(rule.LanguagePython).WithImports(nil)
 	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
-		facts.ParseFailure = fmt.Sprintf("read: %v", err)
-		return facts
+		return facts.WithParseFailure(fmt.Sprintf("read: %v", err))
 	}
 	dir := path.Dir(rel)
+	var imports []conformance.Import
 	for _, ri := range extract(string(src)) {
 		imp := conformance.Import{Path: ri.module, Line: ri.line}
 		imp.Class, imp.TargetDir, imp.TargetFile = res.classify(dir, ri.module)
-		facts.Imports = append(facts.Imports, imp)
+		imports = append(imports, imp)
 	}
+	facts = facts.WithImports(imports)
 	if !wantDeclarations && !wantCalls {
 		return facts
 	}
@@ -95,12 +96,10 @@ func analyzeFile(ps *parsers, res *resolver, modules *sync.Map, root, rel string
 	}
 	markAbstractClasses(df, origins{res: res, root: root, ps: ps, modules: modules}, dir)
 	if wantDeclarations {
-		facts.DeclarationsAvailable = true
-		facts.Declarations = df.Decls
+		facts = facts.WithDeclarations(df.Decls)
 	}
 	if wantCalls {
-		facts.CallsAvailable = true
-		facts.Calls = df.Calls
+		facts = facts.WithCalls(df.Calls)
 	}
 	return facts
 }

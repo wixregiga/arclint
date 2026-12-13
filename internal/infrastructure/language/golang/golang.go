@@ -94,32 +94,28 @@ func analyzable(rel string) bool {
 }
 
 func analyzeFile(fset *token.FileSet, res *resolver, tc *typeCheck, root, rel string, want wanted) conformance.LanguageFacts {
-	facts := conformance.LanguageFacts{Language: rule.LanguageGo, ImportsAvailable: true}
+	facts := conformance.NewLanguageFacts(rule.LanguageGo).WithImports(nil)
 	parsed, fset, resolved, failure := parseFile(fset, tc, root, rel, want)
 	if failure != "" {
-		facts.ParseFailure = failure
-		return facts
+		return facts.WithParseFailure(failure)
 	}
-	facts.Package = parsed.Name.Name
+	facts = facts.WithPackage(parsed.Name.Name)
 	if want.declarations {
-		facts.DeclarationsAvailable = true
-		var holds resolution
 		if want.fieldTypes {
-			facts.FieldTypesAvailable = true
-			holds = resolved
+			facts = facts.WithFieldTypes(extractDeclarations(fset, parsed, resolved))
+		} else {
+			facts = facts.WithDeclarations(extractDeclarations(fset, parsed, nil))
 		}
-		facts.Declarations = extractDeclarations(fset, parsed, holds)
 	}
 	if want.calls {
-		facts.CallsAvailable = true
-		var calls resolution
 		if want.resolvedCalls {
-			facts.ResolvedCallsAvailable = true
-			calls = resolved
+			facts = facts.WithResolvedCalls(extractCalls(fset, parsed, resolved))
+		} else {
+			facts = facts.WithCalls(extractCalls(fset, parsed, nil))
 		}
-		facts.Calls = extractCalls(fset, parsed, calls)
 	}
 	owner := res.ownerOf(path.Dir(rel))
+	var imports []conformance.Import
 	for _, spec := range parsed.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
 		if err != nil {
@@ -130,9 +126,9 @@ func analyzeFile(fset *token.FileSet, res *resolver, tc *typeCheck, root, rel st
 			imp.Name = spec.Name.Name
 		}
 		imp.Class, imp.TargetDir = res.classify(owner, p)
-		facts.Imports = append(facts.Imports, imp)
+		imports = append(imports, imp)
 	}
-	return facts
+	return facts.WithImports(imports)
 }
 
 // parseFile returns the file's syntax with the file set that positions

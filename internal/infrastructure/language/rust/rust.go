@@ -40,16 +40,14 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 	analyzed := fanout.Analyze(files, analyzable, func() fanout.Analyzer {
 		ps := newParsers()
 		return func(rel string) conformance.LanguageFacts {
-			facts := conformance.LanguageFacts{Language: rule.LanguageRust, ImportsAvailable: true}
+			facts := conformance.NewLanguageFacts(rule.LanguageRust).WithImports(nil)
 			src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 			if err != nil {
-				facts.ParseFailure = fmt.Sprintf("read: %v", err)
-				return facts
+				return facts.WithParseFailure(fmt.Sprintf("read: %v", err))
 			}
 			pf := extractFile(ps, src, needAST || needRes)
 			if pf.parseError != "" {
-				facts.ParseFailure = pf.parseError
-				return facts
+				return facts.WithParseFailure(pf.parseError)
 			}
 			parsedSync.Store(rel, pf)
 			if needAST {
@@ -75,7 +73,7 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 	res := newResolver(root, files, parsed)
 	out := make(map[string]conformance.LanguageFacts, len(analyzed))
 	for rel, facts := range analyzed {
-		facts.Package = res.crateIdentFor(rel)
+		facts = facts.WithPackage(res.crateIdentFor(rel))
 		if facts.ParseFailure != "" {
 			out[rel] = facts
 			continue
@@ -85,16 +83,13 @@ func (Producer) Facts(root string, files []conformance.ObservedFile, requested [
 			out[rel] = facts
 			continue
 		}
-		facts.Imports = classifyAll(res, rel, parsed[rel])
+		facts = facts.WithImports(classifyAll(res, rel, parsed[rel]))
 		if df := decls[rel]; df != nil {
 			if wantDecls {
-				facts.DeclarationsAvailable = true
-				facts.Declarations = df.decls
-				facts.DeclaredTests = df.tests
+				facts = facts.WithDeclarations(df.decls).WithDeclaredTests(df.tests)
 			}
 			if wantCalls {
-				facts.CallsAvailable = true
-				facts.Calls = df.calls
+				facts = facts.WithCalls(df.calls)
 			}
 		}
 		out[rel] = facts
@@ -111,11 +106,10 @@ func applyCfgTestOnlyFacts(facts *conformance.LanguageFacts, decls map[string]*f
 		return
 	}
 	if wantDecls {
-		facts.DeclarationsAvailable = true
-		facts.DeclaredTests = df.tests
+		*facts = facts.WithDeclarations(nil).WithDeclaredTests(df.tests)
 	}
 	if wantCalls {
-		facts.CallsAvailable = true
+		*facts = facts.WithCalls(nil)
 	}
 	delete(decls, rel)
 }

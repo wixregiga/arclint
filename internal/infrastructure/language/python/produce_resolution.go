@@ -58,10 +58,6 @@ func resolvedFacts(root string, files []conformance.ObservedFile, res *resolver,
 	}
 	for file, m := range idx.modules {
 		f := out[file]
-		f.DeclarationsAvailable = wantDecls
-		f.CallsAvailable = wantCalls
-		f.ResolvedCallsAvailable = wantResolved
-		f.FieldTypesAvailable = wantFields
 		if wantFields {
 			for _, field := range m.fields {
 				refs := idx.annotationRefs(field.scope, field.annotation, map[*pyBinding]bool{})
@@ -85,30 +81,34 @@ func resolvedFacts(root string, files []conformance.ObservedFile, res *resolver,
 					d.Type, d.Holds = unknown(reason), []conformance.Reference{unknown(reason)}
 				}
 			}
+			f = f.WithFieldTypes(m.facts.Decls)
+		} else if wantDecls {
+			f = f.WithDeclarations(m.facts.Decls)
 		}
-		if wantDecls {
-			f.Declarations = m.facts.Decls
+		if !wantCalls {
+			out[file] = f
+			continue
 		}
-		if wantCalls {
-			f.Calls = m.facts.Calls
-			if wantResolved {
-				// Both walks are in source order. Definition defaults are collected
-				// separately; use source offsets to associate calls, including calls
-				// sharing a line or nested in another call.
-				scopes := map[uint32]*pyScope{}
-				for _, c := range m.calls {
-					scopes[c.node.StartByte()] = c.scope
-				}
-				for i, node := range m.facts.CallNodes {
-					if scope := scopes[node.StartByte()]; scope != nil {
-						f.Calls[i].Target, f.Calls[i].Receiver = idx.call(pyCall{node, scope})
-					} else {
-						f.Calls[i].Target = unknown("call scope could not be established")
-					}
-				}
+		calls := m.facts.Calls
+		if !wantResolved {
+			out[file] = f.WithCalls(calls)
+			continue
+		}
+		// Both walks are in source order. Definition defaults are collected
+		// separately; use source offsets to associate calls, including calls
+		// sharing a line or nested in another call.
+		scopes := map[uint32]*pyScope{}
+		for _, c := range m.calls {
+			scopes[c.node.StartByte()] = c.scope
+		}
+		for i, node := range m.facts.CallNodes {
+			if scope := scopes[node.StartByte()]; scope != nil {
+				calls[i].Target, calls[i].Receiver = idx.call(pyCall{node, scope})
+			} else {
+				calls[i].Target = unknown("call scope could not be established")
 			}
 		}
-		out[file] = f
+		out[file] = f.WithResolvedCalls(calls)
 	}
 	return out
 }

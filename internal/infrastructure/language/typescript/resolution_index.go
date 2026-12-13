@@ -179,7 +179,6 @@ func resolveFacts(root string, imports *resolver, facts map[string]conformance.L
 	for rel, f := range index.files {
 		fa := facts[rel]
 		if calls && fa.CallsAvailable {
-			fa.ResolvedCallsAvailable = true
 			for i := range fa.Calls {
 				if i >= len(f.calls) {
 					fa.Calls[i].Target = uncertain("call syntax could not be indexed")
@@ -187,9 +186,9 @@ func resolveFacts(root string, imports *resolver, facts map[string]conformance.L
 				}
 				fa.Calls[i].Target, fa.Calls[i].Receiver = index.call(f, f.calls[i], f.thisClass(f.calls[i]))
 			}
+			fa = fa.WithResolvedCalls(fa.Calls)
 		}
 		if fields && fa.DeclarationsAvailable {
-			fa.FieldTypesAvailable = true
 			// The nth declaration of a key is its nth signature.
 			nth := map[string]int{}
 			for i := range fa.Declarations {
@@ -204,6 +203,7 @@ func resolveFacts(root string, imports *resolver, facts map[string]conformance.L
 					nth[key]++
 				}
 			}
+			fa = fa.WithFieldTypes(fa.Declarations)
 		}
 		facts[rel] = fa
 	}
