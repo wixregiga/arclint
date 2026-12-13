@@ -5,6 +5,7 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli/adapters/report/internal/out"
+	"github.com/wixregiga/arclint/internal/domain/rule"
 )
 
 func writeContext(p *out.Printer, th Theme, c application.ArchitecturalContext) {
@@ -71,6 +72,19 @@ func writeContext(p *out.Printer, th Theme, c application.ArchitecturalContext) 
 			sev := th.severity(r.Summary.Severity).Render(r.Summary.Severity)
 			meta := "[" + r.Summary.Type + "/" + sev + "/" + r.Summary.AssuranceLabel + "]"
 			p.Printf("  %s %s: %s%s\n", th.Bold.Render(r.Summary.ID), meta, r.Reason, via)
+			writeExtensionSummaryMeta(p, r.Summary)
 		}
+	}
+}
+
+func writeExtensionSummaryMeta(p *out.Printer, s application.RuleSummary) {
+	if s.Type != string(rule.TypeExtension) {
+		return
+	}
+	if with := s.FormatWith(); with != "" {
+		p.Printf("    with: %s\n", with)
+	}
+	if s.Rationale != "" {
+		p.Printf("    rationale: %s\n", s.Rationale)
 	}
 }

@@ -47,6 +47,7 @@ func writeRuleDetail(w io.Writer, d application.RuleDetail) error {
 	write("type", d.Summary.Type)
 	write("severity", d.Summary.Severity)
 	write("constraint", d.Summary.Proposition)
+	write("with", d.Summary.FormatWith())
 	write("rationale", d.Summary.Rationale)
 	if d.EntireRepository {
 		write("applies to", "the entire repository")

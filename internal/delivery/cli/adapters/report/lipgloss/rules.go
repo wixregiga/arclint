@@ -45,6 +45,7 @@ func writeRuleDetail(p *out.Printer, th Theme, d application.RuleDetail) {
 		p.Printf("%s %s\n", th.Bold.Render(label), th.severity(d.Summary.Severity).Render(d.Summary.Severity))
 	}
 	write("constraint", d.Summary.Proposition)
+	write("with", d.Summary.FormatWith())
 	write("rationale", d.Summary.Rationale)
 	if d.EntireRepository {
 		write("applies to", "the entire repository")

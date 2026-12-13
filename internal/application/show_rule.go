@@ -132,5 +132,33 @@ func summarize(r rule.Rule) RuleSummary {
 		s.Disabled = true
 		s.DisabledReason = d.Reason()
 	}
+	if params, ok := r.Params().(rule.ExtensionParams); ok && len(params.With) > 0 {
+		s.With = cloneParamsMap(params.With)
+	}
 	return s
+}
+
+func cloneParamsMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneParamValue(v)
+	}
+	return out
+}
+
+func cloneParamValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneParamsMap(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = cloneParamValue(elem)
+		}
+		return cp
+	case []string:
+		return append([]string(nil), val...)
+	default:
+		return v
+	}
 }

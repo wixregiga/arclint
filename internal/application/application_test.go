@@ -555,3 +555,63 @@ func TestAssessConformanceAsksForTheNamedTestFiles(t *testing.T) {
 		t.Errorf("named test files without the rule judging tests = %v, want none", got)
 	}
 }
+
+func TestListAndShowRuleProjectExtensionWith(t *testing.T) {
+	cfg, _ := fixture(t, "m/ok.go")
+	scope, err := rule.ZoneScope([]rule.ZoneName{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext, err := rule.New(rule.Spec{
+		ID:        "m/no-io",
+		Type:      rule.TypeExtension,
+		Rationale: "Domain performs no I/O.",
+		Params: rule.ExtensionParams{
+			Uses: "forbid-imports",
+			With: map[string]any{
+				"tags":     []string{"io", "net"},
+				"packages": []any{"net/http", "os"},
+				"nested":   map[string]any{"strict": true, "level": 2},
+			},
+		},
+		Scope: scope,
+	})
+	if err != nil {
+		t.Fatalf("rule.New: %v", err)
+	}
+	cfg.Rules = append(cfg.Rules, ext)
+
+	listUC, err := application.NewListRules(fakeRepository{cfg})
+	if err != nil {
+		t.Fatalf("NewListRules: %v", err)
+	}
+	rows, err := listUC.Execute()
+	if err != nil {
+		t.Fatalf("ListRules: %v", err)
+	}
+	var extRow application.RuleSummary
+	for _, row := range rows {
+		if row.ID == "m/no-io" {
+			extRow = row
+		}
+	}
+	wantFormatted := "nested: {level: 2, strict: true}, packages: [net/http, os], tags: [io, net]"
+	if got := extRow.FormatWith(); got != wantFormatted {
+		t.Fatalf("ListRules FormatWith() = %q, want %q", got, wantFormatted)
+	}
+	extRow.With["tags"].([]string)[0] = "mutated"
+	extRow.With["packages"].([]any)[0] = "mutated"
+	extRow.With["nested"].(map[string]any)["level"] = 99
+
+	showUC, err := application.NewShowRule(fakeRepository{cfg})
+	if err != nil {
+		t.Fatalf("NewShowRule: %v", err)
+	}
+	detail, err := showUC.Execute("m/no-io")
+	if err != nil {
+		t.Fatalf("ShowRule: %v", err)
+	}
+	if got := detail.Summary.FormatWith(); got != wantFormatted {
+		t.Fatalf("mutating ListRules summary mutated rule params; ShowRule FormatWith() = %q, want %q", got, wantFormatted)
+	}
+}

@@ -242,3 +242,36 @@ func TestLipglossMapServePreservesGrammar(t *testing.T) {
 		t.Fatalf("words = %q, want %q", got, want)
 	}
 }
+
+func TestLipglossRuleDetailShowsExtensionWithWhenPresent(t *testing.T) {
+	var withBuf bytes.Buffer
+	if err := ansiRenderer().Render(&withBuf, cli.RuleDetailReport{Detail: application.RuleDetail{
+		Summary: application.RuleSummary{
+			ID:          "r1",
+			Type:        "extension",
+			Proposition: `satisfies extension rule "forbid-packages"`,
+			Rationale:   "Keep domain pure.",
+			With:        map[string]any{"packages": []any{"os", "net"}},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	withText := stripANSI(withBuf.String())
+	if !strings.Contains(withText, "constraint:  satisfies extension rule \"forbid-packages\"\nwith:        packages: [os, net]\nrationale:   Keep domain pure.\n") {
+		t.Fatalf("detail with params = %q", withText)
+	}
+
+	var emptyBuf bytes.Buffer
+	if err := ansiRenderer().Render(&emptyBuf, cli.RuleDetailReport{Detail: application.RuleDetail{
+		Summary: application.RuleSummary{
+			ID:          "r2",
+			Type:        "extension",
+			Proposition: `satisfies extension rule "layout-check"`,
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if emptyText := stripANSI(emptyBuf.String()); strings.Contains(emptyText, "with:") {
+		t.Fatalf("detail without params should omit with row: %q", emptyText)
+	}
+}
