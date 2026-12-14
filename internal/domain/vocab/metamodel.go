@@ -418,6 +418,8 @@ const (
 	SectionEvents Section = "events"
 	// SectionServices is a context's services map.
 	SectionServices Section = "services"
+	// SectionUseCases is a context's use_cases map.
+	SectionUseCases Section = "use_cases"
 	// SectionQuestions is a context's questions map.
 	SectionQuestions Section = "questions"
 )
@@ -429,7 +431,7 @@ func Sections() []Section {
 		SectionTop, SectionNone, SectionContexts, SectionRelations,
 		SectionEntities, SectionValueObjects, SectionInvariants,
 		SectionAssertions, SectionSpecifications, SectionAggregates,
-		SectionEvents, SectionServices, SectionQuestions,
+		SectionEvents, SectionServices, SectionUseCases, SectionQuestions,
 	}
 }
 

@@ -25,6 +25,7 @@ type Concept string
 // aggregate. business_rule always resolves to an invariant or an
 // assertion, never to its own section. bounded_context is the context
 // itself. question is an open question of a context, never a rule.
+// application_service is a use case, recorded under use_cases.
 const (
 	ConceptEntity         Concept = "entity"
 	ConceptValueObject    Concept = "value_object"
@@ -38,6 +39,9 @@ const (
 	ConceptBoundedContext Concept = "bounded_context"
 	ConceptBusinessRule   Concept = "business_rule"
 	ConceptQuestion       Concept = "question"
+	// ConceptApplicationService is a use case: the meta-model's
+	// application service seen from the request that starts it.
+	ConceptApplicationService Concept = "application_service"
 )
 
 // Concepts returns the published enum in stable explain order.
@@ -55,6 +59,7 @@ func Concepts() []Concept {
 		ConceptBoundedContext,
 		ConceptBusinessRule,
 		ConceptQuestion,
+		ConceptApplicationService,
 	}
 }
 
@@ -107,6 +112,8 @@ func Listing(c Concept) string {
 		return "business_rules"
 	case ConceptQuestion:
 		return string(SectionQuestions)
+	case ConceptApplicationService:
+		return string(SectionUseCases)
 	default:
 		return string(c)
 	}
@@ -215,6 +222,13 @@ func (c Concept) Doc() ConceptDoc {
 			"Is this a question, or a decision nobody has written down?",
 		}
 		doc.Supplies = "The project supplies the question's key and its text under the context it is about; nothing is enforced from it."
+	case ConceptApplicationService:
+		doc.Questions = []string{
+			useCaseStartQuestion,
+			"Is this a result the business names, or a step the software takes to deliver one?",
+			"Which aggregates does it change, which does it only read, and which domain service, if any, makes the decision?",
+		}
+		doc.Supplies = "The project supplies the use case's name and definition under the context whose aggregates it changes; who starts it, the domain service that decides for it, and the aggregates it changes and reads are optional, and it records no rule."
 	}
 	return doc
 }

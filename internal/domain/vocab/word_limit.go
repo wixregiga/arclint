@@ -12,8 +12,8 @@ type TextKind string
 // a relation's description carry no limit.
 const (
 	// TextDefinition is the definition of an aggregate, a member entity,
-	// a value object, a domain event, a domain service, or a
-	// specification.
+	// a value object, a domain event, a domain service, a
+	// specification, or a use case.
 	TextDefinition TextKind = "definition"
 	// TextContextDefinition is the definition of a bounded context.
 	TextContextDefinition TextKind = "context definition"
@@ -80,7 +80,7 @@ func WordLimitsStatement() string {
 	context, _ := WordLimitOf(TextContextDefinition)
 	statement, _ := WordLimitOf(TextStatement)
 	description, _ := WordLimitOf(TextProjectDescription)
-	return fmt.Sprintf("Every recorded text stays within its word limit: %d words for the definition of an aggregate, entity, value object, domain event, domain service, or specification; %d for a bounded context's definition; %d for an invariant's or assertion's statement; %d for the project description",
+	return fmt.Sprintf("Every recorded text stays within its word limit: %d words for the definition of an aggregate, entity, value object, domain event, domain service, specification, or use case; %d for a bounded context's definition; %d for an invariant's or assertion's statement; %d for the project description",
 		definition.words, context.words, statement.words, description.words)
 }
 
@@ -191,6 +191,9 @@ func (l UbiquitousLanguage) OverlongTexts() []OverlongText {
 		}
 		for _, s := range c.Specifications {
 			add(TextDefinition, entrySubject(ConceptSpecification, s.Name, "", c.Name), c.Name, s.Definition, s.Line)
+		}
+		for _, u := range c.UseCases {
+			add(TextDefinition, entrySubject(ConceptApplicationService, u.Name, "", c.Name), c.Name, u.Definition, u.Line)
 		}
 	}
 	return out

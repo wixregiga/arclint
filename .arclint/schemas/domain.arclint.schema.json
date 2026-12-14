@@ -65,6 +65,12 @@
           "propertyNames": { "pattern": "^\\S(.*\\S)?$" },
           "additionalProperties": { "$ref": "#/$defs/specification", "description": "A predicate-like value object that tells whether a candidate object matches some criteria, separating the statement of what kind of objects can be selected from the object that does the selecting. It answers through one operation, isSatisfiedBy, and can be combined with other specifications." }
         },
+        "use_cases": {
+          "type": "object",
+          "description": "The context's use cases, each naming the aggregates it changes and reads and the domain service that decides for it; a use case records no rule.",
+          "propertyNames": { "pattern": "^\\S(.*\\S)?$" },
+          "additionalProperties": { "$ref": "#/$defs/use_case", "description": "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds." }
+        },
         "questions": {
           "type": "object",
           "description": "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it.",
@@ -216,6 +222,29 @@
       "required": ["definition"],
       "properties": {
         "definition": { "type": "string", "minLength": 1, "description": "The criteria it states, in the ubiquitous language." }
+      }
+    },
+    "use_case": {
+      "type": "object",
+      "description": "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds.",
+      "additionalProperties": false,
+      "required": ["definition"],
+      "properties": {
+        "definition": { "type": "string", "minLength": 1, "description": "The goal the use case reaches, as the one who starts it would say it." },
+        "started_by": { "type": "string", "minLength": 1, "description": "Who or what starts the use case: a person, an external system, a schedule, or an event of another context, in the ubiquitous language." },
+        "decided_by": { "type": "string", "minLength": 1, "description": "The one domain service of the context whose operation makes the business decision the use case carries out; the service may read several aggregates." },
+        "changes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The aggregates of the context whose instances the use case adds, saves, or removes."
+        },
+        "reads": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The aggregates of the context the use case loads and does not change."
+        }
       }
     },
     "relation": {

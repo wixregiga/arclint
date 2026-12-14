@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 79 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 81 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -144,7 +144,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 
 ### Built-in rules
 
-27 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
+29 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
 
 - ubiquitous_language/terms-declared-in-code: Every recorded member entity, value object, and identity names one type declaration in the context's code, spelled with the recorded name in the language's type case (in Go, a name the package's own name completes, so rule.ID spells RuleID); a name no declaration spells, or one that two declarations spell with nothing to choose between them, is a finding. Aggregates, events, services, specifications, repositories, and factories state the same for themselves.
 - bounded_context/code-held-by-one-context: A file of a bounded context's code belongs to no other context; two contexts hold the same code only under a recorded shared_kernel relation between them, because a boundary two models straddle is not a boundary.
@@ -170,10 +170,12 @@ A rule that selects several zones is stated once under Rules shared by several z
 - domain_service/declared: A recorded service is a declared type spelled with the service's name in the language's type case.
 - domain_service/not-held-by-aggregates: No aggregate root or member entity declares a field whose type is a recorded domain service; a service reaches an aggregate only as a parameter of one command.
 - domain_service/records-an-assertion: A recorded domain service records at least one assertion, a guarantee of one of its operations; an invariant holds at all times for an aggregate or a value. The rule reads only the recording, never the code's interfaces or protocols.
+- application_service/changes-one-aggregate (warning): A use case changes at most one aggregate; one that changes several is reported, and the finding asks whether the rule that joins them is a true invariant or can hold eventually. The rule reads only the recording.
+- application_service/aggregates-it-uses-have-repositories: Every aggregate a recorded use case changes or reads records a repository, because a use case that loads an aggregate needs direct access to it. The rule reads only the recording.
 - repository/declared: A recorded repository is a declared type (interface, or class in a language without interfaces) spelled with the recorded name in the language's type case, declared in the context's code. ArcLint's own convention, which no cited source states: "(interface, or class in a language without interfaces)".
 - repository/not-called-from-aggregates: No method of an aggregate root or of its members calls a repository.
 - factory/declared: A recorded factory is a declared type or function spelled with the recorded name in the language's case, declared in the context's code.
-- domain_recording/text-within-word-limit: Every recorded text stays within its word limit: 40 words for the definition of an aggregate, entity, value object, domain event, domain service, or specification; 60 for a bounded context's definition; 40 for an invariant's or assertion's statement; 100 for the project description
+- domain_recording/text-within-word-limit: Every recorded text stays within its word limit: 40 words for the definition of an aggregate, entity, value object, domain event, domain service, specification, or use case; 60 for a bounded context's definition; 40 for an invariant's or assertion's statement; 100 for the project description
 
 ### Repository-wide rules
 

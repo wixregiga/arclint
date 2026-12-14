@@ -485,6 +485,7 @@ building_blocks:
         - {name: events, required: false, definition: The context's domain events.}
         - {name: services, required: false, definition: The context's domain services.}
         - {name: specifications, required: false, definition: The context's specifications.}
+        - {name: use_cases, required: false, definition: "The context's use cases, each naming the aggregates it changes and reads and the domain service that decides for it; a use case records no rule."}
         - {name: questions, required: false, definition: "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it."}
     invariants:
       - id: bounded_context/named-once
@@ -1411,8 +1412,8 @@ building_blocks:
         An operation of the application layer that runs one use case
         flow: it translates the request into domain values, fetches
         aggregates through repositories, invokes their commands or one
-        domain service, commits, and publishes what happened, holding
-        application logic that is not business logic and never the
+        domain service, commits, and publishes what happened. It holds
+        application logic that is not business logic, and never the
         domain rules themselves. Use case is the same thing seen from
         the request; the two words are not two kinds.
       sources:
@@ -1422,8 +1423,55 @@ building_blocks:
         - {work: vernon-iddd-ch1, section: How To Do DDD}
         - {work: stafford-service-layer}
     records:
-      section: none
-      note: Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them, and a business rule found in one is a finding for the librarian, not an entry.
+      section: use_cases
+      note: "A map keyed by the use case's name, under the context whose aggregates it changes. The entry names terms the context already records, the aggregates the use case changes and reads and the one domain service that decides for it, and carries no rule of its own: a business rule found in a use case is a finding for the librarian, placed on an aggregate or a domain service. A use case is not a term of the model, and its code is never the context's model code."
+      properties:
+        - {name: name, required: true, definition: "The action the use case performs, in the ubiquitous language, and the name of its type in the code; the map key."}
+        - {name: definition, required: true, definition: "The goal the use case reaches, as the one who starts it would say it."}
+        - {name: started_by, required: false, definition: "Who or what starts the use case: a person, an external system, a schedule, or an event of another context, in the ubiquitous language."}
+        - {name: decided_by, required: false, definition: "The one domain service of the context whose operation makes the business decision the use case carries out; the service may read several aggregates."}
+        - {name: changes, required: false, definition: "The aggregates of the context whose instances the use case adds, saves, or removes."}
+        - {name: reads, required: false, definition: "The aggregates of the context the use case loads and does not change."}
+    invariants:
+      - id: application_service/names-recorded-terms
+        statement: Every name a use case lists under changes or reads is a recorded aggregate of the same context, never a member entity, a value object, or a name of another context, and decided_by names a recorded domain service of the same context; no aggregate is listed twice.
+        sources:
+          - {work: evans2015, page: 16, section: Aggregates}
+          - {work: evans2015, page: 14, section: Services}
+        enforcement: {by: loader, languages: all}
+      - id: application_service/changes-one-aggregate
+        statement: A use case changes at most one aggregate; one that changes several is reported, and the finding asks whether the rule that joins them is a true invariant or can hold eventually. The rule reads only the recording.
+        sources:
+          - {work: evans2015, page: 16, section: Aggregates}
+          - {work: vernon-iddd-sample-pages, page: 360, section: "Rule: Reference Other Aggregates by Identity"}
+          - {work: vernon-effective-aggregate-design-2, page: 10, section: Reasons To Break the Rules}
+        enforcement: {by: domain, languages: all, severity: warning}
+      - id: application_service/aggregates-it-uses-have-repositories
+        statement: Every aggregate a recorded use case changes or reads records a repository, because a use case that loads an aggregate needs direct access to it. The rule reads only the recording.
+        sources:
+          - {work: evans2015, page: 17, section: Repositories}
+        enforcement: {by: domain, languages: all}
+      - id: application_service/declared
+        statement: A recorded use case is a declared type spelled with its name in the language's type case, outside the context's model code.
+        sources:
+          - {work: evans2015, page: 4, section: Ubiquitous Language}
+          - {work: evans2015, page: 10, section: Layered Architecture}
+        enforcement: {by: planned, facts: [file_tree, declarations], languages: all}
+      - id: application_service/holds-its-repositories
+        statement: The fields of a use case hold the repositories of the aggregates it records under changes and reads, and no other repository.
+        sources:
+          - {work: evans2015, page: 17, section: Repositories}
+        enforcement: {by: planned, facts: [file_tree, declarations, field_types], languages: all}
+      - id: application_service/calls-its-decision
+        statement: A use case that records decided_by calls an operation of that domain service.
+        sources:
+          - {work: evans2015, page: 14, section: Services}
+        enforcement: {by: planned, facts: [file_tree, declarations, resolved_calls], languages: all}
+      - id: application_service/independent
+        statement: No use case calls another use case; a flow that needs two is two use cases, started in turn.
+        sources:
+          - {work: evans2015, page: 10, section: Layered Architecture}
+        enforcement: {by: planned, facts: [file_tree, declarations, resolved_calls], languages: all}
     guidance:
       - text: Keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service.
         fundamental: true

@@ -303,13 +303,19 @@ const (
 	flagRepository   = "repository"
 	flagFactory      = "factory"
 	flagRaisedBy     = "raised-by"
+	flagStartedBy    = "started-by"
+	flagDecidedBy    = "decided-by"
+	flagChanges      = "changes"
+	flagClearChanges = "clear-changes"
+	flagReads        = "reads"
+	flagClearReads   = "clear-reads"
 )
 
 func defineFlags(list application.ListDomainDefinitions) []Flag {
 	flags := []Flag{
 		contextFlag(),
 		ownerFlag(),
-		{Name: flagDefinition, Doc: "what the term means in this project (bounded_context, aggregate, entity, value_object, domain_event, domain_service, specification)"},
+		{Name: flagDefinition, Doc: "what the term means in this project (bounded_context, aggregate, entity, value_object, domain_event, domain_service, specification), or the goal an application_service (use case) reaches"},
 		{Name: flagStatement, Doc: "what an invariant or assertion holds, in the project's words"},
 		{Name: flagOn, Doc: "the operation of the root an assertion is checked on"},
 		{Name: flagVerifiedBy, Repeat: true, Doc: "a test that verifies an invariant or assertion, as <path>:<test name> from the repository root; may be repeated, and replaces the recorded tests"},
@@ -321,6 +327,12 @@ func defineFlags(list application.ListDomainDefinitions) []Flag {
 		{Name: flagRepository, Doc: "the declaration that is an aggregate's repository"},
 		{Name: flagFactory, Doc: "the declaration that is an aggregate's factory"},
 		{Name: flagRaisedBy, Doc: "the aggregate that raises a domain event; an empty value records none"},
+		{Name: flagStartedBy, Doc: "who or what starts a use case; an empty value records none"},
+		{Name: flagDecidedBy, Doc: "the one domain service that decides for a use case; an empty value records none"},
+		{Name: flagChanges, Repeat: true, Doc: "an aggregate a use case adds, saves, or removes; may be repeated, and replaces the recorded list"},
+		{Name: flagClearChanges, Bool: true, Doc: "record the use case as changing no aggregate"},
+		{Name: flagReads, Repeat: true, Doc: "an aggregate a use case loads and does not change; may be repeated, and replaces the recorded list"},
+		{Name: flagClearReads, Bool: true, Doc: "record the use case as reading no aggregate"},
 		{Name: "guided", Bool: true, Doc: "start an interactive authoring session"},
 	}
 	flags = append(flags, relationEndpointFlags(list)...)
@@ -337,6 +349,7 @@ var propertyFlags = []string{
 	flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity,
 	flagAlias, flagClearAliases,
 	flagRepository, flagFactory, flagRaisedBy,
+	flagStartedBy, flagDecidedBy, flagChanges, flagClearChanges, flagReads, flagClearReads,
 	flagFrom, flagTo, flagKind, flagDescription,
 }
 
@@ -349,6 +362,12 @@ func changeFromFlags(ctx Context) (vocab.Change, error) {
 	}
 	if ctx.Changed(flagVerifiedBy) && ctx.Bool(flagClearTests) {
 		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagVerifiedBy, flagClearTests))
+	}
+	if ctx.Changed(flagChanges) && ctx.Bool(flagClearChanges) {
+		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagChanges, flagClearChanges))
+	}
+	if ctx.Changed(flagReads) && ctx.Bool(flagClearReads) {
+		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagReads, flagClearReads))
 	}
 	ch := vocab.Change{}
 	if ctx.Changed(flagDefinition) {
@@ -386,6 +405,24 @@ func changeFromFlags(ctx Context) (vocab.Change, error) {
 	}
 	if ctx.Changed(flagRaisedBy) {
 		ch.SetRaisedBy, ch.RaisedBy = true, ctx.String(flagRaisedBy)
+	}
+	if ctx.Changed(flagStartedBy) {
+		ch.SetStartedBy, ch.StartedBy = true, ctx.String(flagStartedBy)
+	}
+	if ctx.Changed(flagDecidedBy) {
+		ch.SetDecidedBy, ch.DecidedBy = true, ctx.String(flagDecidedBy)
+	}
+	if ctx.Changed(flagChanges) {
+		ch.SetChanges, ch.Changes = true, ctx.Strings(flagChanges)
+	}
+	if ctx.Bool(flagClearChanges) {
+		ch.SetChanges, ch.Changes = true, nil
+	}
+	if ctx.Changed(flagReads) {
+		ch.SetReads, ch.Reads = true, ctx.Strings(flagReads)
+	}
+	if ctx.Bool(flagClearReads) {
+		ch.SetReads, ch.Reads = true, nil
 	}
 	return ch, nil
 }
@@ -485,7 +522,7 @@ func rejectFlags(ctx Context, flags ...string) error {
 }
 
 func defineRecordingRunner(ctx Context, define application.DefineDomainDefinition, render Renderer) error {
-	flags := []string{"context", "owner", flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity, flagAlias, flagClearAliases, flagRepository, flagFactory, flagRaisedBy}
+	flags := []string{"context", "owner", flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity, flagAlias, flagClearAliases, flagRepository, flagFactory, flagRaisedBy, flagStartedBy, flagDecidedBy, flagChanges, flagClearChanges, flagReads, flagClearReads}
 	if err := rejectFlags(ctx, flags...); err != nil {
 		return err
 	}
@@ -990,6 +1027,10 @@ func conceptNames(lang vocab.UbiquitousLanguage, concept vocab.Concept) []string
 			for _, q := range ctx.Questions {
 				names = append(names, q.Key)
 			}
+		case vocab.ConceptApplicationService:
+			for _, u := range ctx.UseCases {
+				names = append(names, u.Name)
+			}
 		}
 	}
 	return names
@@ -1161,6 +1202,9 @@ required ones when first recorded:
   domain_service   --definition
   specification    --definition
   question         --text
+  application_service  a use case: --definition; optional --started-by
+                   --decided-by <domain service> --changes <aggregate>
+                   --reads <aggregate>
 
 The context map has no name argument, and the project takes its new name:
   relation         --from <context> --to <context> --kind <published kind>; optional --description
@@ -1218,6 +1262,10 @@ const defineExample = `  arclint domain define bounded_context ordering \
     --definition "The Order left the warehouse."
 
   arclint domain define question resale --text "Can an Order be resold?"
+
+  arclint domain define application_service PlaceOrder --started-by customer \
+    --definition "The customer turns a cart into an Order." \
+    --changes Order --reads Cart
 
   arclint domain define relation --from catalog --to ordering --kind conformist \
     --description "Ordering uses the catalog language."

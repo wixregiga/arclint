@@ -198,7 +198,7 @@ func TestRustExampleIdentityAccessConforms(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("arclint check .: exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "32 rule(s) applied") {
+	if !strings.Contains(stdout, "0 active finding(s)") || !strings.Contains(stdout, "34 rule(s) applied") {
 		t.Fatalf("unexpected human check summary:\n%s", stdout)
 	}
 }

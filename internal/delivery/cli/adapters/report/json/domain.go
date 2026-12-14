@@ -25,6 +25,7 @@ type domainCountsJSON struct {
 	Specifications int `json:"specifications"`
 	Events         int `json:"events"`
 	Services       int `json:"services"`
+	UseCases       int `json:"useCases,omitempty"`
 	Questions      int `json:"questions"`
 	Relations      int `json:"relations"`
 }
@@ -40,6 +41,7 @@ func countsDoc(c vocab.Counts) domainCountsJSON {
 		Specifications: c.Specifications,
 		Events:         c.Events,
 		Services:       c.Services,
+		UseCases:       c.UseCases,
 		Questions:      c.Questions,
 		Relations:      c.Relations,
 	}
@@ -114,7 +116,19 @@ type domainContextJSON struct {
 	Events         []domainEventJSON       `json:"events,omitempty"`
 	Services       []domainServiceJSON     `json:"services,omitempty"`
 	Specifications []domainTermJSON        `json:"specifications,omitempty"`
+	UseCases       []domainUseCaseJSON     `json:"useCases,omitempty"`
 	Questions      []domainQuestionJSON    `json:"questions,omitempty"`
+}
+
+// domainUseCaseJSON is one recorded use case: the goal it reaches and
+// the terms it names.
+type domainUseCaseJSON struct {
+	Name       string   `json:"name"`
+	Definition string   `json:"definition"`
+	StartedBy  string   `json:"startedBy,omitempty"`
+	DecidedBy  string   `json:"decidedBy,omitempty"`
+	Changes    []string `json:"changes,omitempty"`
+	Reads      []string `json:"reads,omitempty"`
 }
 
 type domainRelationJSON struct {
@@ -172,10 +186,19 @@ func contextJSONDoc(ctx vocab.BoundedContext) domainContextJSON {
 	for _, s := range ctx.Specifications {
 		doc.Specifications = append(doc.Specifications, domainTermJSON{Name: s.Name, Definition: s.Definition})
 	}
+	for _, u := range ctx.UseCases {
+		doc.UseCases = append(doc.UseCases, useCaseJSONDoc(u))
+	}
 	for _, q := range ctx.Questions {
 		doc.Questions = append(doc.Questions, domainQuestionJSON{Key: q.Key, Text: q.Text})
 	}
 	return doc
+}
+
+func useCaseJSONDoc(u vocab.UseCase) domainUseCaseJSON {
+	return domainUseCaseJSON{
+		Name: u.Name, Definition: u.Definition, StartedBy: u.StartedBy, DecidedBy: u.DecidedBy, Changes: u.Changes, Reads: u.Reads,
+	}
 }
 
 func aggregateJSONDoc(a vocab.Aggregate) domainAggregateJSON {
@@ -378,6 +401,12 @@ func listedSection(ctx vocab.BoundedContext, c vocab.Concept) (any, bool) {
 			out = append(out, domainQuestionJSON{Key: q.Key, Text: q.Text})
 		}
 		return out, true
+	case vocab.ConceptApplicationService:
+		var out []domainUseCaseJSON
+		for _, u := range ctx.UseCases {
+			out = append(out, useCaseJSONDoc(u))
+		}
+		return out, true
 	default:
 		return nil, false
 	}
@@ -427,6 +456,8 @@ func listJSONKey(c vocab.Concept) string {
 		return "services"
 	case vocab.ConceptQuestion:
 		return "questions"
+	case vocab.ConceptApplicationService:
+		return "useCases"
 	case vocab.ConceptBoundedContext:
 		return "contexts"
 	default:
@@ -528,6 +559,21 @@ func showJSONDoc(v application.DomainEntryView) map[string]any {
 		doc["definition"] = v.Specification.Definition
 	case vocab.ConceptQuestion:
 		doc["text"] = v.Question.Text
+	case vocab.ConceptApplicationService:
+		u := useCaseJSONDoc(v.UseCase)
+		doc["definition"] = u.Definition
+		if u.StartedBy != "" {
+			doc["startedBy"] = u.StartedBy
+		}
+		if u.DecidedBy != "" {
+			doc["decidedBy"] = u.DecidedBy
+		}
+		if len(u.Changes) > 0 {
+			doc["changes"] = u.Changes
+		}
+		if len(u.Reads) > 0 {
+			doc["reads"] = u.Reads
+		}
 	case vocab.ConceptAggregateRoot, vocab.ConceptBusinessRule:
 		// Resolved to the aggregate, invariant, or assertion they name
 		// before a view exists; no view carries them.

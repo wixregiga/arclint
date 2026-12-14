@@ -60,33 +60,35 @@ type domainCheck struct {
 // invariant without an entry fails evaluation loudly, never silently
 // conforms.
 var domainChecks = map[string]domainCheck{
-	"ubiquitous_language/terms-declared-in-code":            {run: checkTermsDeclared},
-	"bounded_context/code-held-by-one-context":              {run: checkCodeHeldByOneContext},
-	"bounded_context/isolated":                              {run: checkContextIsolated},
-	"context_relation/imports-follow-influence":             {run: checkImportsFollowInfluence},
-	"domain_isolation/model-imports-nothing-outside-itself": {run: checkModelImportsNothingOutside, needsZones: true},
-	"value_object/constructed-through-one-door":             {run: checkValueObjectConstructor},
-	"value_object/no-setters":                               {run: checkValueObjectNoSetters},
-	"invariant/enforced-at-every-mutation":                  {run: checkInvariantEnforcedAtMutation},
-	"assertion/checked-by-its-operation":                    {run: checkAssertionChecked},
-	"invariant/verifying-tests-declared":                    {judge: checkInvariantTestsDeclared, readsTests: true},
-	"assertion/verifying-tests-declared":                    {judge: checkAssertionTestsDeclared, readsTests: true},
-	"specification/satisfaction-method":                     {run: checkSpecificationSatisfaction},
-	"aggregate/protects-an-invariant":                       {run: checkAggregateProtectsInvariant},
-	"aggregate/root-declared":                               {run: checkAggregateRootDeclared},
-	"aggregate/invariants-enforced-by-root":                 {run: checkAggregateInvariantsOnRoot},
-	"aggregate/commands-named-for-behavior":                 {run: checkAggregateNoSetters},
-	"aggregate/references-by-identity":                      {run: checkReferencesByIdentity},
-	"aggregate/root-only-references":                        {judge: checkRootOnlyReferences},
-	"entity/identity":                                       {judge: checkEntityIdentity},
-	"domain_service/not-held-by-aggregates":                 {judge: checkServiceNotHeldByAggregates},
-	"repository/not-called-from-aggregates":                 {judge: checkRepositoryNotCalledFromAggregates},
-	"domain_event/declared":                                 {run: checkEventDeclared},
-	"domain_event/no-setters":                               {run: checkEventNoSetters},
-	"domain_service/declared":                               {run: checkServiceDeclared},
-	"domain_service/records-an-assertion":                   {run: checkServiceRecordsAssertion},
-	"repository/declared":                                   {run: checkRepositoryDeclared},
-	"factory/declared":                                      {run: checkFactoryDeclared},
+	"ubiquitous_language/terms-declared-in-code":               {run: checkTermsDeclared},
+	"bounded_context/code-held-by-one-context":                 {run: checkCodeHeldByOneContext},
+	"bounded_context/isolated":                                 {run: checkContextIsolated},
+	"context_relation/imports-follow-influence":                {run: checkImportsFollowInfluence},
+	"domain_isolation/model-imports-nothing-outside-itself":    {run: checkModelImportsNothingOutside, needsZones: true},
+	"value_object/constructed-through-one-door":                {run: checkValueObjectConstructor},
+	"value_object/no-setters":                                  {run: checkValueObjectNoSetters},
+	"invariant/enforced-at-every-mutation":                     {run: checkInvariantEnforcedAtMutation},
+	"assertion/checked-by-its-operation":                       {run: checkAssertionChecked},
+	"invariant/verifying-tests-declared":                       {judge: checkInvariantTestsDeclared, readsTests: true},
+	"assertion/verifying-tests-declared":                       {judge: checkAssertionTestsDeclared, readsTests: true},
+	"specification/satisfaction-method":                        {run: checkSpecificationSatisfaction},
+	"aggregate/protects-an-invariant":                          {run: checkAggregateProtectsInvariant},
+	"aggregate/root-declared":                                  {run: checkAggregateRootDeclared},
+	"aggregate/invariants-enforced-by-root":                    {run: checkAggregateInvariantsOnRoot},
+	"aggregate/commands-named-for-behavior":                    {run: checkAggregateNoSetters},
+	"aggregate/references-by-identity":                         {run: checkReferencesByIdentity},
+	"aggregate/root-only-references":                           {judge: checkRootOnlyReferences},
+	"entity/identity":                                          {judge: checkEntityIdentity},
+	"domain_service/not-held-by-aggregates":                    {judge: checkServiceNotHeldByAggregates},
+	"repository/not-called-from-aggregates":                    {judge: checkRepositoryNotCalledFromAggregates},
+	"domain_event/declared":                                    {run: checkEventDeclared},
+	"domain_event/no-setters":                                  {run: checkEventNoSetters},
+	"domain_service/declared":                                  {run: checkServiceDeclared},
+	"domain_service/records-an-assertion":                      {run: checkServiceRecordsAssertion},
+	"repository/declared":                                      {run: checkRepositoryDeclared},
+	"factory/declared":                                         {run: checkFactoryDeclared},
+	"application_service/changes-one-aggregate":                {run: checkUseCaseChangesOneAggregate},
+	"application_service/aggregates-it-uses-have-repositories": {run: checkUseCaseAggregatesHaveRepositories},
 }
 
 // evaluateDomain judges one built-in domain Rule: the block invariant
@@ -2163,6 +2165,50 @@ func checkServiceRecordsAssertion(r rule.Rule, subject rule.Subject, cc contextC
 			return nil, err
 		}
 		vs = append(vs, v)
+	}
+	return vs, nil
+}
+
+// checkUseCaseChangesOneAggregate reports a recorded use case that
+// changes more than one aggregate. It reads only the recording.
+func checkUseCaseChangesOneAggregate(r rule.Rule, subject rule.Subject, cc contextCode, _ domainCode) ([]Violation, error) {
+	var vs []Violation
+	for _, u := range cc.ctx.UseCases {
+		if len(u.Changes) < 2 {
+			continue
+		}
+		file, line := cc.recordAnchor(u.Line)
+		v, err := newViolation(r, subject, file, line,
+			fmt.Sprintf("use case %s of context %s changes %d aggregates (%s) in one run; one transaction changes one aggregate", u.Name, cc.ctx.Name, len(u.Changes), strings.Join(u.Changes, ", ")),
+			fmt.Sprintf("ask whether the rule that joins %s must hold at every instant: if not, change one aggregate here and bring the others up to date in their own use cases; if it must, it is one aggregate's invariant", strings.Join(u.Changes, " and ")))
+		if err != nil {
+			return nil, err
+		}
+		vs = append(vs, v)
+	}
+	return vs, nil
+}
+
+// checkUseCaseAggregatesHaveRepositories reports an aggregate that a
+// recorded use case changes or reads but that records no repository. It
+// reads only the recording.
+func checkUseCaseAggregatesHaveRepositories(r rule.Rule, subject rule.Subject, cc contextCode, _ domainCode) ([]Violation, error) {
+	var vs []Violation
+	for _, u := range cc.ctx.UseCases {
+		for _, name := range u.Uses() {
+			agg, ok := cc.ctx.Aggregate(name)
+			if !ok || agg.Repository != "" {
+				continue
+			}
+			file, line := cc.recordAnchor(u.Line)
+			v, err := newViolation(r, subject, file, line,
+				fmt.Sprintf("use case %s of context %s loads aggregate %s, which records no repository", u.Name, cc.ctx.Name, name),
+				fmt.Sprintf("record the repository of %s: arclint domain define aggregate %s --repository <name> --context %s", name, name, cc.ctx.Name))
+			if err != nil {
+				return nil, err
+			}
+			vs = append(vs, v)
+		}
 	}
 	return vs, nil
 }

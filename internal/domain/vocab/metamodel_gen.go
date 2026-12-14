@@ -430,6 +430,7 @@ func ddd() MetaModel {
 						{Name: "events", Required: false, Definition: "The context's domain events."},
 						{Name: "services", Required: false, Definition: "The context's domain services."},
 						{Name: "specifications", Required: false, Definition: "The context's specifications."},
+						{Name: "use_cases", Required: false, Definition: "The context's use cases, each naming the aggregates it changes and reads and the domain service that decides for it; a use case records no rule."},
 						{Name: "questions", Required: false, Definition: "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it."},
 					},
 				},
@@ -1777,7 +1778,7 @@ func ddd() MetaModel {
 				Title: "Application Service",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened, holding application logic that is not business logic and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds.",
+					Text: "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
 						{Work: "evans2015", Page: "17", Section: "Repositories"},
@@ -1787,8 +1788,110 @@ func ddd() MetaModel {
 					},
 				},
 				Records: Recording{
-					Section: SectionNone,
-					Note:    "Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them, and a business rule found in one is a finding for the librarian, not an entry.",
+					Section: SectionUseCases,
+					Note:    "A map keyed by the use case's name, under the context whose aggregates it changes. The entry names terms the context already records, the aggregates the use case changes and reads and the one domain service that decides for it, and carries no rule of its own: a business rule found in a use case is a finding for the librarian, placed on an aggregate or a domain service. A use case is not a term of the model, and its code is never the context's model code.",
+					Properties: []Property{
+						{Name: "name", Required: true, Definition: "The action the use case performs, in the ubiquitous language, and the name of its type in the code; the map key."},
+						{Name: "definition", Required: true, Definition: "The goal the use case reaches, as the one who starts it would say it."},
+						{Name: "started_by", Required: false, Definition: "Who or what starts the use case: a person, an external system, a schedule, or an event of another context, in the ubiquitous language."},
+						{Name: "decided_by", Required: false, Definition: "The one domain service of the context whose operation makes the business decision the use case carries out; the service may read several aggregates."},
+						{Name: "changes", Required: false, Definition: "The aggregates of the context whose instances the use case adds, saves, or removes."},
+						{Name: "reads", Required: false, Definition: "The aggregates of the context the use case loads and does not change."},
+					},
+				},
+				Invariants: []BlockInvariant{
+					{
+						ID:        "application_service/names-recorded-terms",
+						Statement: "Every name a use case lists under changes or reads is a recorded aggregate of the same context, never a member entity, a value object, or a name of another context, and decided_by names a recorded domain service of the same context; no aggregate is listed twice.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "16", Section: "Aggregates"},
+							{Work: "evans2015", Page: "14", Section: "Services"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorLoader,
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "application_service/changes-one-aggregate",
+						Statement: "A use case changes at most one aggregate; one that changes several is reported, and the finding asks whether the rule that joins them is a true invariant or can hold eventually. The rule reads only the recording.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "16", Section: "Aggregates"},
+							{Work: "vernon-iddd-sample-pages", Page: "360", Section: "Rule: Reference Other Aggregates by Identity"},
+							{Work: "vernon-effective-aggregate-design-2", Page: "10", Section: "Reasons To Break the Rules"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Languages: Languages{All: true},
+							Severity:  severityWarning,
+						},
+					},
+					{
+						ID:        "application_service/aggregates-it-uses-have-repositories",
+						Statement: "Every aggregate a recorded use case changes or reads records a repository, because a use case that loads an aggregate needs direct access to it. The rule reads only the recording.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "17", Section: "Repositories"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "application_service/declared",
+						Statement: "A recorded use case is a declared type spelled with its name in the language's type case, outside the context's model code.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "4", Section: "Ubiquitous Language"},
+							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorPlanned,
+							Facts:     []string{"file_tree", "declarations"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "application_service/holds-its-repositories",
+						Statement: "The fields of a use case hold the repositories of the aggregates it records under changes and reads, and no other repository.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "17", Section: "Repositories"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorPlanned,
+							Facts:     []string{"file_tree", "declarations", "field_types"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "application_service/calls-its-decision",
+						Statement: "A use case that records decided_by calls an operation of that domain service.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "14", Section: "Services"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorPlanned,
+							Facts:     []string{"file_tree", "declarations", "resolved_calls"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "application_service/independent",
+						Statement: "No use case calls another use case; a flow that needs two is two use cases, started in turn.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorPlanned,
+							Facts:     []string{"file_tree", "declarations", "resolved_calls"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
 				},
 				Guidance: []Guidance{
 					{
