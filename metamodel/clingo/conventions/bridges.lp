@@ -10,7 +10,7 @@
 % obs_bridge(ObsPred, ObsVal, FormalPred, FormalVal, RuleId).
 % Every bridge is explicit, inspectable, and traceable in answer sets.
 
-% --- Concurrency & exclusivity (PM never sees "transaction consistency") ---
+% --- Concurrency & exclusivity (Domain expert never sees "transaction consistency") ---
 obs_bridge(obs_simultaneous_conflict_blocked, yes, immediate_exclusivity_required, yes, bridge_excl_yes).
 obs_bridge(obs_simultaneous_conflict_blocked, no,  immediate_exclusivity_required, no,  bridge_excl_no).
 obs_bridge(obs_same_step_vs_batch,            yes, immediate_exclusivity_required, yes, bridge_batch_atomic).
@@ -97,32 +97,31 @@ cue(C, FormalP, FormalV, RuleId, Src) :-
 %   homonym_splits        — Two contexts using the same word differently undermine Target cross-team UL
 % =============================================================================
 
-% Proven invariant (or hard observable business rule) feeds invariant_boundary=yes into boundary candidate
-derived_fact(Target, invariant_boundary, yes, xcand_invariant_boundary, Source) :-
-    candidate_link(Source, governs_boundary, Target),
-    ev_hard(Source, expert_rule, yes),
-    ev_hard(Source, observable, yes),
-    ev_hard(Source, policy_adopted, yes).
+% @convention A missing context permits legacy links. Homonym reports
+% intentionally compare different contexts and bypass this gate.
+#defined candidate_context/2.
+different_context(A,B) :- candidate_link(A,_,B), candidate_context(A,X), candidate_context(B,Y), X != Y.
+scoped_link(A,L,B) :- candidate_link(A,L,B), not different_context(A,B).
 
-% Proven immediate exclusivity on source rule feeds Target boundary candidate
-derived_fact(Target, immediate_exclusivity_required, yes, xcand_exclusivity, Source) :-
-    candidate_link(Source, exclusivity_for, Target),
-    ev_hard(Source, immediate_exclusivity_required, yes).
+% @convention A transfer requires every listed input. The same inputs
+% are the edges used by the justification graph.
+transfer_input(xcand_invariant_boundary,yes,expert_rule,yes).
+transfer_input(xcand_invariant_boundary,yes,observable,yes).
+transfer_input(xcand_invariant_boundary,yes,policy_adopted,yes).
+transfer_input(xcand_exclusivity,yes,immediate_exclusivity_required,yes).
+transfer_input(xcand_root_to_agg,V,root_entity,V) :- opp(V,_).
+transfer_input(xcand_agg_to_root,V,one_root,V) :- opp(V,_).
 
-% Bidirectional Aggregate.one_root <-> Aggregate Root.root_entity link
-% Within the same candidate (when evaluating both Aggregate and Aggregate Root on one candidate):
-derived_fact(C, root_entity, V, sync_one_root_to_root_entity, C) :-
-    ev_hard(C, one_root, V).
-derived_fact(C, one_root, V, sync_root_entity_to_one_root, C) :-
-    ev_hard(C, root_entity, V).
+transfer_rule(governs_boundary,forward,invariant_boundary,xcand_invariant_boundary).
+transfer_rule(exclusivity_for,forward,immediate_exclusivity_required,xcand_exclusivity).
+transfer_rule(root_candidate_of,forward,one_root,xcand_root_to_agg).
+transfer_rule(root_candidate_of,reverse,root_entity,xcand_agg_to_root).
+transfer(A,B,P,R) :- scoped_link(A,L,B), transfer_rule(L,forward,P,R).
+transfer(B,A,P,R) :- scoped_link(A,L,B), transfer_rule(L,reverse,P,R).
+provenance(transfer(R),convention,context) :- transfer_rule(_,_,_,R).
 
-% Across linked candidates (RootCand is root_candidate_of AggCand):
-derived_fact(Agg, one_root, V, xcand_root_to_agg, Root) :-
-    candidate_link(Root, root_candidate_of, Agg),
-    ev_hard(Root, root_entity, V).
-derived_fact(Root, root_entity, V, xcand_agg_to_root, Agg) :-
-    candidate_link(Root, root_candidate_of, Agg),
-    ev_hard(Agg, one_root, V).
+derived_fact(B,Q,W,R,A) :- transfer(A,B,Q,R), transfer_input(R,W,_,_),
+    ev_hard(A,P,V) : transfer_input(R,W,P,V).
 
 % Context homonym split signal: if two distinct contexts (setting=yes) collide on a term,
 % flag a context-split recommendation linking the two contexts to the contradicted UL candidate.

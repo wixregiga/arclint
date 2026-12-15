@@ -1,0 +1,24 @@
+% Human views consume this projection of the classification model.
+#show requirement/5.
+#show concept/5.
+#show provenance/3.
+#show convention/3.
+#show work/6.
+#show paraphrase/6.
+#show implies_pred/4.
+#show space/2.
+#show weight/2.
+#show turn_order/2.
+#show contrary_msg/3.
+#show transfer_input/4.
+#show transfer_rule/4.
+#show effective_criterion/4.
+#show formal_question/4.
+#show obs_question/4.
+#show obs_bridge/5.
+#show citation/6.
+#show specializes/2.
+#show incompatible/2.
+#show can_realize/2.
+#show can_contain/2.
+#show can_cause/2.

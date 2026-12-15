@@ -1,6 +1,5 @@
 % =============================================================================
 % ArcLint DDD Classifier — Bibliography Works & Cited Passages
-% Extracted from classification.xlsx + internal/domain/vocab/metamodel.arclint.yaml
 % =============================================================================
 
 % work(WorkKey, Author, Title, Edition, Standing, License).
@@ -99,13 +98,13 @@ citation(domain_service, standalone, "evans2015", "Services", "14", "significant
 citation(domain_service, natural_owner, "evans2015", "Services", "14", "not a natural responsibility of an entity or value object").
 citation(domain_service, business_decision, "fowler-anemic-domain-model", "Application Layer, quoting Evans", "", "It does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects").
 
-% Additional citations for Supporting Subdomain and workbook bug fixes:
-citation(supporting_subdomain, project_motivation, "vernon2013", "Chapter 2 · Supporting Subdomains", "47", "Supporting Subdomains are specialized to the business but are not the core competitive differentiator.").
-citation(supporting_subdomain, generic_model, "vernon2013", "Chapter 2 · Supporting Subdomains", "47", "Unlike Generic Subdomains, Supporting Subdomains require custom specialization for the business.").
-citation(supporting_subdomain, supports_core, "evans2015", "Core Domain", "40", "Justify investment in any other part of the system by how it supports the distilled core.").
-citation(use_case, actor_initiated, "jacobson", "Use-Case 2.0 · Glossary of Terms", "51", "A use case is initiated by a particular user (primary actor) using the system to achieve a goal.").
-citation(use_case, goal_outcome, "jacobson", "Use-Case 2.0 · Glossary of Terms", "51", "A use case yields an observable result of value to a particular actor beyond passive viewing.").
-citation(invariant, policy_adopted, "vernon-iddd-sample-pages", "Model True Invariants in Consistency Boundaries", "353", "An invariant is a ratified business rule that must always be consistent, not an undecided proposal.").
-citation(business_rule, policy_adopted, "stafford-business-logic", "Kinds of Business Logic", "", "Distinguish whether a domain rule is an adopted policy or an unratified proposal.").
-citation(aggregate, immediate_exclusivity_required, "vernon-effective-aggregate-design-1", "Model True Invariants in Consistency Boundaries", "3", "True invariants require immediate consistency rather than eventual reconciliation.").
-citation_override(anticorruption_layer, protects_model, "evans2015", "Anticorruption Layer", "34", "The layer translates in one or both directions, isolating your own domain model from a foreign model.").
+paraphrase(supporting_subdomain, project_motivation, "vernon2013", "Chapter 2", "", "Supporting Subdomains are specialized to the business but are not the core competitive differentiator.").
+paraphrase(supporting_subdomain, generic_model, "vernon2013", "Chapter 2", "", "Unlike Generic Subdomains, Supporting Subdomains require custom specialization for the business.").
+paraphrase(supporting_subdomain, supports_core, "evans2015", "Core Domain", "40", "Justify investment in any other part of the system by how it supports the distilled core.").
+citation(assertion, observable, "evans2015", "Assertions", "22", "invariants of classes and aggregates").
+work("vernon-part2", "Vaughn Vernon", "Effective Aggregate Design Part II", "2011", "Tier 1 · read", "All rights reserved").
+citation(aggregate, immediate_exclusivity_required, "vernon-part2", "Use Eventual Consistency Outside the Boundary", "PDF 3", "Ask the domain experts if they could tolerate some time delay").
+citation(use_case, user_goal, "vernon-iddd-ch1", "How To Do DDD", "", "a single use case flow or user story").
+paraphrase(invariant, observable, "evans2015", "Aggregates", "16", "Changes must preserve the consistency of the aggregate as a whole.").
+citation(assertion, operation_guarantee, "evans2015", "Assertions", "22", "post-conditions of operations").
+citation(K,P,W,S,N,T) :- paraphrase(K,P,W,S,N,T).

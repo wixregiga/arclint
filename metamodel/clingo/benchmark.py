@@ -8,8 +8,8 @@ typed relationships, and ranked next questions against the Excel workbook result
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
+import runpy
 import sys
 from pathlib import Path
 from typing import Any
@@ -52,13 +52,9 @@ def load_eval_corpus(eval_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """Import `/tmp/classifier-eval/cases.py` and load `results.json` read-only."""
     cases_path = eval_dir / "cases.py"
     results_path = eval_dir / "results.json"
-    spec = importlib.util.spec_from_file_location("eval_cases", cases_path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load {cases_path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    cases = runpy.run_path(str(cases_path))["cases"]
     excel_results = json.loads(results_path.read_text())
-    return mod.cases, excel_results
+    return cases, excel_results
 
 
 def build_clingo_corpus(
@@ -370,7 +366,7 @@ def run_benchmark(eval_dir: Path, markdown_out: Path | None = None) -> dict[str,
         if c_res["derived_facts"]:
             xc = [df for df in c_res["derived_facts"] if df["rule_id"].startswith("xcand_")]
             if xc:
-                print(f"  X-Cand: " + ", ".join(f"{d['pred']}={d['val']} <- {d['source']} ({d['rule_id']})" for d in xc))
+                print("  X-Cand: " + ", ".join(f"{d['pred']}={d['val']} <- {d['source']} ({d['rule_id']})" for d in xc))
         if c_res["context_splits"]:
             print(f"  Split : {c_res['context_splits']}")
         for r in roles:
@@ -479,7 +475,11 @@ def main() -> int:
         print()
 
     summary = run_benchmark(args.eval_dir, markdown_out=args.markdown_out)
-    if summary["f70_false_reasons_remaining"]:
+    if (
+        summary["total_candidates"] != 52
+        or summary["total_assessments"] != 108
+        or summary["f70_false_reasons_remaining"]
+    ):
         return 1
     return 0
 

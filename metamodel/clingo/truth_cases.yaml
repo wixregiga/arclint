@@ -1,0 +1,170 @@
+- name: A refund receipt is promised only when the refund operation completes.
+  candidates:
+    - cid: receipt
+      direct_facts: [[explicit_guarantee, "yes", contract], [operation_guarantee, "yes", refund], [observable, "no", "only on return"]]
+  expect:
+    receipt: {assertion: Supported, invariant: Contradicted}
+- name: An explicit standing credit limit expresses an invariant.
+  candidates:
+    - cid: limit
+      direct_facts: [[explicit_guarantee, "yes", contract], [operation_guarantee, "no", standing], [observable, "yes", always], [expert_rule, "yes", finance], [policy_adopted, "yes", signed]]
+  expect:
+    limit: {assertion: Supported, invariant: Supported}
+  realizes: [limit, assertion, invariant]
+- name: An explicit sentence without either kind of guarantee is insufficient.
+  candidates:
+    - cid: note
+      direct_facts: [[explicit_guarantee, "yes", note], [operation_guarantee, "no", none], [observable, "no", none]]
+  expect:
+    note: {assertion: Contradicted}
+- name: A proposed credit block is a business rule awaiting a decision (Y10).
+  candidates:
+    - cid: draft
+      policy_status: proposed
+      policy_status_src: Finance has not decided.
+      direct_facts: [[expert_rule, "yes", "credit block"]]
+  expect:
+    draft: {business_rule: Supported, invariant: Deferred}
+  adoption: [draft, proposed]
+  next: [draft, obs_owner_signed_off_policy]
+- name: An approved prohibition applies in every observable state.
+  candidates:
+    - cid: approved
+      obs_facts: [[obs_owner_signed_off_policy, "yes", "approved"], [obs_hard_never_allow_rule, "yes", "no overlaps"]]
+  expect:
+    approved: {invariant: Supported, business_rule: Supported}
+  adoption: [approved, adopted]
+- name: A signed prohibition and exclusivity defer boundary and linked root design within one context.
+  candidates:
+    - cid: rule
+      candidate_context: rentals
+      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_hard_never_allow_rule, "yes", "no double booking"], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+    - {cid: booking, candidate_context: rentals}
+    - {cid: machine, candidate_context: rentals}
+    - {cid: invoice, candidate_context: billing}
+  links: [[rule, governs_boundary, booking], [rule, exclusivity_for, booking], [machine, root_candidate_of, booking], [invoice, root_candidate_of, booking]]
+  expect:
+    rule: {invariant: Supported}
+    booking: {aggregate: Deferred}
+    machine: {aggregate_root: Deferred}
+    invoice: {aggregate_root: Open}
+  trace: [booking, aggregate, xcand_invariant_boundary, bridge_prohib_inv, "no double booking"]
+- name: Different contexts block invariant, exclusivity and both directions of root transfer.
+  candidates:
+    - cid: source
+      candidate_context: rental
+      direct_facts: [[root_entity, "yes", designation]]
+      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_hard_never_allow_rule, "yes", rule], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+    - cid: foreign
+      candidate_context: billing
+      direct_facts: [[one_root, "no", undecided]]
+  links: [[source, governs_boundary, foreign], [source, exclusivity_for, foreign], [source, root_candidate_of, foreign]]
+  expect:
+    source: {aggregate_root: Open}
+    foreign: {aggregate: Contradicted}
+  no_transfer: [source, foreign]
+- name: A missing context keeps legacy root links working in both directions.
+  candidates:
+    - {cid: root, direct_facts: [[root_entity, "yes", designation]]}
+    - {cid: group, candidate_context: rental}
+    - {cid: other}
+  links: [[root, root_candidate_of, group], [other, root_candidate_of, group]]
+  expect:
+    root: {aggregate_root: Open}
+    group: {aggregate: Open}
+    other: {aggregate_root: Open}
+  trace: [other, aggregate_root, xcand_agg_to_root, xcand_root_to_agg, designation]
+- name: Outbound translation protects our own model (Matrix!R27).
+  candidates:
+    - cid: netsuite
+      obs_facts: [[obs_external_schema_translation, "yes", "export foreign account codes"]]
+  expect:
+    netsuite: {anticorruption_layer: Supported, conformist: Contradicted, separate_ways: Contradicted}
+  trace: [netsuite, anticorruption_layer, bridge_acl_protects, "export foreign account codes"]
+- name: A passive dashboard is a pure read and never combines a change with a result (Matrix!F70).
+  candidates:
+    - cid: dashboard
+      obs_facts: [[obs_readonly_screen_or_preview, "yes", dashboard]]
+  expect:
+    dashboard: {query: Supported, command: Contradicted, use_case: Contradicted}
+  reason: [dashboard, command, Pure read]
+- name: A result with unknown state change cannot establish a mixed operation (Matrix!F70).
+  candidates:
+    - cid: screen
+      direct_facts: [[returns_information, "yes", preview]]
+  expect:
+    screen: {command: Contradicted, query: Open}
+  reason: [screen, command, state change is unconfirmed]
+- name: An actual mutation returning a result violates strict command-query separation.
+  candidates:
+    - cid: mixed
+      direct_facts: [[returns_information, "yes", receipt], [changes_state, "yes", write]]
+  expect:
+    mixed: {command: Contradicted, query: Contradicted}
+  reason: [mixed, command, combines a change and a result]
+- name: An automated outbound SMS alone cannot establish an actor-initiated Use Case.
+  candidates:
+    - cid: sms
+      obs_facts: [[obs_human_triggers_interaction, "no", scheduled]]
+  expect:
+    sms: {use_case: Contradicted}
+- name: Conflicting testimony stays visible while unrelated concepts can still be judged.
+  candidates:
+    - cid: record
+      direct_facts: [[identity, "yes", tracked], [identity, "no", interchangeable], [subject_area, "yes", rentals]]
+  expect:
+    record: {entity: Conflict, value_object: Conflict, domain: Supported}
+  trace: [record, entity, tracked, interchangeable]
+- name: A continuity cue gives plausible identity until contradicted.
+  candidates:
+    - cid: before
+      direct_facts: [[identity, "yes", tracked]]
+      cues: [[continuity, "yes", history, log]]
+    - cid: after
+      direct_facts: [[identity, "yes", tracked], [continuity, "no", replacement]]
+      cues: [[continuity, "yes", history, log]]
+  expect:
+    before: {entity: Plausible}
+    after: {entity: Contradicted}
+  trace: [before, entity, history, log]
+  retracted: [after, history]
+- name: Identity alone leaves exactly one missing answer in either direction.
+  candidates:
+    - cid: machine
+      direct_facts: [[identity, "yes", serial]]
+  expect:
+    machine: {entity: Open}
+  minimal: [machine, entity, 1, 1]
+- name: Refuting both alternatives takes two answers once an explicit guarantee is known.
+  candidates:
+    - cid: guarantee
+      direct_facts: [[explicit_guarantee, "yes", "written guarantee"]]
+  expect:
+    guarantee: {assertion: Open}
+  minimal: [guarantee, assertion, 1, 2]
+- name: Translation implies a relationship so a third answer is redundant.
+  candidates:
+    - cid: adapter
+  expect:
+    adapter: {anticorruption_layer: Open}
+  minimal: [adapter, anticorruption_layer, 2, 1]
+- name: A contraposition has an auditable path back to the original denial.
+  candidates:
+    - cid: separate
+      direct_facts: [[connected, "no", "no integration"]]
+  expect:
+    separate: {anticorruption_layer: Contradicted}
+  trace: [separate, anticorruption_layer, implication, "no integration"]
+- name: A recorded owner decision supplies sign-off and preserves its source.
+  candidates:
+    - cid: signed
+      policy_status: adopted
+      policy_status_src: "approved on Friday"
+      obs_facts: [[obs_hard_never_allow_rule, "yes", prohibition]]
+    - cid: refused
+      policy_status: rejected
+      obs_facts: [[obs_hard_never_allow_rule, "yes", prohibition]]
+  expect:
+    signed: {invariant: Supported}
+    refused: {invariant: Contradicted}
+  trace: [signed, invariant, owner, "approved on Friday"]

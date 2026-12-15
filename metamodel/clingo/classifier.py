@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """ArcLint DDD Classifier — Clingo (ASP) Runner, Self-Audit & Next-Question Ranker.
 
-Uses Clingo (pinned via `mise` as `conda:clingo`) with zero external Python dependencies.
+Uses Clingo (pinned via `mise` as `conda:clingo`) with PyYAML for human views.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
 import re
 import shutil
@@ -16,16 +17,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import views
+
 HERE = Path(__file__).resolve().parent
-BASE_FILES = [
-    HERE / "sources.lp",
-    HERE / "metamodel.lp",
-    HERE / "questions.lp",
-    HERE / "bridges.lp",
-    HERE / "relations.lp",
-    HERE / "engine.lp",
-]
-AUDIT_FILE = HERE / "audit.lp"
+CANONICAL = sorted((HERE / "canonical").glob("*.lp"))
+INTERVIEW = sorted((HERE / "conventions").glob("*.lp"))
+ENGINE = HERE / "engine"
+MODEL = CANONICAL + INTERVIEW + [ENGINE / "reasoning.lp"]
+BASE_FILES = MODEL + [ENGINE / "engine.lp"]
+AUDIT_FILE = ENGINE / "audit.lp"
 
 
 def clingo_cmd() -> list[str]:
@@ -131,20 +131,7 @@ def parse_atom(atom: str) -> tuple[str, list[str]]:
 
 def load_metamodel_metadata() -> dict[str, Any]:
     """Query Clingo directly for concept metadata, criteria, questions, bridges, and citations."""
-    probe = """
-    #show concept/6.
-    #show effective_criterion/4.
-    #show formal_question/4.
-    #show obs_question/4.
-    #show obs_bridge/5.
-    #show citation/6.
-    #show specializes/2.
-    #show incompatible/2.
-    #show can_realize/2.
-    #show can_contain/2.
-    #show can_cause/2.
-    """
-    data = run_clingo(BASE_FILES[:-1], stdin_program=probe)
+    data = run_clingo(MODEL + [ENGINE / "projection.lp"])
     atoms = extract_atoms(data)
     meta: dict[str, Any] = {
         "concepts": {},
@@ -161,17 +148,18 @@ def load_metamodel_metadata() -> dict[str, Any]:
             "can_cause": [],
         },
     }
-    for atom in atoms:
+    facts = defaultdict(list)
+    for atom in sorted(atoms):
         pred, args = parse_atom(atom)
+        facts[pred].append(args)
         if pred == "concept":
-            k, title, grp, phase, summary, mapping = args
+            k, title, grp, phase, summary = args
             meta["concepts"][k] = {
                 "key": k,
                 "title": title,
                 "group": grp,
                 "phase": phase,
                 "summary": summary,
-                "metamodel_mapping": mapping,
             }
         elif pred == "effective_criterion":
             k, p, role, exp = args
@@ -218,6 +206,10 @@ def load_metamodel_metadata() -> dict[str, Any]:
             )
         elif pred in meta["relations"]:
             meta["relations"][pred].append(tuple(args))
+    for name in ("weight", "turn_order"):
+        meta[name] = {key: int(n) for key, n in facts[name]}
+    meta["facts"] = facts
+    meta["space"] = dict(facts["space"])
     return meta
 
 
@@ -226,17 +218,58 @@ class CandidateInput:
     cid: str
     label: str = ""
     focus_concepts: list[str] = field(default_factory=list)
-    direct_facts: list[tuple[str, str, str]] = field(default_factory=list)  # (pred, yes|no, src)
-    obs_facts: list[tuple[str, str, str]] = field(default_factory=list)  # (obs_pred, yes|no, src)
-    cues: list[tuple[str, str, str, str]] = field(default_factory=list)  # (pred, yes|no, rule_id, src)
-    obs_cues: list[tuple[str, str, str]] = field(default_factory=list)  # (obs_pred, yes|no, src)
+    direct_facts: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (pred, yes|no, src)
+    obs_facts: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (obs_pred, yes|no, src)
+    cues: list[tuple[str, str, str, str]] = field(
+        default_factory=list
+    )  # (pred, yes|no, rule_id, src)
+    obs_cues: list[tuple[str, str, str]] = field(
+        default_factory=list
+    )  # (obs_pred, yes|no, src)
     policy_status: str | None = None  # e.g. "proposed"
     policy_status_src: str = ""
+    candidate_context: str | None = None
+
+
+def validate_batch(candidates, links, meta):
+    """Only identifiers and known answers may enter unquoted ASP positions."""
+    ids = {c.cid for c in candidates}
+    if len(ids) != len(candidates) or not ids:
+        raise ValueError("Supply at least one candidate, each with a distinct id")
+    for c in candidates:
+        if not re.fullmatch("[a-z][A-Za-z0-9_]*", c.cid):
+            raise ValueError(f"Invalid candidate id {c.cid!r}")
+        if c.policy_status not in (None, "proposed", "adopted", "rejected"):
+            raise ValueError(f"Unknown owner decision {c.policy_status!r}")
+        if set(c.focus_concepts) - meta["concepts"].keys():
+            raise ValueError(f"Unknown focus concept for {c.cid}")
+        for answers, questions in (
+            (c.direct_facts, "formal_questions"),
+            (c.cues, "formal_questions"),
+            (c.obs_facts, "obs_questions"),
+            (c.obs_cues, "obs_questions"),
+        ):
+            for p, v, *_ in answers:
+                if p not in meta[questions] or v not in ("yes", "no"):
+                    raise ValueError(f"Unknown answer {p}={v} for {c.cid}")
+        for _, _, rid, _ in c.cues:
+            if not re.fullmatch("[a-z][A-Za-z0-9_]*", rid):
+                raise ValueError(f"Invalid cue id {rid!r}")
+    kinds = {row[0] for row in meta["facts"]["transfer_rule"]} | {"homonym_splits"}
+    for src, kind, dst in links:
+        if src not in ids or dst not in ids or kind not in kinds:
+            raise ValueError(f"Invalid link {src} {kind} {dst}")
 
 
 def candidate_to_lp(cand: CandidateInput, cid_override: str | None = None) -> list[str]:
     cid = cid_override or cand.cid
     lines = [f"candidate({cid})."]
+    if cand.candidate_context:
+        lines.append(f"candidate_context({cid}, {asp_quote(cand.candidate_context)}).")
     for p, v, src in cand.direct_facts:
         lines.append(f"direct_fact({cid}, {p}, {v}, {asp_quote(src)}).")
     for op, v, src in cand.obs_facts:
@@ -256,6 +289,28 @@ def links_to_lp(links: list[tuple[str, str, str]]) -> list[str]:
     return [f"candidate_link({src}, {kind}, {dst})." for src, kind, dst in links]
 
 
+def trace_graph(atoms):
+    """Project the solver's finite graph, preserving shared and cyclic edges."""
+    graph = defaultdict(list)
+    for atom in sorted(atoms):
+        pred, args = parse_atom(atom)
+        if pred not in ("origin", "reason"):
+            continue
+        cid, key, owner, predicate, value, rule, *parent = args
+        edge = {
+            "candidate": owner,
+            "predicate": predicate,
+            "value": value,
+            "rule": rule,
+        }
+        if pred == "origin":
+            edge["source"] = parent[0]
+        else:
+            edge["from"] = dict(zip(("candidate", "predicate", "value"), parent))
+        graph[cid, key].append(edge)
+    return graph
+
+
 def evaluate_candidates(
     candidates: list[CandidateInput],
     links: list[tuple[str, str, str]] | None = None,
@@ -266,16 +321,21 @@ def evaluate_candidates(
     if meta is None:
         meta = load_metamodel_metadata()
     links = links or []
+    validate_batch(candidates, links, meta)
 
     prog_lines: list[str] = []
     for c in candidates:
+        for k in c.focus_concepts or meta["concepts"]:
+            prog_lines.append(f"focus_concept({c.cid},{k}).")
         prog_lines.extend(candidate_to_lp(c))
     prog_lines.extend(links_to_lp(links))
     base_prog = "\n".join(prog_lines) + "\n"
 
     # Pass 1: Strict Cautious (holds in ALL consistent worlds)
     cautious_json = run_clingo(
-        BASE_FILES, stdin_program=base_prog, extra_args=["--enum-mode=cautious"]
+        BASE_FILES + [ENGINE / "trace.lp"],
+        base_prog,
+        ["--enum-mode=cautious", "--quiet=1"],
     )
     if cautious_json["Result"] != "SATISFIABLE":
         raise RuntimeError(f"Unexpected UNSAT in strict cautious pass: {cautious_json}")
@@ -283,15 +343,20 @@ def evaluate_candidates(
 
     # Pass 2: Strict Brave (holds in AT LEAST ONE consistent world)
     brave_json = run_clingo(
-        BASE_FILES, stdin_program=base_prog, extra_args=["--enum-mode=brave"]
+        BASE_FILES,
+        stdin_program=base_prog,
+        extra_args=["--enum-mode=brave", "--quiet=1"],
     )
     brave_atoms = extract_atoms(brave_json)
 
+    if brave_json["Result"] != "SATISFIABLE":
+        raise RuntimeError("Brave evaluation failed")
+
     # Pass 3: Defeasible Cued Cautious (holds in ALL worlds when non-contradicted cues apply)
     cued_json = run_clingo(
-        BASE_FILES,
+        BASE_FILES + [ENGINE / "trace.lp"],
         stdin_program=base_prog + "use_cues.\n",
-        extra_args=["--enum-mode=cautious"],
+        extra_args=["--enum-mode=cautious", "--quiet=1"],
     )
     if cued_json["Result"] != "SATISFIABLE":
         raise RuntimeError(f"Unexpected UNSAT in cued cautious pass: {cued_json}")
@@ -308,8 +373,8 @@ def evaluate_candidates(
             "cautious_contradicted": set(),
             "brave_supported": set(),
             "cued_supported": set(),
-            "cued_contradicted": set(),
-            "concept_conflicts": set(),
+            "hard": set(),
+            "checks": defaultdict(list),
             "predicate_conflicts": set(),
             "deferred": {},
             "adoption_status": "unconfirmed",
@@ -323,14 +388,24 @@ def evaluate_candidates(
             "context_splits": [],
         }
 
-    for atom in cautious_atoms:
+    for atom in sorted(cautious_atoms):
         pred, args = parse_atom(atom)
         if pred == "supported_in_world" and args[0] in parsed:
             parsed[args[0]]["cautious_supported"].add(args[1])
         elif pred == "contradicted_in_world" and args[0] in parsed:
             parsed[args[0]]["cautious_contradicted"].add(args[1])
-        elif pred == "concept_conflict" and args[0] in parsed:
-            parsed[args[0]]["concept_conflicts"].add(args[1])
+        elif pred == "test_result":
+            cid, key, test, role, expected, actual = args
+            parsed[cid]["checks"][key].append(
+                {
+                    "predicate": test,
+                    "role": role,
+                    "expected": expected,
+                    "hard_evidence": actual,
+                }
+            )
+        elif pred == "ev_hard":
+            parsed[args[0]]["hard"].add(args[1])
         elif pred == "conflict" and args[0] in parsed:
             parsed[args[0]]["predicate_conflicts"].add(args[1])
         elif pred == "deferred" and args[0] in parsed:
@@ -377,34 +452,55 @@ def evaluate_candidates(
         pred, args = parse_atom(atom)
         if pred == "supported_in_world" and args[0] in parsed:
             parsed[args[0]]["cued_supported"].add(args[1])
-        elif pred == "contradicted_in_world" and args[0] in parsed:
-            parsed[args[0]]["cued_contradicted"].add(args[1])
 
-    # Assemble final verdicts per candidate
-    all_concepts = sorted(meta["concepts"].keys())
+    all_concepts = sorted(meta["concepts"])
+    summaries = [base_prog, "#show verdict/3."]
+    for cid, row in parsed.items():
+        for k in all_concepts:
+            summaries.append(f"reviewing({cid},{k}).")
+        for key, predicate in (
+            ("cautious_supported", "certain"),
+            ("cautious_contradicted", "impossible"),
+            ("brave_supported", "possible"),
+            ("cued_supported", "with_cues"),
+        ):
+            summaries.extend(f"{predicate}({cid},{k})." for k in sorted(row[key]))
+    solution = run_clingo(
+        BASE_FILES + [ENGINE / "abduction.lp"],
+        "\n".join(summaries),
+        ["--opt-strategy=usc", "--quiet=1"],
+    )
+    if solution["Result"] not in ("SATISFIABLE", "OPTIMUM FOUND"):
+        raise RuntimeError("No consistent abductive completion")
+    statuses = {}
+    witnesses = defaultdict(lambda: {"prove": [], "refute": []})
+    for atom in sorted(extract_atoms(solution)):
+        pred, args = parse_atom(atom)
+        if pred == "verdict":
+            cid, k, status = args
+            statuses[cid, k] = status
+        if pred == "witness":
+            cid, k, direction, test, value = args
+            witnesses[cid, k][direction].append({"predicate": test, "value": value})
+    strict_trace = trace_graph(cautious_atoms)
+    cue_trace = trace_graph(cued_atoms)
     results: dict[str, Any] = {}
     for c in candidates:
         p = parsed[c.cid]
         verdicts: dict[str, dict[str, Any]] = {}
         for k in all_concepts:
-            if k in p["concept_conflicts"]:
-                status = "Conflict"
-            elif k in p["cautious_contradicted"]:
-                status = "Contradicted"
-            elif k in p["cautious_supported"]:
-                status = "Supported"
-            elif k in p["deferred"]:
-                status = "Deferred"
-            elif k in p["cued_supported"] and k in p["brave_supported"]:
-                status = "Plausible"
-            else:
-                status = "Open"
-
+            status = statuses[c.cid, k]
             entry: dict[str, Any] = {
                 "concept": k,
                 "title": meta["concepts"][k]["title"],
                 "status": status,
             }
+            if not c.focus_concepts or k in c.focus_concepts:
+                entry["criteria"] = p["checks"][k]
+                trace = cue_trace if status == "Plausible" else strict_trace
+                entry["justification"] = trace.get((c.cid, k), [])
+                if status in ("Open", "Plausible", "Deferred"):
+                    entry["backfill"] = witnesses[c.cid, k]
             if status == "Deferred":
                 entry["reason"] = p["deferred"][k]
             elif status == "Contradicted" and k in p["contrary_reasons"]:
@@ -419,12 +515,18 @@ def evaluate_candidates(
         focus = c.focus_concepts if c.focus_concepts else all_concepts
         realizer_map = {}
         for r in p["active_realizations"]:
-            if verdicts[r["realizer"]]["status"] == "Supported" and verdicts[r["target"]]["status"] == "Supported":
+            if (
+                verdicts[r["realizer"]]["status"] == "Supported"
+                and verdicts[r["target"]]["status"] == "Supported"
+            ):
                 realizer_map.setdefault(r["realizer"], []).append(r["target"])
 
         spec_map = {}
         for s in p["active_specializations"]:
-            if verdicts[s["sub"]]["status"] == "Supported" and verdicts[s["super"]]["status"] == "Supported":
+            if (
+                verdicts[s["sub"]]["status"] == "Supported"
+                and verdicts[s["super"]]["status"] == "Supported"
+            ):
                 spec_map.setdefault(s["sub"], []).append(s["super"])
 
         for k in focus:
@@ -436,6 +538,7 @@ def evaluate_candidates(
         results[c.cid] = {
             "cid": c.cid,
             "label": c.label,
+            "candidate_context": c.candidate_context,
             "focus_concepts": c.focus_concepts,
             "verdicts": {k: verdicts[k] for k in focus},
             "all_verdicts": verdicts,
@@ -444,6 +547,7 @@ def evaluate_candidates(
             "active_cues": p["active_cues"],
             "retracted_cues": p["retracted_cues"],
             "derived_facts": p["derived_facts"],
+            "known_predicates": sorted(p["hard"]),
             "active_realizations": p["active_realizations"],
             "active_specializations": p["active_specializations"],
             "context_splits": p["context_splits"],
@@ -471,9 +575,11 @@ def rank_next_questions(
     """Rank highest-leverage next questions using surviving Clingo answer sets.
 
     Uses minimax remaining ambiguity + expected settlement + concept-splitting bonus,
-    weighted by respondent cost (PM observable questions strongly preferred first).
+    weighted by respondent cost (domain expert observable questions strongly preferred first).
     """
-    focus = cand.focus_concepts if cand.focus_concepts else sorted(meta["concepts"].keys())
+    focus = (
+        cand.focus_concepts if cand.focus_concepts else sorted(meta["concepts"].keys())
+    )
     surviving = [
         k
         for k in focus
@@ -483,29 +589,28 @@ def rank_next_questions(
         return []
 
     # Predicates already hard-pinned on this candidate
-    known_formal = {p for p, _, _ in cand.direct_facts}
-    known_formal.update(df["pred"] for df in cand_result["derived_facts"])
+    known_formal = set(cand_result["known_predicates"])
     known_obs = {op for op, _, _ in cand.obs_facts}
 
     # Find all unpinned test predicates needed by surviving concepts
     needed_formal: set[str] = set()
     for k in surviving:
         for crit in meta["criteria"].get(k, []):
-            if crit["role"] == "test" and crit["pred"] not in known_formal:
+            if crit["role"] in ("test", "any") and crit["pred"] not in known_formal:
                 needed_formal.add(crit["pred"])
 
     if not needed_formal:
         return []
 
     # Candidate questions to probe:
-    # 1. Observable PM questions whose bridge touches at least one needed_formal predicate
+    # 1. Observable domain expert questions whose bridge touches at least one needed_formal predicate
     obs_to_formal: dict[str, set[str]] = {}
     for b in meta["obs_bridges"]:
         if b["formal_pred"] in needed_formal and b["obs_pred"] not in known_obs:
             obs_to_formal.setdefault(b["obs_pred"], set()).add(b["formal_pred"])
 
     probes: list[dict[str, Any]] = []
-    covered_by_pm_obs: set[str] = set()
+    covered_by_observation: set[str] = set()
     for op in sorted(obs_to_formal.keys()):
         oq = meta["obs_questions"][op]
         probes.append(
@@ -518,15 +623,15 @@ def rank_next_questions(
                 "targets": sorted(obs_to_formal[op]),
             }
         )
-        if oq["role"] == "pm":
-            covered_by_pm_obs.update(obs_to_formal[op])
+        if oq["role"] == "domain_expert":
+            covered_by_observation.update(obs_to_formal[op])
 
-    # 2. Formal questions for needed predicates (especially those not already covered by a PM observable question,
-    #    or developer/architect questions for deferred boundaries)
+    # 2. Formal questions for needed predicates (especially those not already covered by a domain expert observable question,
+    #    or developer questions for deferred boundaries)
     for fp in sorted(needed_formal):
         fq = meta["formal_questions"][fp]
-        # Skip raw formal PM jargon if a humanized observable PM question already covers it cleanly
-        if fq["role"] == "pm" and fp in covered_by_pm_obs:
+        # Skip raw formal domain expert jargon if a humanized observable domain expert question already covers it cleanly
+        if fq["role"] == "domain_expert" and fp in covered_by_observation:
             continue
         probes.append(
             {
@@ -571,7 +676,7 @@ def rank_next_questions(
     probe_json = run_clingo(
         BASE_FILES,
         stdin_program="\n".join(prog_lines) + "\n",
-        extra_args=["--enum-mode=cautious"],
+        extra_args=["--enum-mode=cautious", "--quiet=1"],
     )
     atoms = extract_atoms(probe_json)
 
@@ -601,6 +706,7 @@ def rank_next_questions(
     )
     is_proposed = cand_result.get("adoption_status") == "proposed"
 
+    weights = {key: n / 4 for key, n in meta["weight"].items()}
     ranked_items: list[dict[str, Any]] = []
     for i, pr in enumerate(probes):
         y_id = f"probe_{i}_yes"
@@ -611,8 +717,8 @@ def rank_next_questions(
             continue
 
         # When all surviving concepts are architecturally deferred (Aggregate / Aggregate Root),
-        # route directly to architect/developer boundary questions rather than re-asking PM questions.
-        if arch_deferred and pr["respondent"] == "pm":
+        # route directly to developer boundary questions rather than re-asking domain expert questions.
+        if arch_deferred and pr["respondent"] == "domain_expert":
             continue
 
         y_sup = settled_sup.get(y_id, set()) & surviving_set
@@ -637,17 +743,27 @@ def rank_next_questions(
         expected_gain = (y_settled + n_settled) / 2.0
 
         # Direct split bonus: answering yes contradicts >=1 concept AND answering no contradicts >=1 different concept
-        split_bonus = 1.5 if (y_con and n_con and y_con != n_con) else 0.0
+        split_bonus = weights["split"] if (y_con and n_con and y_con != n_con) else 0.0
         # Ratification priority when policy is explicitly Proposed (e.g., Y10)
-        ratify_bonus = 1.5 if (is_proposed and "policy_adopted" in pr["targets"]) else 0.0
+        ratify_bonus = (
+            weights["ratify"]
+            if (is_proposed and "policy_adopted" in pr["targets"])
+            else 0.0
+        )
         # Progress floor for multi-test concepts where one answer makes partial progress without yet settling
-        progress_floor = 0.25 * len(pr["targets"])
+        progress_floor = weights["progress"] * len(pr["targets"])
 
-        raw_leverage = 2.0 * minimax_gain + expected_gain + split_bonus + ratify_bonus + progress_floor
+        raw_leverage = (
+            weights["minimax"] * minimax_gain
+            + weights["expected"] * expected_gain
+            + split_bonus
+            + ratify_bonus
+            + progress_floor
+        )
         # Prefer questions that actually settle >=1 concept on at least one branch over 0-settlement probes
         settles_any = 0 if (y_settled > 0 or n_settled > 0) else 1
-        # Strongly prefer PM-answerable questions whenever any PM question settles ambiguity
-        role_tier = 0 if pr["respondent"] == "pm" else (1 if pr["respondent"] == "shared" else 2)
+        # Strongly prefer domain expert-answerable questions whenever any domain expert question settles ambiguity
+        role_tier = meta["turn_order"][pr["respondent"]]
         weighted_score = round(raw_leverage * (10.0 / pr["cost"]), 3)
 
         ranked_items.append(
@@ -655,6 +771,9 @@ def rank_next_questions(
                 "key": pr["key"],
                 "kind": pr["kind"],
                 "respondent": pr["respondent"],
+                "participant": pr["respondent"],
+                "space": meta["space"][pr["key"]],
+                "cost_provenance": "convention",
                 "cost": pr["cost"],
                 "prompt": pr["prompt"],
                 "targets": pr["targets"],
@@ -678,7 +797,7 @@ def rank_next_questions(
             }
         )
 
-    # Sort: settles >=1 concept first, then PM-answerable first (unless architecturally deferred), then highest score
+    # Sort: settles >=1 concept first, then domain expert-answerable first (unless architecturally deferred), then highest score
     ranked_items.sort(
         key=lambda x: (
             x["settles_any"],
@@ -696,27 +815,32 @@ def rank_next_questions(
 
 
 def run_self_audit(verbose: bool = True) -> bool:
-    """Run the 6-part automated Clingo metamodel self-audit."""
+    """Run the automated Clingo metamodel self-audit."""
     meta = load_metamodel_metadata()
     n_concepts = len(meta["concepts"])
     all_passed = True
     checks: list[tuple[str, bool, str]] = []
 
     # 1. Structural audit (audit.lp)
-    struct_json = run_clingo(BASE_FILES[:-1] + [AUDIT_FILE])
+    paths = "".join(f"canonical_file({asp_quote(str(f))}).\n" for f in CANONICAL)
+    struct_json = run_clingo(MODEL + [ENGINE / "ownership.lp", AUDIT_FILE], paths)
     struct_atoms = extract_atoms(struct_json)
-    ok_struct = len(struct_atoms) == 0
+    ok_struct = struct_json["Result"] == "SATISFIABLE" and not struct_atoms
     checks.append(
         (
             "Structural & Reachability Audit (predicates, tests, citations, DAG acyclicity, bridges)",
             ok_struct,
-            "0 issues" if ok_struct else f"Issues found: {struct_atoms}",
+            "0 issues, 0 uncited canonical items, 0 convention leaks"
+            if ok_struct
+            else f"Issues found: {struct_atoms}",
         )
     )
 
     # 2. Concept Satisfiability (all 38 concepts supported in >=1 conflict-free world)
     brave_json = run_clingo(
-        BASE_FILES, stdin_program="candidate(empty).\n", extra_args=["--enum-mode=brave"]
+        BASE_FILES,
+        stdin_program="candidate(empty).\n",
+        extra_args=["--enum-mode=brave", "--quiet=1"],
     )
     brave_sup = {
         parse_atom(a)[1][1]
@@ -737,12 +861,16 @@ def run_self_audit(verbose: bool = True) -> bool:
 
     # 3. Empty-Evidence Neutrality (0 cautiously Supported, 0 cautiously Contradicted)
     cautious_json = run_clingo(
-        BASE_FILES, stdin_program="candidate(empty).\n", extra_args=["--enum-mode=cautious"]
+        BASE_FILES,
+        stdin_program="candidate(empty).\n",
+        extra_args=["--enum-mode=cautious", "--quiet=1"],
     )
     cautious_atoms = extract_atoms(cautious_json)
     forced_sup = [a for a in cautious_atoms if a.startswith("supported_in_world(")]
     forced_con = [a for a in cautious_atoms if a.startswith("contradicted_in_world(")]
-    ok_neutral = not forced_sup and not forced_con
+    ok_neutral = (
+        cautious_json["Result"] == "SATISFIABLE" and not forced_sup and not forced_con
+    )
     checks.append(
         (
             "Empty-Evidence Neutrality (all 38 concepts Open with zero evidence)",
@@ -754,13 +882,9 @@ def run_self_audit(verbose: bool = True) -> bool:
     )
 
     # 4. Incompatibility Soundness (UNSAT proof across all conflict-free worlds)
-    incompat_prog = """
-    candidate(audit).
-    bad(A, B) :- incompatible_sym(A, B), supported_in_world(audit, A), supported_in_world(audit, B).
-    :- not bad(_, _).
-    #show bad/2.
-    """
-    incompat_json = run_clingo(BASE_FILES, stdin_program=incompat_prog)
+    incompat_json = run_clingo(
+        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(incompatibility)."
+    )
     ok_incompat = incompat_json["Result"] == "UNSATISFIABLE"
     checks.append(
         (
@@ -773,13 +897,9 @@ def run_self_audit(verbose: bool = True) -> bool:
     )
 
     # 5. Specialization Soundness (UNSAT proof across all conflict-free worlds)
-    spec_prog = """
-    candidate(audit).
-    bad(Sub, Super) :- specializes(Sub, Super), supported_in_world(audit, Sub), not supported_in_world(audit, Super).
-    :- not bad(_, _).
-    #show bad/2.
-    """
-    spec_json = run_clingo(BASE_FILES, stdin_program=spec_prog)
+    spec_json = run_clingo(
+        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(specialization)."
+    )
     ok_spec = spec_json["Result"] == "UNSATISFIABLE"
     checks.append(
         (
@@ -791,10 +911,26 @@ def run_self_audit(verbose: bool = True) -> bool:
         )
     )
 
+    contract = run_clingo(
+        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(contract)."
+    )
+    checks.append(
+        (
+            "Assertion alternatives and standing Invariant",
+            contract["Result"] == "UNSATISFIABLE",
+            f"Clingo counterexample search: {contract['Result']}",
+        )
+    )
+
     # 6. Conflict Safety & Defeasible Cue Retraction Regression
     conflict_cand = CandidateInput(
         cid="conflict_test",
-        focus_concepts=["entity", "value_object", "anticorruption_layer", "separate_ways"],
+        focus_concepts=[
+            "entity",
+            "value_object",
+            "anticorruption_layer",
+            "separate_ways",
+        ],
         direct_facts=[
             ("identity", "yes", "tracked individually"),
             ("identity", "no", "interchangeable"),
@@ -848,34 +984,41 @@ def main() -> int:
 
     sub.add_parser("audit", help="Run automated Clingo metamodel self-audit")
 
-    p_cls = sub.add_parser("classify", help="Classify candidates from a JSON file")
-    p_cls.add_argument("input_json", type=Path, help="Path to JSON file with candidates and links")
-    p_cls.add_argument("--no-rank", action="store_true", help="Skip next-question ranking")
-
+    classify = sub.add_parser("classify", help="Classify a JSON candidate batch")
+    classify.add_argument("input_json", type=Path)
+    classify.add_argument("--no-rank", action="store_true")
+    export = sub.add_parser("export-catalog", help="Project the Clingo model")
+    for command in (classify, export):
+        command.add_argument("--out", type=Path)
+        command.add_argument("--format", choices=["json", "yaml"], default="json")
+    inspect = sub.add_parser("inspect", help="Read a concept card")
+    inspect.add_argument("concept")
     args = parser.parse_args()
     if args.cmd == "audit":
-        ok = run_self_audit(verbose=True)
-        return 0 if ok else 1
-    if args.cmd == "classify":
-        raw = json.loads(args.input_json.read_text())
-        cands = [
-            CandidateInput(
-                cid=c["cid"],
-                label=c.get("label", ""),
-                focus_concepts=c.get("focus_concepts", []),
-                direct_facts=[tuple(x) for x in c.get("direct_facts", [])],
-                obs_facts=[tuple(x) for x in c.get("obs_facts", [])],
-                cues=[tuple(x) for x in c.get("cues", [])],
-                obs_cues=[tuple(x) for x in c.get("obs_cues", [])],
-                policy_status=c.get("policy_status"),
-                policy_status_src=c.get("policy_status_src", ""),
-            )
-            for c in raw.get("candidates", [])
-        ]
-        links = [tuple(x) for x in raw.get("links", [])]
-        res = evaluate_candidates(cands, links=links, rank_questions=not args.no_rank)
-        print(json.dumps(res, indent=2))
+        return 0 if run_self_audit() else 1
+
+    meta = load_metamodel_metadata()
+    if args.cmd == "inspect":
+        if args.concept not in meta["concepts"]:
+            parser.error(f"Unknown concept {args.concept}")
+        sys.stdout.write(views.card(views.catalog(meta), args.concept))
         return 0
+    if args.cmd == "export-catalog":
+        data = views.catalog(meta)
+    else:
+        raw = json.loads(args.input_json.read_text())
+        candidates = [CandidateInput(**c) for c in raw["candidates"]]
+        try:
+            data = evaluate_candidates(
+                candidates, raw.get("links"), meta, not args.no_rank
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+    output = views.render(data, args.format)
+    if args.out:
+        args.out.write_text(output)
+    else:
+        sys.stdout.write(output)
     return 0
 
 
