@@ -9,6 +9,7 @@ hk = "1.49.0"
 goreleaser = "2.13.0"
 gitleaks = "8.30.1"
 zola = "0.21.0"
+"conda:clingo" = "5.8.3"
 
 [env]
 HK_MISE = 1
@@ -29,6 +30,8 @@ check-ro = "make check-ro"
 ci = "make ci"
 release = "make release"
 clean = "make clean"
+clingo-audit = "python3 metamodel/clingo/classifier.py audit"
+clingo-bench = "python3 metamodel/clingo/benchmark.py"
 
 # The mirror of make generate. Each --only names one generator; repeat it
 # to run several. The Makefile owns the generators, their order and the
