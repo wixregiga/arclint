@@ -427,6 +427,11 @@ Owner question: "where do we declare a repository term?"
 
 Agent answer: on its aggregate, as the `repository` property, in `domain.arclint.yaml` (`arclint domain define aggregate Order --repository OrderRepository --context sales`). A repository has no entry of its own (meta-model block `repository`, `records: section: aggregates`). `repository/declared` then looks for an interface with that name in the context's code.
 
+## Q38 · answered
+The remediation of `usecase/declared` tells the user to declare the use case "outside the model's code". That tells people where to put their code (Q12). Remove those words?
+
+Answer: "yes"
+
 ## Handoff
 
 | Slice | Owner & canonical home | Failure mode / nearest look-alike | Control & unverified gap |

@@ -14,54 +14,105 @@ import (
 // observed file, after each context's model is located: a use case is
 // an operation of the application layer, and nothing says where that
 // layer lives. A use case's location never joins its context's code.
+// Only the checks that judge a use case's code call it, and it reads
+// every declaration once for all use cases.
 func (code *domainCode) locateUseCases() {
-	model := code.modelDecls()
+	var names []string
+	for _, cc := range code.contexts {
+		for _, u := range cc.ctx.UseCases {
+			names = append(names, u.Name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	found := code.all.useCaseDecls(names, code.modelOwners())
 	for i := range code.contexts {
 		cc := &code.contexts[i]
 		cc.useCases = make(map[string]termLocation, len(cc.ctx.UseCases))
 		for _, u := range cc.ctx.UseCases {
-			cc.useCases[u.Name] = termLocation{candidates: code.all.useCaseDecls(u.Name, model)}
+			cc.useCases[u.Name] = termLocation{candidates: found[u.Name]}
 		}
 	}
 }
 
-// modelDecls lists every located declaration of a recorded model term
+// ownerKey names the type a member belongs to: its package in Go and
+// Rust, its file elsewhere, with the type's name.
+type ownerKey struct {
+	lang      rule.Language
+	unit, pkg string
+	name      string
+}
+
+func typeKeyOf(f fileFacts, name string) ownerKey {
+	if f.lang == rule.LanguageGo || f.lang == rule.LanguageRust {
+		return ownerKey{lang: f.lang, unit: path.Dir(f.path), pkg: f.pkg, name: name}
+	}
+	return ownerKey{lang: f.lang, unit: f.path, name: name}
+}
+
+// modelOwners lists the types of every located recorded model term
 // across the domain: aggregate roots and every other located term.
-func (code domainCode) modelDecls() []locDecl {
-	var out []locDecl
+func (code domainCode) modelOwners() map[ownerKey]bool {
+	out := map[ownerKey]bool{}
 	for _, r := range code.roots {
-		out = append(out, r.root)
+		out[typeKeyOf(r.root.file, r.root.decl.Name)] = true
 	}
 	for _, cc := range code.contexts {
 		for _, loc := range cc.terms {
 			if loc.located() {
-				out = append(out, loc.decl())
+				out[typeKeyOf(loc.decl().file, loc.decl().decl.Name)] = true
 			}
 		}
 	}
 	return out
 }
 
-// useCaseDecls lists the declarations that spell a use case: a
-// function, a method of a type that is not a recorded model term nor
-// an interface, or a type that carries behaviour and declares methods.
-// Test files declare no use case.
-func (idx contractIndex) useCaseDecls(name string, model []locDecl) []locDecl {
-	var out []locDecl
+// useCaseDecls lists, for each use case name, the declarations that
+// spell it: a function, a method of a type that is neither a recorded
+// model term nor an interface, or a type that carries behaviour and
+// declares methods. A recorded model term itself and every declaration
+// of a test file are never candidates.
+func (idx contractIndex) useCaseDecls(names []string, model map[ownerKey]bool) map[string][]locDecl {
+	interfaces, withMethods := map[ownerKey]bool{}, map[ownerKey]bool{}
+	for _, f := range idx.files {
+		for _, d := range f.decls {
+			switch {
+			case d.Kind == declKindInterface:
+				interfaces[typeKeyOf(f, d.Name)] = true
+			case d.Kind == declKindMethod && d.Owner != "":
+				withMethods[typeKeyOf(f, d.Owner)] = true
+			}
+		}
+	}
+	out := map[string][]locDecl{}
 	for _, f := range idx.files {
 		if isTestFile(f.path) {
 			continue
 		}
 		for _, d := range f.decls {
-			ld := locDecl{file: f, decl: d}
+			var spells func(name string) bool
 			switch {
-			case slices.ContainsFunc(model, func(m locDecl) bool { return sameDecl(m, ld) }):
-			case d.Kind == declKindFunc && spellsOperation(f, d.Name, name):
-				out = append(out, ld)
-			case d.Kind == declKindMethod && spellsOperation(f, d.Name, name) && !idx.ownedByModelOrInterface(f, d.Owner, model):
-				out = append(out, ld)
-			case isTypeKind(d.Kind) && carriesBehaviour(ld) && f.spellsType(d.Name, name) && len(idx.membersOf(ld, declKindMethod)) > 0:
-				out = append(out, ld)
+			case d.Kind == declKindFunc:
+				spells = func(name string) bool { return spellsOperation(f, d.Name, name) }
+			case d.Kind == declKindMethod:
+				if owner := typeKeyOf(f, d.Owner); model[owner] || interfaces[owner] {
+					continue
+				}
+				spells = func(name string) bool { return spellsOperation(f, d.Name, name) }
+			case isTypeKind(d.Kind):
+				ld := locDecl{file: f, decl: d}
+				if self := typeKeyOf(f, d.Name); model[self] || !withMethods[self] || !carriesBehaviour(ld) {
+					continue
+				}
+				spells = func(name string) bool { return f.spellsType(d.Name, name) }
+			default:
+				continue
+			}
+			for _, name := range names {
+				if spells(name) {
+					out[name] = append(out[name], locDecl{file: f, decl: d})
+				}
 			}
 		}
 	}
@@ -72,51 +123,6 @@ func (idx contractIndex) useCaseDecls(name string, model []locDecl) []locDecl {
 // case: the recorded spelling, or the name in the file's method case.
 func spellsOperation(f fileFacts, declared, name string) bool {
 	return declared == name || methodSpelled(declared, name, f.lang)
-}
-
-// ownedByModelOrInterface reports a method whose owner is a located
-// model declaration or an interface: neither runs a use case.
-func (idx contractIndex) ownedByModelOrInterface(f fileFacts, owner string, model []locDecl) bool {
-	if slices.ContainsFunc(model, func(m locDecl) bool { return m.owns(f, owner) }) {
-		return true
-	}
-	for _, d := range idx.within(path.Dir(f.path)).declsNamedExactly(owner) {
-		if d.decl.Kind == declKindInterface && d.owns(f, owner) {
-			return true
-		}
-	}
-	return false
-}
-
-// declsNamedExactly lists the type declarations with one exact name.
-func (idx contractIndex) declsNamedExactly(name string) []locDecl {
-	var out []locDecl
-	for _, f := range idx.files {
-		for _, d := range f.decls {
-			if isTypeKind(d.Kind) && d.Name == name {
-				out = append(out, locDecl{file: f, decl: d})
-			}
-		}
-	}
-	return out
-}
-
-// membersOf lists the members of one kind a located type owns, read in
-// the directory that declares it.
-func (idx contractIndex) membersOf(t locDecl, kind string) []locDecl {
-	var out []locDecl
-	for _, f := range idx.within(path.Dir(t.file.path)).files {
-		for _, d := range f.decls {
-			if d.Kind == kind && t.owns(f, d.Owner) {
-				out = append(out, locDecl{file: f, decl: d})
-			}
-		}
-	}
-	return out
-}
-
-func sameDecl(a, b locDecl) bool {
-	return a.file.path == b.file.path && a.decl.StartLine == b.decl.StartLine && a.decl.Name == b.decl.Name && a.decl.Kind == b.decl.Kind
 }
 
 // useCaseUnit is the unit a located use case is declared in: its
@@ -218,7 +224,7 @@ func checkUseCaseDeclared(r rule.Rule, subject rule.Subject, cc contextCode, _ d
 		}
 		file, line := cc.recordAnchor(u.Line)
 		message := fmt.Sprintf("use case %s of context %s names no function, method, or type declaration in the repository", u.Name, cc.ctx.Name)
-		remedy := fmt.Sprintf("declare the operation that runs %s: a function or method named %s, or a type named %s whose methods run it, outside the model's code", u.Name, u.Name, u.Name)
+		remedy := fmt.Sprintf("declare the operation that runs %s: a function or method named %s, or a type named %s whose methods run it", u.Name, u.Name, u.Name)
 		if loc.ambiguous() {
 			message = fmt.Sprintf("use case %s of context %s is declared %d times in the repository (%s), and nothing tells which runs it", u.Name, cc.ctx.Name, len(loc.candidates), candidateList(loc.candidates))
 			remedy = fmt.Sprintf("rename every declaration but the one that runs %s, or exclude the others under scan.exclude in %s", u.Name, rule.RulesetFileName)

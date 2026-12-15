@@ -49,6 +49,9 @@ type domainCheck struct {
 	// which leaves an evaluation without a violation undetermined.
 	judge      func(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error)
 	needsZones bool
+	// locatesUseCases marks a check that judges the code of a use case,
+	// the only checks for which use cases are looked for.
+	locatesUseCases bool
 	// readsTests marks a check that reads the test files verified_by
 	// names, wherever they are: what the context's own code supplies
 	// does not decide whether it can judge.
@@ -87,12 +90,12 @@ var domainChecks = map[string]domainCheck{
 	"domain_service/records-an-assertion":                   {run: checkServiceRecordsAssertion},
 	"repository/declared":                                   {run: checkRepositoryDeclared},
 	"factory/declared":                                      {run: checkFactoryDeclared},
-	"domain_isolation/model-imports-no-usecase":             {judge: checkModelImportsNoUseCase},
-	"usecase/declared":                                      {run: checkUseCaseDeclared},
+	"domain_isolation/model-imports-no-usecase":             {judge: checkModelImportsNoUseCase, locatesUseCases: true},
+	"usecase/declared":                                      {run: checkUseCaseDeclared, locatesUseCases: true},
 	"usecase/changes-one-aggregate":                         {run: checkUseCaseChangesOneAggregate},
 	"usecase/loaded-aggregates-have-repositories":           {run: checkUseCaseLoadedAggregatesHaveRepositories},
-	"usecase/lists-every-aggregate-it-uses":                 {judge: checkUseCaseListsEveryAggregateItUses},
-	"usecase/calls-its-domain-service":                      {judge: checkUseCaseCallsItsDomainService},
+	"usecase/lists-every-aggregate-it-uses":                 {judge: checkUseCaseListsEveryAggregateItUses, locatesUseCases: true},
+	"usecase/calls-its-domain-service":                      {judge: checkUseCaseCallsItsDomainService, locatesUseCases: true},
 }
 
 // evaluateDomain judges one built-in domain Rule: the block invariant
@@ -117,6 +120,9 @@ func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage
 	code, err := resolveDomain(facts, knowledge)
 	if err != nil {
 		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+	}
+	if check.locatesUseCases {
+		code.locateUseCases()
 	}
 	var out []Evaluation
 	for _, cc := range code.contexts {
@@ -291,7 +297,6 @@ func resolveDomain(facts Facts, knowledge vocab.UbiquitousLanguage) (domainCode,
 	for f := range code.holders {
 		sort.Strings(code.holders[f])
 	}
-	code.locateUseCases()
 	return code, nil
 }
 
