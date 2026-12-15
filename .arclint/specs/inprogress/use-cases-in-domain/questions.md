@@ -353,17 +353,91 @@ Answer: "I have no idea if it's true anymore now. And you have no actual text an
 
 Outcome: nothing is added to the meta-model or its bibliography. No page of Jacobson or Cockburn was read, so neither grounds a rule or guidance. The approved librarian `usecase-test` (Q28) stays as it is.
 
+## Q30 · answered
+Rename `usecase/calls-its-decision` to `usecase/calls-its-domain-service`, so the id says that the decision is the domain service named in `decided_by`?
+
+Recommended: yes.
+
+Answer: "agree with others"
+
+## Q31 · answered
+Rename `usecase/holds-only-its-recorded-repositories` to `usecase/lists-every-aggregate-it-uses`, so the id names what it protects (the `changes` and `reads` lists are true about the code) and not how the check looks?
+
+Recommended: yes.
+
+Answer: "yes. sure"
+
+## Q32 · open
+Keep `usecase/loaded-aggregates-have-repositories` ("Every aggregate a use case changes or reads records a repository")?
+
+Agent note: no tier 1 text states this rule; the agent inferred it from Evans 2015, p. 17. Evans 2015, p. 17, Repositories (tier 1, read): a repository is for an aggregate type that needs global access, and only roots that need direct access get one. Vernon, Effective Aggregate Design Part II, p. 8, Model Navigation (tier 1, read): "Use a repository or domain service to look up dependent objects ahead of invoking the aggregate behavior." So a use case can get an aggregate through a domain service, with no repository.
+
+Options:
+- (A) Remove the rule. Evans's advice stays as the guidance of the repository block.
+- (B) Keep it for `changes` only: an aggregate a use case adds or removes records a repository, because Evans gives the repository the methods that add and remove.
+- (C) Keep it as written, as a warning.
+
+Recommended: (A).
+
+Owner: "this should be part of the questions this is something that decides something"
+
+## Q33 · answered
+When `arclint domain remove` removes an aggregate or a domain service that a use case still names, should arclint refuse the removal, or remove the name from the use case?
+
+Example: use case `PlaceOrder` has `changes: [Order, Cart]`. `arclint domain remove aggregate Cart` today deletes `Cart` and edits `PlaceOrder` to `changes: [Order]`. If it refuses, it names `PlaceOrder` and changes nothing.
+
+Recommended: refuse. A remove command should not edit another entry. The refusal is the existing loader invariants `usecase/changes-and-reads-its-own-aggregates` and `usecase/decided-by-its-own-service`; no new rule is needed. Event `raised_by` keeps its present behavior.
+
+Answer: "agree with others"
+
+## Q34 · answered
+Add this limitation to `usecase/declared`: "a method declared by an interface, and any declaration in a test file, is never taken for it"? Today only the code says it.
+
+Recommended: yes.
+
+Answer: "agree with others"
+
+## Q35 · open
+The statement of `usecase/declared` reads: "A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it."
+
+Owner, on "a type spelled with its name whose methods run it": "illegible"
+
+Proposed: "Each recorded use case has one function, method, or type in the code with the use case's name, written in the language's naming style (PlaceOrder, placeOrder). A type counts only when it has methods."
+
+## Q36 · answered in part
+Approve these four librarian texts, which the agent changed to agree with Q1 and Q22?
+
+1. Protocol rule 12: "A use case is recorded under its context's `usecases`, with the aggregates it changes and reads and the domain service that decides for it, and no rule of its own. Commands and queries are not recorded; a business rule found inside a use case is placed under its owner and reported as a finding. ... write `domain_service` or `usecase`."
+2. Distillation rule `application-service-holds-no-rule`: "No -> usecase: ...; recorded under its context's usecases with no rule."
+3. Clarification label: "domain_service vs usecase".
+4. Concept summary: "The project supplies the use case's name and definition under the context it belongs to; who starts it, the domain service that decides for it, and the aggregates it changes and reads are optional, and it records no rule."
+
+Answer (edited for professional language; meaning kept), on text 1: "Please write this in plain human language. You are helping me author the domain file. It is supposed to be read by me." On texts 2 to 4: "agree with others"
+
+Proposed for text 1: "Record a use case under its context's `usecases`. List the aggregates it changes and reads, and the domain service that decides for it. A use case has no rules of its own. If you find a business rule inside a use case, move it to the aggregate or domain service that owns it, and report it. Do not record commands or queries. Never write the word service alone: write `domain_service` or `usecase`."
+
+## Q37 · answered
+Change the title of the `usecase` block from "Application Service" to "Use Case", so the key, the section, the command and the title use one name?
+
+Recommended: yes. The definition already says that the two words name one thing.
+
+Answer: "agree with others"
+
+Owner question: "where do we declare a repository term?"
+
+Agent answer: on its aggregate, as the `repository` property, in `domain.arclint.yaml` (`arclint domain define aggregate Order --repository OrderRepository --context sales`). A repository has no entry of its own (meta-model block `repository`, `records: section: aggregates`). `repository/declared` then looks for an interface with that name in the context's code.
+
 ## Handoff
 
 | Slice | Owner & canonical home | Failure mode / nearest look-alike | Control & unverified gap |
 |---|---|---|---|
-| MetaModel `application_service` block: records, invariants 1 to 8, guidance | `internal/domain/vocab/metamodel.arclint.yaml`, generated `metamodel_gen.go` | An entry's text drifting from Q28, or an invariant marked `domain` with no evaluator | `TestDDDValidates`, `TestBuiltInEnforcementFollowsTheInvariantsFacts`, generated-file tests; human review of wording against Q28; gap, not asked of the owner: the block's existing definition sentence "...publishes what happened, holding application logic that is not business logic and never the domain rules themselves" was split into "...publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves" because the schema lint refuses a run-on sentence |
-| Recording a use case and its two loading rules | `internal/domain/vocab` (`BoundedContext`, the use case, `Define`, `Remove`) | A use case naming an entity, a value object or another context's aggregate passing the load; removing an aggregate leaving a dangling name | Loader tests per invariant 1 and 2; removal follows the existing behavior for an event's `raised_by` (the name is dropped and reported); gap: this removal behavior was not asked of the owner |
-| Finding a use case in code (invariant 3) | `internal/domain/conformance`, searched in every observed file (Q18) | Searching only the Zone named for the context (Run B); taking a command of a model type for the use case | Tests for a function, a method of an application service, and a type; the model's own operations are not candidates; gap: a name spelled twice is reported ambiguous, never picked; gap, not asked of the owner: a method of an interface, a declaration in a test file, and a type that declares no method are not candidates (a type counts only when its methods can run it) |
+| MetaModel `usecase` block (title "Use Case", Q37): records, invariants 1 to 8, guidance | `internal/domain/vocab/metamodel.arclint.yaml`, generated `metamodel_gen.go` | An entry's text drifting from Q28, or an invariant marked `domain` with no evaluator | `TestDDDValidates`, `TestBuiltInEnforcementFollowsTheInvariantsFacts`, generated-file tests; human review of wording against Q28; gap, not asked of the owner: the block's existing definition sentence "...publishes what happened, holding application logic that is not business logic and never the domain rules themselves" was split into "...publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves" because the schema lint refuses a run-on sentence |
+| Recording a use case and its two loading rules | `internal/domain/vocab` (`BoundedContext`, the use case, `Define`, `Remove`) | A use case naming an entity, a value object or another context's aggregate passing the load; removing an aggregate leaving a dangling name | Loader tests per invariant 1 and 2; a removal that leaves a use case naming a missing aggregate or domain service is refused by invariants 1 and 2 (Q33), `TestRemovingANamedTermIsRefusedWhileAUseCaseNamesIt` and the CLI test |
+| Finding a use case in code (invariant 3) | `internal/domain/conformance`, searched in every observed file (Q18) | Searching only the Zone named for the context (Run B); taking a command of a model type for the use case | Tests for a function, a method of an application service, and a type; the model's own operations are not candidates; gap: a name spelled twice is reported ambiguous, never picked; a method of an interface and a declaration in a test file are not candidates (limitation, Q34); open: the statement's wording (Q35) |
 | Model imports no use case (invariant 8) | `internal/domain/conformance`, set logic: model files = the context's files minus the units that declare a use case of any context, as invariant 8 states it | Treating every file of a context's Zone as the model (Run C) | Run C as a test; gap: a use case declared inside a model's own package cannot be told apart from it |
-| Repository and decision rules (invariants 4 to 7) | `internal/domain/conformance` | A shared application service type holding repositories for several use cases | Type shape judged by its fields, operation shape by the repository calls inside the operation; gap: values passed in as parameters are not seen |
+| Repository and domain service rules (invariants 4 to 7: `usecase/changes-one-aggregate`, `usecase/loaded-aggregates-have-repositories`, `usecase/lists-every-aggregate-it-uses` (Q31), `usecase/calls-its-domain-service` (Q30)) | `internal/domain/conformance` | A shared application service type holding repositories for several use cases; a field holding two repositories; one repository serving two aggregates (review comments on PR #216) | Type shape judged by every repository its fields hold, operation shape by every repository call inside the operation, each repository counted for every aggregate it serves; gap: values passed in as parameters are not seen; open: whether invariant 5 stays (Q32) |
 | YAML recording, schema, CLI, reports, guided define | `internal/infrastructure/vocab/yaml`, `internal/domain/vocab/schema.go`, `internal/delivery/cli` | Dropping a use case on write; JSON output changing for files without use cases | Round-trip tests; JSON scenario; CLI lists follow `--alias` (Q17) |
 | CML recording | `internal/infrastructure/vocab/cml`, `docs/site/content/docs/cml.md` | Dropping use cases in silence | Refusal test and the docs table (Q3); gap: no mapping to Context Mapper's `UseCase` yet |
 | Arclint's own model | second spec `ubiquitous-language-aggregate` | Bending the meta-model to keep "Rule is the sole aggregate" | Q27 decision (A), carried to that spec |
-| Librarian texts beyond the Q28 entries | `internal/domain/vocab` (`skillfile.go` protocol, `distillation.go`, `clarification.go`, `concept.go`) | The librarian still saying application services are not recorded, against Q1 and Q22 | Generated skill tests; gap, not asked of the owner verbatim: protocol rule 12 now says a use case is recorded under its context's `usecases` and the bare word service resolves to `domain_service` or `usecase`; distillation rule `application-service-holds-no-rule` now ends in "recorded under its context's usecases with no rule"; the clarification label reads "domain_service vs usecase"; the concept's `supplies` text restates the Q28 note |
+| Librarian texts beyond the Q28 entries | `internal/domain/vocab` (`skillfile.go` protocol, `distillation.go`, `clarification.go`, `concept.go`) | The librarian still saying application services are not recorded, against Q1 and Q22 | Generated skill tests; texts 2 to 4 approved (Q36); open: the wording of text 1 (Q36). Protocol rule 12 now says a use case is recorded under its context's `usecases` and the bare word service resolves to `domain_service` or `usecase`; distillation rule `application-service-holds-no-rule` now ends in "recorded under its context's usecases with no rule"; the clarification label reads "domain_service vs usecase"; the concept's `supplies` text restates the Q28 note |
 | Web map | not in this spec | Users expecting use cases in `arclint map serve` | Open: the owner did not decide it (Q16 covered guided define) |

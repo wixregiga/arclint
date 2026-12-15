@@ -144,7 +144,7 @@ func TestUseCaseLoadedAggregatesHaveRepositories(t *testing.T) {
 }
 
 func TestUseCaseHoldsOnlyItsRecordedRepositories(t *testing.T) {
-	const id = "usecase/holds-only-its-recorded-repositories"
+	const id = "usecase/lists-every-aggregate-it-uses"
 	r := builtInRule(t, id)
 	onlyOrder := placeOrder()
 	onlyOrder.Reads = nil
@@ -180,10 +180,59 @@ func TestUseCaseHoldsOnlyItsRecordedRepositories(t *testing.T) {
 			t.Errorf("remediation %q lacks the command %q, which the define command accepts", got, remedy)
 		}
 	})
+	t.Run("one field holding two repositories", func(t *testing.T) {
+		facts, files := withApp([]conformance.Declaration{
+			{Kind: "struct", Name: "PlaceOrder", Exported: true, StartLine: 3},
+			{Kind: "field", Name: "repos", Owner: "PlaceOrder", StartLine: 4, Holds: []conformance.Reference{
+				declared(ucOrderRepoGo, "", "OrderRepository"), declared(ucCartRepoGo, "", "CartRepository"),
+			}, Type: declared(ucOrderRepoGo, "", "OrderRepository")},
+			{Kind: "method", Name: "Execute", Owner: "PlaceOrder", Exported: true, StartLine: 8},
+		})
+		a := runOne(t, r, nil, files, facts, orderingWithUseCases(t, onlyOrder))
+		if got := anchorsOf(a)[id]; strings.Join(got, ",") != ucAppGo+":4" {
+			t.Fatalf("violations at %v, want the repos field for CartRepository", got)
+		}
+		if got := a.Violations()[0].Message(); !strings.Contains(got, "CartRepository, the repository of Cart") {
+			t.Errorf("message %q does not name the unlisted repository", got)
+		}
+	})
+	t.Run("a repository two aggregates share", func(t *testing.T) {
+		shared := func(u vocab.UseCase) vocab.UbiquitousLanguage {
+			knowledge, err := newRecordedLanguage("p", "", []vocab.BoundedContext{{
+				Name: "ordering", Definition: "d", Line: 1,
+				Aggregates: []vocab.Aggregate{
+					{Name: "Order", Definition: "d", Identity: "OrderID", Repository: "OrderRepository", Line: 2},
+					{Name: "Cart", Definition: "d", Identity: "CartID", Repository: "OrderRepository", Line: 4},
+				},
+				Services: []vocab.DomainService{{Name: "Pricing", Definition: "d", Line: 8}},
+				UseCases: []vocab.UseCase{u},
+			}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return knowledge
+		}
+		facts, files := withApp([]conformance.Declaration{
+			{Kind: "struct", Name: "OrderingService", Exported: true, StartLine: 3},
+			{Kind: "method", Name: "PlaceOrder", Owner: "OrderingService", Exported: true, StartLine: 7},
+		}, call("PlaceOrder", "OrderingService", "Add", ucOrderRepoGo, "OrderRepository", 11))
+		both := onlyOrder
+		both.Reads = []string{"Cart"}
+		if e := evaluationOf(t, runOne(t, r, nil, files, facts, shared(both)), id, "ordering"); e.Outcome() != conformance.OutcomeConforms {
+			t.Fatalf("PlaceOrder lists both aggregates OrderRepository serves; outcome %s", e.Outcome())
+		}
+		a := runOne(t, r, nil, files, facts, shared(onlyOrder))
+		if got := anchorsOf(a)[id]; strings.Join(got, ",") != ucAppGo+":11" {
+			t.Fatalf("violations at %v, want the call to OrderRepository, which also serves Cart", got)
+		}
+		if got := a.Violations()[0].Message(); !strings.Contains(got, "the repository of Cart") {
+			t.Errorf("message %q does not name Cart", got)
+		}
+	})
 }
 
 func TestUseCaseCallsItsDecision(t *testing.T) {
-	const id = "usecase/calls-its-decision"
+	const id = "usecase/calls-its-domain-service"
 	r := builtInRule(t, id)
 	knowledge := orderingWithUseCases(t, placeOrder())
 	method := []conformance.Declaration{

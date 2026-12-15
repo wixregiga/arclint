@@ -1410,7 +1410,7 @@ building_blocks:
           - {work: vernon-iddd-sample-pages, page: 362, section: "Rule: Reference Other Aggregates by Identity"}
 
   - term: usecase
-    title: Application Service
+    title: Use Case
     phase: tactical
     definition:
       text: >-
@@ -1463,6 +1463,7 @@ building_blocks:
           languages: all
           limitations:
             - "it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it"
+            - "a method declared by an interface, and any declaration in a test file, is never taken for it"
       - id: usecase/changes-one-aggregate
         statement: A use case changes at most one aggregate.
         sources:
@@ -1475,7 +1476,7 @@ building_blocks:
         sources:
           - {work: evans2015, page: 17, section: Repositories}
         enforcement: {by: domain, languages: all}
-      - id: usecase/holds-only-its-recorded-repositories
+      - id: usecase/lists-every-aggregate-it-uses
         statement: A use case's code holds no repository of an aggregate the use case does not list under changes or reads.
         sources:
           - {work: evans2015, page: 4, section: Ubiquitous Language}
@@ -1488,7 +1489,7 @@ building_blocks:
           limitations:
             - "a use case spelled as a type is judged by the fields of that type; one spelled as a function or method by the repository calls inside it"
             - "a repository passed in as a parameter and never called is not seen"
-      - id: usecase/calls-its-decision
+      - id: usecase/calls-its-domain-service
         statement: A use case that names decided_by calls an operation of that domain service.
         sources:
           - {work: evans2015, page: 14, section: Services}

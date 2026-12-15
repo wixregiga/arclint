@@ -129,7 +129,7 @@ A standalone operation in the domain for a significant process or transformation
 - A service holds collaborators (repositories, other services, a clock) and never state that survives an invocation; Evans no longer holds statelessness to be necessary, and Vernon's services hold repositories. [[19]](#ref-19)[[24]](#ref-24)[[25]](#ref-25)
 - Use a domain service for an operation that spans aggregates; look up what it needs ahead of invoking aggregate behavior, and pass a service into a command only for a dependency resolution the aggregate itself must double-dispatch. [[24]](#ref-24)[[26]](#ref-26)
 
-### Application Service
+### Use Case
 
 An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds. [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30)
 
@@ -151,8 +151,8 @@ An operation of the application layer that runs one use case flow: it translates
 | `usecase/declared` | A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it. [[27]](#ref-27)[[28]](#ref-28)[[25]](#ref-25) | by `arclint check` |
 | `usecase/changes-one-aggregate` | A use case changes at most one aggregate. [[8]](#ref-8)[[32]](#ref-32)[[33]](#ref-33) | by `arclint check`, as a warning |
 | `usecase/loaded-aggregates-have-repositories` | Every aggregate a use case changes or reads records a repository. [[28]](#ref-28) | by `arclint check` |
-| `usecase/holds-only-its-recorded-repositories` | A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list". [[10]](#ref-10)[[28]](#ref-28) | by `arclint check` |
-| `usecase/calls-its-decision` | A use case that names decided_by calls an operation of that domain service. [[14]](#ref-14)[[27]](#ref-27) | by `arclint check` |
+| `usecase/lists-every-aggregate-it-uses` | A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list". [[10]](#ref-10)[[28]](#ref-28) | by `arclint check` |
+| `usecase/calls-its-domain-service` | A use case that names decided_by calls an operation of that domain service. [[14]](#ref-14)[[27]](#ref-27) | by `arclint check` |
 
 - **Fundamental.** Keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service. [[3]](#ref-3)[[27]](#ref-27)
 - Look up what an aggregate needs through a repository or a domain service before invoking the aggregate; the use case controls the lookup and then dispatches to the aggregate. [[34]](#ref-34)
@@ -930,8 +930,8 @@ When the input does not say where a rule lives, the domain-librarian skill asks 
 | Which domain service performs <X>, and which operations does it offer, each named for its effect in the ubiquitous language? | the domain_service and its operations, each the on of its assertions | Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21) |
 | Does <X> change anything, or does it only answer a question? | command vs query | Command [[17]](#ref-17)[[18]](#ref-18)<br>Query [[17]](#ref-17)[[18]](#ref-18) |
 | Can one <Aggregate> do <X> with what it already holds, or does <X> need another aggregate or knowledge none of them holds? | command vs domain_service | Command [[17]](#ref-17)[[18]](#ref-18)<br>Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21) |
-| Is <X> a result the business names, or a step the software takes to deliver one? | domain_service vs usecase | Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21)<br>Application Service [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30) |
-| Who or what starts <X>, and is their goal met when <X> ends, or is <X> one step toward it? | usecase vs step of a use case | Application Service [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30) |
+| Is <X> a result the business names, or a step the software takes to deliver one? | domain_service vs usecase | Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21)<br>Use Case [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30) |
+| Who or what starts <X>, and is their goal met when <X> ends, or is <X> one step toward it? | usecase vs step of a use case | Use Case [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30) |
 | Do experts pass this predicate around as a thing they name, rather than as a rule that simply holds? | specification vs invariant or assertion | Specification [[16]](#ref-16)[[2]](#ref-2)<br>Invariant [[8]](#ref-8)[[1]](#ref-1)[[5]](#ref-5)[[6]](#ref-6)<br>Assertion [[1]](#ref-1)[[12]](#ref-12)[[13]](#ref-13) |
 | Is this a property of the value itself (constructor) or of the cluster that must stay consistent on every command? | value integrity vs cluster invariant |  |
 | Would you say this to an expert who never saw the language? | domain contract vs programming-only guard |  |

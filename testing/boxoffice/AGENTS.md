@@ -139,8 +139,8 @@ Relations: catalog → ordering (conformist); catalog → capacity (conformist);
 - usecase/declared: A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it.
 - usecase/changes-one-aggregate (warning): A use case changes at most one aggregate.
 - usecase/loaded-aggregates-have-repositories: Every aggregate a use case changes or reads records a repository.
-- usecase/holds-only-its-recorded-repositories: A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list".
-- usecase/calls-its-decision: A use case that names decided_by calls an operation of that domain service.
+- usecase/lists-every-aggregate-it-uses: A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list".
+- usecase/calls-its-domain-service: A use case that names decided_by calls an operation of that domain service.
 - repository/declared: A recorded repository is a declared type (interface, or class in a language without interfaces) spelled with the recorded name in the language's type case, declared in the context's code. ArcLint's own convention, which no cited source states: "(interface, or class in a language without interfaces)".
 - repository/not-called-from-aggregates: No method of an aggregate root or of its members calls a repository.
 - factory/declared: A recorded factory is a declared type or function spelled with the recorded name in the language's case, declared in the context's code.

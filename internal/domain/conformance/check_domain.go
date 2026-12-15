@@ -91,8 +91,8 @@ var domainChecks = map[string]domainCheck{
 	"usecase/declared":                                      {run: checkUseCaseDeclared},
 	"usecase/changes-one-aggregate":                         {run: checkUseCaseChangesOneAggregate},
 	"usecase/loaded-aggregates-have-repositories":           {run: checkUseCaseLoadedAggregatesHaveRepositories},
-	"usecase/holds-only-its-recorded-repositories":          {judge: checkUseCaseHoldsOnlyItsRecordedRepositories},
-	"usecase/calls-its-decision":                            {judge: checkUseCaseCallsItsDecision},
+	"usecase/lists-every-aggregate-it-uses":                 {judge: checkUseCaseListsEveryAggregateItUses},
+	"usecase/calls-its-domain-service":                      {judge: checkUseCaseCallsItsDomainService},
 }
 
 // evaluateDomain judges one built-in domain Rule: the block invariant

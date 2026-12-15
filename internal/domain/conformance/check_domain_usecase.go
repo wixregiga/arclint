@@ -308,20 +308,26 @@ func (code domainCode) locatedRepositories() ([]recordedRepository, []string) {
 	return repos, unresolved
 }
 
-// checkUseCaseHoldsOnlyItsRecordedRepositories judges
-// usecase/holds-only-its-recorded-repositories: a type by its fields, a
-// function or method by the repository calls inside it.
-func checkUseCaseHoldsOnlyItsRecordedRepositories(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error) {
+// servedBy lists every located repository a reference names: one
+// entry for each aggregate the declaration serves.
+func servedBy(repos []recordedRepository, ref Reference) []recordedRepository {
+	var out []recordedRepository
+	for _, repo := range repos {
+		if repo.decl.declaredBy(ref) {
+			out = append(out, repo)
+		}
+	}
+	return out
+}
+
+// checkUseCaseListsEveryAggregateItUses judges
+// usecase/lists-every-aggregate-it-uses: a type by every repository its
+// fields hold, a function or method by every repository it calls. A
+// repository that serves several aggregates is a repository of each.
+func checkUseCaseListsEveryAggregateItUses(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error) {
 	repos, unresolved := code.locatedRepositories()
 	if len(repos) == 0 {
 		return nil, unresolved, nil
-	}
-	decls := make([]locDecl, len(repos))
-	for i, repo := range repos {
-		decls[i] = repo.decl
-	}
-	served := func(d locDecl) recordedRepository {
-		return repos[slices.IndexFunc(decls, func(c locDecl) bool { return sameDecl(c, d) })]
 	}
 	var vs []Violation
 	for _, u := range cc.ctx.UseCases {
@@ -330,14 +336,28 @@ func checkUseCaseHoldsOnlyItsRecordedRepositories(r rule.Rule, subject rule.Subj
 			continue
 		}
 		uc := loc.decl()
-		unlisted := func(repo recordedRepository) bool {
-			return repo.context != cc.ctx.Name || !slices.Contains(u.Uses(), repo.aggregate)
-		}
-		remedy := func(repo recordedRepository, holding string) string {
-			if repo.context != cc.ctx.Name {
-				return fmt.Sprintf("remove %s: %s is an aggregate of context %s, and a use case of context %s changes and reads only its own aggregates", holding, repo.aggregate, repo.context, cc.ctx.Name)
+		unlisted := func(found []recordedRepository) []recordedRepository {
+			var out []recordedRepository
+			for _, repo := range found {
+				if repo.context != cc.ctx.Name || !slices.Contains(u.Uses(), repo.aggregate) {
+					out = append(out, repo)
+				}
 			}
-			return fmt.Sprintf("remove %s, or record %s under the reads of %s: arclint domain define usecase %s%s --context %s", holding, repo.aggregate, u.Name, u.Name, repeatedFlag("--reads", append(slices.Clone(u.Reads), repo.aggregate)), cc.ctx.Name)
+			return out
+		}
+		report := func(file string, line int, holding, what string, repo recordedRepository) error {
+			remedy := fmt.Sprintf("remove %s, or record %s under the reads of %s: arclint domain define usecase %s%s --context %s", holding, repo.aggregate, u.Name, u.Name, repeatedFlag("--reads", append(slices.Clone(u.Reads), repo.aggregate)), cc.ctx.Name)
+			if repo.context != cc.ctx.Name {
+				remedy = fmt.Sprintf("remove %s: %s is an aggregate of context %s, and a use case of context %s changes and reads only its own aggregates", holding, repo.aggregate, repo.context, cc.ctx.Name)
+			}
+			v, err := newViolation(r, subject, file, line,
+				fmt.Sprintf("use case %s: %s %s, the repository of %s, which the use case lists under neither changes nor reads", u.Name, what, repo.decl.decl.Name, repo.aggregate),
+				remedy)
+			if err != nil {
+				return err
+			}
+			vs = append(vs, v)
+			return nil
 		}
 		if uc.decl.Kind != declKindFunc && uc.decl.Kind != declKindMethod {
 			fields, gaps := code.all.within(path.Dir(uc.file.path)).resolvedFields()
@@ -346,46 +366,43 @@ func checkUseCaseHoldsOnlyItsRecordedRepositories(r rule.Rule, subject rule.Subj
 				if !uc.owns(field.file, field.decl.Owner) {
 					continue
 				}
-				held, found, open := heldBy(field, decls)
-				for _, ref := range open {
-					unresolved = append(unresolved, unresolvedAt(field.file.path, field.decl.StartLine, fieldWhat(field)+" of use case "+u.Name, ref))
+				for _, ref := range field.decl.Holds {
+					if ref.Resolution == ResolutionUndetermined {
+						unresolved = append(unresolved, unresolvedAt(field.file.path, field.decl.StartLine, fieldWhat(field)+" of use case "+u.Name, ref))
+						continue
+					}
+					for _, repo := range unlisted(servedBy(repos, ref)) {
+						if err := report(field.file.path, field.decl.StartLine, "the field", fieldWhat(field)+" holds", repo); err != nil {
+							return nil, nil, err
+						}
+					}
 				}
-				if !found || !unlisted(served(held)) {
-					continue
-				}
-				repo := served(held)
-				v, err := newViolation(r, subject, field.file.path, field.decl.StartLine,
-					fmt.Sprintf("use case %s: %s holds %s, the repository of %s, which the use case lists under neither changes nor reads", u.Name, fieldWhat(field), held.decl.Name, repo.aggregate),
-					remedy(repo, "the field"))
-				if err != nil {
-					return nil, nil, err
-				}
-				vs = append(vs, v)
 			}
 			continue
 		}
 		calls, open := useCaseCalls(code.all, uc)
 		unresolved = append(unresolved, open...)
 		for _, c := range calls {
-			held, found := calledRepository(c, decls)
-			if !found || !unlisted(served(held)) {
-				continue
+			found := servedBy(repos, c.Receiver)
+			if c.Target.Owner != "" {
+				for _, repo := range servedBy(repos, c.Target) {
+					if !slices.ContainsFunc(found, func(f recordedRepository) bool { return f.aggregate == repo.aggregate && f.context == repo.context }) {
+						found = append(found, repo)
+					}
+				}
 			}
-			repo := served(held)
-			v, err := newViolation(r, subject, uc.file.path, c.Line,
-				fmt.Sprintf("use case %s: %s calls %s of %s, the repository of %s, which the use case lists under neither changes nor reads", u.Name, declName(uc), c.Callee, held.decl.Name, repo.aggregate),
-				remedy(repo, "the call"))
-			if err != nil {
-				return nil, nil, err
+			for _, repo := range unlisted(found) {
+				if err := report(uc.file.path, c.Line, "the call", declName(uc)+" calls "+c.Callee+" of", repo); err != nil {
+					return nil, nil, err
+				}
 			}
-			vs = append(vs, v)
 		}
 	}
 	return vs, unresolved, nil
 }
 
-// checkUseCaseCallsItsDecision judges usecase/calls-its-decision.
-func checkUseCaseCallsItsDecision(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error) {
+// checkUseCaseCallsItsDomainService judges usecase/calls-its-domain-service.
+func checkUseCaseCallsItsDomainService(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error) {
 	var vs []Violation
 	var unresolved []string
 	for _, u := range cc.ctx.UseCases {

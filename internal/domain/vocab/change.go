@@ -248,9 +248,9 @@ func (l UbiquitousLanguage) Define(c Concept, at Locator, ch Change) (Ubiquitous
 // Remove takes an entry out of the language, with everything recorded
 // under it. Removing a bounded context removes the relations that name
 // it; removing an aggregate removes its members, invariants, and
-// assertions, and an event it raised or a use case that listed it no
-// longer names it; removing a domain service leaves a use case it
-// decided for without decided_by; removing a value object that an aggregate or member names as its identity leaves
+// assertions, and an event it raised no longer names it; a use case that
+// names the aggregate or the domain service refuses the removal through
+// its own invariants; removing a value object that an aggregate or member names as its identity leaves
 // the identity implied. A business rule is looked up among invariants,
 // then assertions.
 func (l UbiquitousLanguage) Remove(c Concept, at Locator) (UbiquitousLanguage, RemoveResult, error) {
@@ -698,7 +698,6 @@ func (c *BoundedContext) remove(k Concept, at Locator) (RemoveResult, error) {
 			res.Also = append(res.Also, fmt.Sprintf("assertion %s removed with it", as.Key))
 		}
 		c.Services = slices.Delete(c.Services, i, i+1)
-		res.Also = append(res.Also, c.dropDecidedBy(at.Name)...)
 		return res, nil
 	case ConceptSpecification:
 		i := slices.IndexFunc(c.Specifications, func(s Specification) bool { return s.Name == at.Name })
@@ -749,37 +748,7 @@ func (c *BoundedContext) removeAggregate(name string) (RemoveResult, error) {
 			res.Also = append(res.Also, fmt.Sprintf("event %s no longer names what raises it", c.Events[j].Name))
 		}
 	}
-	res.Also = append(res.Also, c.dropUsedAggregate(name)...)
 	return res, nil
-}
-
-// dropUsedAggregate takes a removed aggregate out of every use case
-// that lists it, and reports each use case it changed.
-func (c *BoundedContext) dropUsedAggregate(name string) []string {
-	var also []string
-	for j := range c.UseCases {
-		u := &c.UseCases[j]
-		if !slices.Contains(u.Uses(), name) {
-			continue
-		}
-		u.Changes = slices.DeleteFunc(u.Changes, func(n string) bool { return n == name })
-		u.Reads = slices.DeleteFunc(u.Reads, func(n string) bool { return n == name })
-		also = append(also, fmt.Sprintf("use case %s no longer names %s", u.Name, name))
-	}
-	return also
-}
-
-// dropDecidedBy clears a removed domain service from every use case it
-// decided for, and reports each use case it changed.
-func (c *BoundedContext) dropDecidedBy(name string) []string {
-	var also []string
-	for j := range c.UseCases {
-		if c.UseCases[j].DecidedBy == name {
-			c.UseCases[j].DecidedBy = ""
-			also = append(also, fmt.Sprintf("use case %s no longer names what decides for it", c.UseCases[j].Name))
-		}
-	}
-	return also
 }
 
 func (c *BoundedContext) removeEntity(at Locator) (RemoveResult, error) {

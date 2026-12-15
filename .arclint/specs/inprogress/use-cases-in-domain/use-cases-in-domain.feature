@@ -42,17 +42,17 @@ Feature: Use cases in the domain recording
     When arclint check runs
     Then usecase/loaded-aggregates-have-repositories reports Catalog at the use case's recording
 
-  @vocabulary_MetaModel_usecase_holds_only_its_recorded_repositories
+  @vocabulary_MetaModel_usecase_lists_every_aggregate_it_uses
   Scenario: A use case holds a repository it does not list
     Given a use case PlaceOrder that lists Order and holds the repository of Cart
     When arclint check runs
-    Then usecase/holds-only-its-recorded-repositories reports the field
+    Then usecase/lists-every-aggregate-it-uses reports the field
 
-  @vocabulary_MetaModel_usecase_calls_its_decision
+  @vocabulary_MetaModel_usecase_calls_its_domain_service
   Scenario: A use case decided by Pricing never calls Pricing
     Given a use case PlaceOrder decided by Pricing
     When none of its code calls an operation of Pricing
-    Then usecase/calls-its-decision reports PlaceOrder
+    Then usecase/calls-its-domain-service reports PlaceOrder
 
   @vocabulary_MetaModel_domain_isolation_model_imports_no_usecase
   Scenario: The model imports a use case in the same Zone
@@ -60,11 +60,17 @@ Feature: Use cases in the domain recording
     When internal/song/domain imports internal/song/application
     Then domain_isolation/model-imports-no-usecase reports the import
 
-  @vocabulary_UbiquitousLanguage_named_project_and_valid_blocks
+  @vocabulary_MetaModel_usecase_changes_and_reads_its_own_aggregates
   Scenario: Removing an aggregate a use case names
     Given a use case that changes Order
     When the aggregate Order is removed
-    Then the use case stays recorded without Order, and the removal reports it
+    Then the removal is refused, names the use case, and changes nothing
+
+  @vocabulary_MetaModel_usecase_decided_by_its_own_service
+  Scenario: Removing the domain service that decides for a use case
+    Given a use case decided by Pricing
+    When the domain service Pricing is removed
+    Then the removal is refused, names the use case, and changes nothing
 
   @delivery_cli_define
   Scenario: Setting a use case's lists

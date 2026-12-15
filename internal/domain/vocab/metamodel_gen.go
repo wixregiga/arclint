@@ -1788,7 +1788,7 @@ func ddd() MetaModel {
 			},
 			{
 				Term:  "usecase",
-				Title: "Application Service",
+				Title: "Use Case",
 				Phase: "tactical",
 				Definition: Meaning{
 					Text: "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened. It holds application logic that is not business logic, and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds.",
@@ -1853,7 +1853,7 @@ func ddd() MetaModel {
 							Facts:       []string{"file_tree", "declarations"},
 							Languages:   Languages{All: true},
 							Severity:    severityError,
-							Limitations: []string{"it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it"},
+							Limitations: []string{"it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it", "a method declared by an interface, and any declaration in a test file, is never taken for it"},
 						},
 					},
 					{
@@ -1883,7 +1883,7 @@ func ddd() MetaModel {
 						},
 					},
 					{
-						ID:        "usecase/holds-only-its-recorded-repositories",
+						ID:        "usecase/lists-every-aggregate-it-uses",
 						Statement: "A use case's code holds no repository of an aggregate the use case does not list under changes or reads.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "4", Section: "Ubiquitous Language"},
@@ -1899,7 +1899,7 @@ func ddd() MetaModel {
 						},
 					},
 					{
-						ID:        "usecase/calls-its-decision",
+						ID:        "usecase/calls-its-domain-service",
 						Statement: "A use case that names decided_by calls an operation of that domain service.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "14", Section: "Services"},

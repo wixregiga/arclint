@@ -1,7 +1,7 @@
 # use-cases-in-domain
 
 - When a bounded context records a use case, the domain recording shall keep it under the context's `usecases`, keyed by its name, with its definition, and with `started_by`, `decided_by`, `changes` and `reads` when given.
-  - Domain: vocabulary / MetaModel / building block / application_service
+  - Domain: vocabulary / MetaModel / building block / usecase
 - When a domain file loads, the loader shall refuse a use case that lists under `changes` or `reads` anything but an aggregate of its own bounded context, or one aggregate twice.
   - Domain: vocabulary / MetaModel / invariant / usecase/changes-and-reads-its-own-aggregates
 - When a domain file loads, the loader shall refuse a use case whose `decided_by` names anything but a domain service of its own bounded context.
@@ -13,13 +13,15 @@
 - When `arclint check` runs, the conformance evaluator shall report each aggregate a use case changes or reads that records no repository.
   - Domain: vocabulary / MetaModel / invariant / usecase/loaded-aggregates-have-repositories
 - When `arclint check` runs, the conformance evaluator shall report a repository a use case's code holds or calls whose aggregate the use case does not list.
-  - Domain: vocabulary / MetaModel / invariant / usecase/holds-only-its-recorded-repositories
+  - Domain: vocabulary / MetaModel / invariant / usecase/lists-every-aggregate-it-uses
 - When `arclint check` runs, the conformance evaluator shall report a use case that names `decided_by` and calls no operation of that domain service.
-  - Domain: vocabulary / MetaModel / invariant / usecase/calls-its-decision
+  - Domain: vocabulary / MetaModel / invariant / usecase/calls-its-domain-service
 - When `arclint check` runs, the conformance evaluator shall report a file of a context's model that imports a unit declaring a use case, wherever the files lie.
   - Domain: vocabulary / MetaModel / invariant / domain_isolation/model-imports-no-usecase
-- When an aggregate or a domain service a use case names is removed, `arclint domain remove` shall drop the name from the use case and report it, as it does for an event's `raised_by`.
-  - Domain: vocabulary / UbiquitousLanguage / invariant / named-project-and-valid-blocks
+- When `arclint domain remove` would remove an aggregate a use case lists, the loader shall refuse the removal, name the use case, and leave the domain file unchanged.
+  - Domain: vocabulary / MetaModel / invariant / usecase/changes-and-reads-its-own-aggregates
+- When `arclint domain remove` would remove the domain service a use case names in `decided_by`, the loader shall refuse the removal, name the use case, and leave the domain file unchanged.
+  - Domain: vocabulary / MetaModel / invariant / usecase/decided-by-its-own-service
 - When `arclint domain define usecase` runs, the CLI shall set `changes` and `reads` with repeated flags that replace the list, and `--clear-changes` and `--clear-reads` to record none.
   - Domain: none (delivery: `internal/delivery/cli`)
 - When `arclint domain define --guided` runs, the session shall offer a use case and ask for its definition, who starts it, the domain service that decides for it, and the aggregates it changes and reads.

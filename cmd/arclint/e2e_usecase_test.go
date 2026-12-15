@@ -12,8 +12,11 @@ func TestDomainDefineUseCaseLists(t *testing.T) {
 	mustRunDomain(t, root, "domain", "define", "bounded_context", "ordering", "--definition", "Taking and fulfilling customer orders.")
 	mustRunDomain(t, root, "domain", "define", "aggregate", "Order", "--identity", "OrderID", "--repository", "OrderRepository", "--definition", "A customer's request to purchase products.")
 	mustRunDomain(t, root, "domain", "define", "aggregate", "Cart", "--identity", "CartID", "--repository", "CartRepository", "--definition", "The products a customer holds before ordering.")
-	mustRunDomain(t, root, "domain", "define", "usecase", "PlaceOrder", "--definition", "The customer turns a cart into an order.",
+	out := mustRunDomain(t, root, "domain", "define", "usecase", "PlaceOrder", "--definition", "The customer turns a cart into an order.",
 		"--started-by", "customer", "--changes", "Order", "--reads", "Cart")
+	if !strings.Contains(out, "use case PlaceOrder") {
+		t.Errorf("define report does not name a use case:\n%s", out)
+	}
 	read := func() string {
 		data, err := os.ReadFile(filepath.Join(root, "domain.arclint.yaml"))
 		if err != nil {
@@ -32,6 +35,14 @@ func TestDomainDefineUseCaseLists(t *testing.T) {
 	_, _, code := runBin(t, root, os.Environ(), "domain", "define", "usecase", "PlaceOrder", "--reads", "Cart", "--clear-reads")
 	if code == 0 {
 		t.Fatal("--reads and --clear-reads together were accepted")
+	}
+	before := read()
+	_, stderr, code := runBin(t, root, os.Environ(), "domain", "remove", "aggregate", "Order", "--context", "ordering")
+	if code == 0 || !strings.Contains(stderr, `use case "PlaceOrder" lists "Order" under changes`) {
+		t.Fatalf("removing an aggregate a use case lists: exit %d, stderr %s", code, stderr)
+	}
+	if read() != before {
+		t.Fatal("a refused removal changed the domain file")
 	}
 }
 

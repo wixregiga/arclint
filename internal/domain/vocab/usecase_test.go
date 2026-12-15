@@ -123,7 +123,7 @@ func TestDefineUseCase(t *testing.T) {
 	}
 }
 
-func TestRemovingANamedTermDropsItFromUseCases(t *testing.T) {
+func TestRemovingANamedTermIsRefusedWhileAUseCaseNamesIt(t *testing.T) {
 	contexts, relations := withUseCases(vocab.UseCase{
 		Name: "ConfirmOrder", Definition: "The customer confirms the order.",
 		DecidedBy: "Pricing", Changes: []string{"Order"},
@@ -132,20 +132,24 @@ func TestRemovingANamedTermDropsItFromUseCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, res, err := lang.Remove(vocab.ConceptDomainService, vocab.Locator{Context: "sales", Name: "Pricing"})
-	if err != nil || !strings.Contains(strings.Join(res.Also, "\n"), "use case ConfirmOrder no longer names what decides for it") {
-		t.Fatalf("remove service: res = %+v, err = %v", res, err)
+	for _, c := range []struct {
+		concept vocab.Concept
+		name    string
+		want    string
+	}{
+		{vocab.ConceptDomainService, "Pricing", `usecase/decided-by-its-own-service: use case "ConfirmOrder" is decided by "Pricing", which is not a domain service of context "sales"`},
+		{vocab.ConceptAggregate, "Order", `usecase/changes-and-reads-its-own-aggregates: use case "ConfirmOrder" lists "Order" under changes, which is not an aggregate of context "sales"`},
+	} {
+		_, _, err := lang.Remove(c.concept, vocab.Locator{Context: "sales", Name: c.name})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("remove %s %s: err = %v, want %q", c.concept, c.name, err, c.want)
+		}
 	}
-	next, res, err = next.Remove(vocab.ConceptAggregate, vocab.Locator{Context: "sales", Name: "Order"})
-	if err != nil || !strings.Contains(strings.Join(res.Also, "\n"), "use case ConfirmOrder no longer names Order") {
-		t.Fatalf("remove aggregate: res = %+v, err = %v", res, err)
+	sales, _ := lang.Context("sales")
+	if u, _ := sales.UseCase("ConfirmOrder"); u.DecidedBy != "Pricing" || len(u.Changes) != 1 {
+		t.Fatalf("a refused removal changed the use case: %+v", u)
 	}
-	sales, _ := next.Context("sales")
-	u, ok := sales.UseCase("ConfirmOrder")
-	if !ok || u.DecidedBy != "" || len(u.Changes) != 0 {
-		t.Fatalf("use case = %+v, found %v", u, ok)
-	}
-	next, _, err = next.Remove(vocab.ConceptUseCase, vocab.Locator{Context: "sales", Name: "ConfirmOrder"})
+	next, _, err := lang.Remove(vocab.ConceptUseCase, vocab.Locator{Context: "sales", Name: "ConfirmOrder"})
 	if err != nil {
 		t.Fatal(err)
 	}

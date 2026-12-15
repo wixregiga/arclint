@@ -2,6 +2,7 @@ package vocab
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -600,5 +601,30 @@ func TestDDDKeepsCanonicalWorksAtTierOne(t *testing.T) {
 		if w.Tier != TierCanonical {
 			t.Errorf("canonical work %s is %s, want %s", key, w.Tier.Label(), TierCanonical.Label())
 		}
+	}
+}
+
+// The owner approved these texts of the usecase block (spec
+// use-cases-in-domain, Q30, Q31, Q34 and Q37).
+func TestUseCaseBlockCarriesTheApprovedNamesAndLimitation(t *testing.T) {
+	m := DDD()
+	b, ok := m.Block("usecase")
+	if !ok || b.Title != "Use Case" {
+		t.Fatalf("usecase block title = %q, want %q", b.Title, "Use Case")
+	}
+	for _, id := range []string{"usecase/calls-its-domain-service", "usecase/lists-every-aggregate-it-uses"} {
+		if _, ok := m.Invariant(id); !ok {
+			t.Errorf("no invariant %s", id)
+		}
+	}
+	for _, id := range []string{"usecase/calls-its-decision", "usecase/holds-only-its-recorded-repositories"} {
+		if _, ok := m.Invariant(id); ok {
+			t.Errorf("invariant %s is still recorded under its old id", id)
+		}
+	}
+	declared, _ := m.Invariant("usecase/declared")
+	const want = "a method declared by an interface, and any declaration in a test file, is never taken for it"
+	if !slices.Contains(declared.Enforcement.Limitations, want) {
+		t.Errorf("usecase/declared limitations = %q, want %q among them", declared.Enforcement.Limitations, want)
 	}
 }
