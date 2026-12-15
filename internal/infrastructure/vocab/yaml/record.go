@@ -295,6 +295,7 @@ func buildContext(c vocab.BoundedContext) *yaml.Node {
 	events(c).appendTo(m)
 	services(c).appendTo(m)
 	specifications(c).appendTo(m)
+	useCases(c).appendTo(m)
 	questions(c).appendTo(m)
 	return m
 }
@@ -310,6 +311,7 @@ func updateContext(n *yaml.Node, c vocab.BoundedContext) {
 	events(c).sync(n, false)
 	services(c).sync(n, false)
 	specifications(c).sync(n, false)
+	useCases(c).sync(n, false)
 	questions(c).sync(n, false)
 }
 
@@ -528,6 +530,38 @@ func specifications(c vocab.BoundedContext) keyed[vocab.Specification] {
 		build:  func(s vocab.Specification) *yaml.Node { return definitionOnly(s.Definition) },
 		update: func(n *yaml.Node, s vocab.Specification) { updateDefinitionOnly(n, s.Definition, specificationKeys) },
 	}
+}
+
+func useCases(c vocab.BoundedContext) keyed[vocab.UseCase] {
+	return keyed[vocab.UseCase]{
+		key: keyUseCases, order: contextKeys, items: c.UseCases,
+		name:  func(u vocab.UseCase) string { return u.Name },
+		build: buildUseCase,
+		update: func(n *yaml.Node, u vocab.UseCase) {
+			if n.Kind != yaml.MappingNode {
+				*n = *buildUseCase(u)
+				return
+			}
+			setText(n, keyDefinition, u.Definition, useCaseKeys)
+			setText(n, keyStartedBy, u.StartedBy, useCaseKeys)
+			setText(n, keyDecidedBy, u.DecidedBy, useCaseKeys)
+			setList(n, keyChanges, u.Changes, useCaseKeys)
+			setList(n, keyReads, u.Reads, useCaseKeys)
+		},
+	}
+}
+
+func buildUseCase(u vocab.UseCase) *yaml.Node {
+	m := definitionOnly(u.Definition)
+	if u.StartedBy != "" {
+		appendKV(m, keyStartedBy, textScalar(u.StartedBy))
+	}
+	if u.DecidedBy != "" {
+		appendKV(m, keyDecidedBy, stringScalar(u.DecidedBy))
+	}
+	appendList(m, keyChanges, u.Changes)
+	appendList(m, keyReads, u.Reads)
+	return m
 }
 
 func questions(c vocab.BoundedContext) keyed[vocab.Question] {

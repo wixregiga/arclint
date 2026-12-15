@@ -87,6 +87,12 @@ var domainChecks = map[string]domainCheck{
 	"domain_service/records-an-assertion":                   {run: checkServiceRecordsAssertion},
 	"repository/declared":                                   {run: checkRepositoryDeclared},
 	"factory/declared":                                      {run: checkFactoryDeclared},
+	"domain_isolation/model-imports-no-usecase":             {judge: checkModelImportsNoUseCase},
+	"usecase/declared":                                      {run: checkUseCaseDeclared},
+	"usecase/changes-one-aggregate":                         {run: checkUseCaseChangesOneAggregate},
+	"usecase/loaded-aggregates-have-repositories":           {run: checkUseCaseLoadedAggregatesHaveRepositories},
+	"usecase/holds-only-its-recorded-repositories":          {judge: checkUseCaseHoldsOnlyItsRecordedRepositories},
+	"usecase/calls-its-decision":                            {judge: checkUseCaseCallsItsDecision},
 }
 
 // evaluateDomain judges one built-in domain Rule: the block invariant
@@ -216,10 +222,13 @@ type contextCode struct {
 	scopeParseFailures    int
 	aggregates            map[string]aggregateCode
 	terms                 map[string]termLocation
-	files                 []string
-	idx                   contractIndex
-	imports               []fileImport
-	importFiles           int
+	// useCases locates each recorded use case in every observed file;
+	// no use case's file is of the context's code.
+	useCases    map[string]termLocation
+	files       []string
+	idx         contractIndex
+	imports     []fileImport
+	importFiles int
 }
 
 // aggregateCode is one aggregate's root as located: exactly one
@@ -282,6 +291,7 @@ func resolveDomain(facts Facts, knowledge vocab.UbiquitousLanguage) (domainCode,
 	for f := range code.holders {
 		sort.Strings(code.holders[f])
 	}
+	code.locateUseCases()
 	return code, nil
 }
 
@@ -365,11 +375,12 @@ func importSupport(files []string, supplied Facts) int {
 // termNames lists every recorded term of the context looked for as a
 // type: member entities, value objects, identities, events, services,
 // specifications, and the repositories its aggregates name. Aggregates
-// are located as roots, factories as types or functions.
+// are located as roots, factories as types or functions, and use cases
+// over every observed file.
 func (cc contextCode) termNames() []string {
 	var out []string
 	for _, t := range cc.ctx.Terms() {
-		if t.Concept == vocab.ConceptAggregate {
+		if t.Concept == vocab.ConceptAggregate || t.Concept == vocab.ConceptUseCase {
 			continue
 		}
 		out = append(out, t.Name)

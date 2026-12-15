@@ -485,6 +485,7 @@ building_blocks:
         - {name: events, required: false, definition: The context's domain events.}
         - {name: services, required: false, definition: The context's domain services.}
         - {name: specifications, required: false, definition: The context's specifications.}
+        - {name: usecases, required: false, definition: "The context's use cases, each naming the aggregates it changes and reads and the one domain service that decides for it."}
         - {name: questions, required: false, definition: "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it."}
     invariants:
       - id: bounded_context/named-once
@@ -688,6 +689,11 @@ building_blocks:
     invariants:
       - id: domain_isolation/model-imports-nothing-outside-itself
         statement: Code of a bounded context imports no code of a declared Zone that no context holds; whatever the architecture, dependencies run toward the model and never out of it. Without a declared Zone there is no outside to judge, and the invariant does not apply.
+        sources:
+          - {work: evans2015, page: 10, section: Layered Architecture}
+        enforcement: {by: domain, facts: [file_tree, declarations, imports], languages: all}
+      - id: domain_isolation/model-imports-no-usecase
+        statement: The model of a bounded context imports no unit that declares a use case, a unit being the package or file that declares it.
         sources:
           - {work: evans2015, page: 10, section: Layered Architecture}
         enforcement: {by: domain, facts: [file_tree, declarations, imports], languages: all}
@@ -1403,7 +1409,7 @@ building_blocks:
           - {work: vernon2013, chapter: 7, page: 268}
           - {work: vernon-iddd-sample-pages, page: 362, section: "Rule: Reference Other Aggregates by Identity"}
 
-  - term: application_service
+  - term: usecase
     title: Application Service
     phase: tactical
     definition:
@@ -1411,8 +1417,8 @@ building_blocks:
         An operation of the application layer that runs one use case
         flow: it translates the request into domain values, fetches
         aggregates through repositories, invokes their commands or one
-        domain service, commits, and publishes what happened, holding
-        application logic that is not business logic and never the
+        domain service, commits, and publishes what happened. It holds
+        application logic that is not business logic, and never the
         domain rules themselves. Use case is the same thing seen from
         the request; the two words are not two kinds.
       sources:
@@ -1422,14 +1428,81 @@ building_blocks:
         - {work: vernon-iddd-ch1, section: How To Do DDD}
         - {work: stafford-service-layer}
     records:
-      section: none
-      note: Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them, and a business rule found in one is a finding for the librarian, not an entry.
+      section: usecases
+      note: A map keyed by the use case's name, under the bounded context it belongs to. A use case is a term of its context. It names the aggregates it changes and reads and the one domain service that decides for it, and records no rule of its own.
+      properties:
+        - {name: name, required: true, definition: "The action the use case performs, in the ubiquitous language, and the name its operation carries in the code; the map key."}
+        - {name: definition, required: true, definition: "The goal the use case reaches, as the one who starts it would say it."}
+        - {name: started_by, required: false, definition: "Who or what starts the use case: a person, an external system, a schedule, or an event of another context."}
+        - {name: decided_by, required: false, definition: "The one domain service of the context whose operation makes the business decision the use case carries out."}
+        - {name: changes, required: false, definition: "The aggregates of the context whose instances the use case adds, saves, or removes."}
+        - {name: reads, required: false, definition: "The aggregates of the context the use case loads and does not change."}
+    invariants:
+      - id: usecase/changes-and-reads-its-own-aggregates
+        statement: A use case lists under changes and reads only aggregates of its own bounded context, each once.
+        sources:
+          - {work: evans2015, page: 2, section: Bounded Context}
+          - {work: evans2015, page: 16, section: Aggregates}
+          - {work: vernon-iddd-samples}
+        enforcement: {by: loader, languages: all}
+      - id: usecase/decided-by-its-own-service
+        statement: A use case's decided_by names a domain service of its own bounded context.
+        sources:
+          - {work: evans2015, page: 2, section: Bounded Context}
+          - {work: evans2015, page: 14, section: Services}
+        enforcement: {by: loader, languages: all}
+      - id: usecase/declared
+        statement: "A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it."
+        sources:
+          - {work: evans2015, page: 10, section: Layered Architecture}
+          - {work: evans2015, page: 17, section: Repositories}
+          - {work: vernon-iddd-samples}
+        enforcement:
+          by: domain
+          facts: [file_tree, declarations]
+          languages: all
+          limitations:
+            - "it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it"
+      - id: usecase/changes-one-aggregate
+        statement: A use case changes at most one aggregate.
+        sources:
+          - {work: evans2015, page: 16, section: Aggregates}
+          - {work: vernon-iddd-sample-pages, page: 360, section: "Rule: Reference Other Aggregates by Identity"}
+          - {work: vernon-effective-aggregate-design-2, page: 10, section: Reasons To Break the Rules}
+        enforcement: {by: domain, languages: all, severity: warning}
+      - id: usecase/loaded-aggregates-have-repositories
+        statement: Every aggregate a use case changes or reads records a repository.
+        sources:
+          - {work: evans2015, page: 17, section: Repositories}
+        enforcement: {by: domain, languages: all}
+      - id: usecase/holds-only-its-recorded-repositories
+        statement: A use case's code holds no repository of an aggregate the use case does not list under changes or reads.
+        sources:
+          - {work: evans2015, page: 4, section: Ubiquitous Language}
+          - {work: evans2015, page: 17, section: Repositories}
+        conventions: ["holds no repository of an aggregate the use case does not list"]
+        enforcement:
+          by: domain
+          facts: [file_tree, declarations, calls, resolved_calls, field_types]
+          languages: all
+          limitations:
+            - "a use case spelled as a type is judged by the fields of that type; one spelled as a function or method by the repository calls inside it"
+            - "a repository passed in as a parameter and never called is not seen"
+      - id: usecase/calls-its-decision
+        statement: A use case that names decided_by calls an operation of that domain service.
+        sources:
+          - {work: evans2015, page: 14, section: Services}
+          - {work: evans2015, page: 10, section: Layered Architecture}
+        enforcement: {by: domain, facts: [file_tree, declarations, calls, resolved_calls], languages: all}
     guidance:
       - text: Keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service.
         fundamental: true
         sources:
           - {work: fowler-anemic-domain-model}
           - {work: evans2015, page: 10, section: Layered Architecture}
+      - text: Look up what an aggregate needs through a repository or a domain service before invoking the aggregate; the use case controls the lookup and then dispatches to the aggregate.
+        sources:
+          - {work: vernon-effective-aggregate-design-2, page: 8, section: Model Navigation}
       - text: Notifying, exporting, retrying, and transaction control are application logic, sometimes called workflow logic; they belong here and are never recorded as domain rules.
         sources:
           - {work: stafford-business-logic}

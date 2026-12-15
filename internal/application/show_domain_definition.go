@@ -31,6 +31,7 @@ type DomainEntryView struct {
 	Service        vocab.DomainService
 	Specification  vocab.Specification
 	Question       vocab.Question
+	UseCase        vocab.UseCase
 
 	// Rules is what the entry records about its invariants and
 	// assertions; nil for a concept that records none.

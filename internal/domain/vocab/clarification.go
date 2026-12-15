@@ -45,8 +45,12 @@ func InsufficientInfoQuestions() []ClarificationQuestion {
 			Decides:  "command vs domain_service",
 		},
 		{
-			Question: "Is <X> a result the business names, or a step the software takes to deliver one?",
-			Decides:  "domain_service vs application_service",
+			Question: resultOrStepQuestion,
+			Decides:  "domain_service vs usecase",
+		},
+		{
+			Question: useCaseStartQuestion,
+			Decides:  "usecase vs step of a use case",
 		},
 		{
 			Question: "Do experts pass this predicate around as a thing they name, rather than as a rule that simply holds?",
@@ -79,6 +83,14 @@ func InsufficientInfoQuestions() []ClarificationQuestion {
 // carries it, and the concept documentation of entity and aggregate
 // asks it verbatim.
 const identityPartsQuestion = "What is <Identity> made of? If any part can change while the <X> stays the same, the identity cannot be that part."
+
+// resultOrStepQuestion asks whether an operation is a business result
+// or a step of the software.
+const resultOrStepQuestion = "Is <X> a result the business names, or a step the software takes to deliver one?"
+
+// useCaseStartQuestion asks who starts an operation and whether their
+// goal is met when it ends.
+const useCaseStartQuestion = "Who or what starts <X>, and is their goal met when <X> ends, or is <X> one step toward it?"
 
 // ConflictQuestions returns the two conflict bank entries in
 // VOCAB.yaml order (char-exact).

@@ -58,6 +58,11 @@ repository names `domain.arclint.yaml` and keeps a checked copy in
   stakeholders, attributes and plain operations that arclint has no concept
   for. ArcLint leaves them where they are.
 
+A CML recording does not carry arclint's use cases yet. ArcLint refuses to
+write a use case into a CML file, and names the context, rather than drop it.
+Record the domain in YAML to record use cases. See
+[Use cases are not carried yet](#use-cases-are-not-carried-yet).
+
 Stay with YAML when nobody on the project uses Context Mapper. The YAML
 file has a [JSON Schema](/docs/cli/#schema-output) for editor completion. A
 CML file has none, because the JSON Schema applies to YAML domain files only.
@@ -300,6 +305,7 @@ What to notice:
 | repository | `Repository <Name>` last in the root, when the name is an identifier ending in `Repository`; otherwise the hint entry `arclint.repository=<Name>` on the root |
 | factory | a `Service` inside the `Aggregate` carrying the hint entry `arclint.role=factory` |
 | alias | one hint entry `arclint.alias=<alias>` per alias, on the root, the entity or the value object |
+| use case | not carried yet; see [Use cases are not carried yet](#use-cases-are-not-carried-yet) |
 
 A context's `Module` is written only when the context has a value object, a
 specification or an event. Value objects come first in it, then
@@ -434,6 +440,23 @@ directive.
 
 An identity that is not a value object arclint records and whose name is not
 an identifier carries the `name` directive on the identity attribute.
+
+## Use cases are not carried yet
+
+An arclint use case and a Context Mapper `UseCase` are not one to one.
+
+| arclint use case | Context Mapper `UseCase` |
+|---|---|
+| recorded under one bounded context | declared at the top level, and reached from a context through `Subdomain ... supports` |
+| `definition` | `benefit` |
+| `started_by` | `actor` |
+| `reads` | `interactions` with the verb `read` |
+| `changes` | `interactions` with the verbs `create`, `update` and `delete` |
+| `decided_by` | no construct |
+
+Until arclint maps the two, a CML recording refuses use cases, and a
+Context Mapper `UseCase` in a CML file stays untouched and is not read as an
+arclint use case.
 
 ## Invariant and assertion keys
 

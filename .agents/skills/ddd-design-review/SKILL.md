@@ -25,7 +25,7 @@ You review a design. You do not edit code or the domain recording; a change of m
 
 ## Procedure
 
-1. **Name the building blocks.** For each concept and operation in the input, name its meta-model term (aggregate, entity, value_object, domain_service, application_service, repository, factory, specification, domain_event) and where its decision and its changes live, as file or layer.
+1. **Name the building blocks.** For each concept and operation in the input, name its meta-model term (aggregate, entity, value_object, domain_service, usecase, repository, factory, specification, domain_event) and where its decision and its changes live, as file or layer.
 2. **Check the placement** against the invariants and guidance of each block, the declined rules, and these shapes for a guarantee (assertion):
    - The owner, an aggregate root or a domain service, declares `Assert<Key>`, and the operation the assertion names calls it in its own body (`assertion/checked-by-its-operation`, issue #184).
    - An effect the domain cannot see, such as "a refusal changes nothing on disk", is proved by an automated test (Evans 2015, p. 22).

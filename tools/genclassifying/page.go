@@ -17,7 +17,7 @@ import (
 // family block says which operation carries it.
 var (
 	ruleFamily     = []string{"invariant", "assertion", "specification"}
-	behaviorFamily = []string{"command", "query", "domain_service", "application_service", "domain_event"}
+	behaviorFamily = []string{"command", "query", "domain_service", "usecase", "domain_event"}
 )
 
 // The example the page walks through, and the recorded entries its
@@ -468,7 +468,7 @@ func (p *page) homes(entries exampleEntries) error {
 			r.rule, r.recorded, r.lives, r.check, r.example, code(r.goCell), code(r.tsCell), code(r.rsCell), strings.Join(ids, "<br>"))
 	}
 	p.printf("\n")
-	ab, err := p.block("application_service")
+	ab, err := p.block("usecase")
 	if err != nil {
 		return err
 	}

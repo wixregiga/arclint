@@ -303,13 +303,19 @@ const (
 	flagRepository   = "repository"
 	flagFactory      = "factory"
 	flagRaisedBy     = "raised-by"
+	flagStartedBy    = "started-by"
+	flagDecidedBy    = "decided-by"
+	flagChanges      = "changes"
+	flagClearChanges = "clear-changes"
+	flagReads        = "reads"
+	flagClearReads   = "clear-reads"
 )
 
 func defineFlags(list application.ListDomainDefinitions) []Flag {
 	flags := []Flag{
 		contextFlag(),
 		ownerFlag(),
-		{Name: flagDefinition, Doc: "what the term means in this project (bounded_context, aggregate, entity, value_object, domain_event, domain_service, specification)"},
+		{Name: flagDefinition, Doc: "what the term means in this project (bounded_context, aggregate, entity, value_object, domain_event, domain_service, specification, usecase)"},
 		{Name: flagStatement, Doc: "what an invariant or assertion holds, in the project's words"},
 		{Name: flagOn, Doc: "the operation of the root an assertion is checked on"},
 		{Name: flagVerifiedBy, Repeat: true, Doc: "a test that verifies an invariant or assertion, as <path>:<test name> from the repository root; may be repeated, and replaces the recorded tests"},
@@ -321,6 +327,12 @@ func defineFlags(list application.ListDomainDefinitions) []Flag {
 		{Name: flagRepository, Doc: "the declaration that is an aggregate's repository"},
 		{Name: flagFactory, Doc: "the declaration that is an aggregate's factory"},
 		{Name: flagRaisedBy, Doc: "the aggregate that raises a domain event; an empty value records none"},
+		{Name: flagStartedBy, Doc: "who or what starts a use case; an empty value records none"},
+		{Name: flagDecidedBy, Doc: "the one domain service that decides for a use case; an empty value records none"},
+		{Name: flagChanges, Repeat: true, Doc: "an aggregate a use case adds, saves, or removes; may be repeated, and replaces the recorded list"},
+		{Name: flagClearChanges, Bool: true, Doc: "record the use case as changing no aggregate"},
+		{Name: flagReads, Repeat: true, Doc: "an aggregate a use case loads and does not change; may be repeated, and replaces the recorded list"},
+		{Name: flagClearReads, Bool: true, Doc: "record the use case as reading no aggregate"},
 		{Name: "guided", Bool: true, Doc: "start an interactive authoring session"},
 	}
 	flags = append(flags, relationEndpointFlags(list)...)
@@ -337,6 +349,7 @@ var propertyFlags = []string{
 	flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity,
 	flagAlias, flagClearAliases,
 	flagRepository, flagFactory, flagRaisedBy,
+	flagStartedBy, flagDecidedBy, flagChanges, flagClearChanges, flagReads, flagClearReads,
 	flagFrom, flagTo, flagKind, flagDescription,
 }
 
@@ -349,6 +362,12 @@ func changeFromFlags(ctx Context) (vocab.Change, error) {
 	}
 	if ctx.Changed(flagVerifiedBy) && ctx.Bool(flagClearTests) {
 		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagVerifiedBy, flagClearTests))
+	}
+	if ctx.Changed(flagChanges) && ctx.Bool(flagClearChanges) {
+		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagChanges, flagClearChanges))
+	}
+	if ctx.Changed(flagReads) && ctx.Bool(flagClearReads) {
+		return vocab.Change{}, ConfigError(fmt.Errorf("--%s and --%s cannot be combined", flagReads, flagClearReads))
 	}
 	ch := vocab.Change{}
 	if ctx.Changed(flagDefinition) {
@@ -386,6 +405,24 @@ func changeFromFlags(ctx Context) (vocab.Change, error) {
 	}
 	if ctx.Changed(flagRaisedBy) {
 		ch.SetRaisedBy, ch.RaisedBy = true, ctx.String(flagRaisedBy)
+	}
+	if ctx.Changed(flagStartedBy) {
+		ch.SetStartedBy, ch.StartedBy = true, ctx.String(flagStartedBy)
+	}
+	if ctx.Changed(flagDecidedBy) {
+		ch.SetDecidedBy, ch.DecidedBy = true, ctx.String(flagDecidedBy)
+	}
+	if ctx.Changed(flagChanges) {
+		ch.SetChanges, ch.Changes = true, ctx.Strings(flagChanges)
+	}
+	if ctx.Bool(flagClearChanges) {
+		ch.SetChanges, ch.Changes = true, nil
+	}
+	if ctx.Changed(flagReads) {
+		ch.SetReads, ch.Reads = true, ctx.Strings(flagReads)
+	}
+	if ctx.Bool(flagClearReads) {
+		ch.SetReads, ch.Reads = true, nil
 	}
 	return ch, nil
 }
@@ -485,7 +522,7 @@ func rejectFlags(ctx Context, flags ...string) error {
 }
 
 func defineRecordingRunner(ctx Context, define application.DefineDomainDefinition, render Renderer) error {
-	flags := []string{"context", "owner", flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity, flagAlias, flagClearAliases, flagRepository, flagFactory, flagRaisedBy}
+	flags := []string{"context", "owner", flagDefinition, flagStatement, flagOn, flagVerifiedBy, flagClearTests, flagText, flagIdentity, flagAlias, flagClearAliases, flagRepository, flagFactory, flagRaisedBy, flagStartedBy, flagDecidedBy, flagChanges, flagClearChanges, flagReads, flagClearReads}
 	if err := rejectFlags(ctx, flags...); err != nil {
 		return err
 	}
@@ -538,6 +575,7 @@ func guidedOptions() []guidedOption {
 		{"Domain Event", vocab.ConceptDomainEvent},
 		{"Domain Service", vocab.ConceptDomainService},
 		{"Specification", vocab.ConceptSpecification},
+		{"Use Case", vocab.ConceptUseCase},
 		{"Question", vocab.ConceptQuestion},
 	}
 }
@@ -745,8 +783,15 @@ func runGuidedDefine(ctx Context, define application.DefineDomainDefinition, rec
 			req.Change.SetRaisedBy, req.Change.RaisedBy = true, line
 			summary = append(summary, "  Raised by: "+line)
 		}
+	case vocab.ConceptUseCase:
+		more, err := askUseCase(s, &req.Change)
+		if err != nil {
+			return err
+		}
+		summary = append(summary, more...)
 	default:
-		// Only terms carry aliases and only events name a raiser.
+		// Only terms carry aliases, only events name a raiser, and only
+		// use cases name who starts them and what they use.
 	}
 
 	if err := s.prompt(""); err != nil {
@@ -782,6 +827,46 @@ func runGuidedDefine(ctx Context, define application.DefineDomainDefinition, rec
 		return fmt.Errorf("write output: %w", err)
 	}
 	return nil
+}
+
+// askUseCase asks who starts a use case, the domain service that
+// decides for it, and the aggregates it changes and reads, each
+// optional, and returns the summary lines of the answers given.
+func askUseCase(s *guidedSession, ch *vocab.Change) ([]string, error) {
+	var summary []string
+	startedBy, err := s.askOptional("Started by (who or what starts it, optional):")
+	if err != nil {
+		return nil, err
+	}
+	if startedBy != "" {
+		ch.SetStartedBy, ch.StartedBy = true, startedBy
+		summary = append(summary, "  Started by: "+startedBy)
+	}
+	decidedBy, err := s.askOptional("Decided by (the one domain service that decides for it, optional):")
+	if err != nil {
+		return nil, err
+	}
+	if decidedBy != "" {
+		ch.SetDecidedBy, ch.DecidedBy = true, decidedBy
+		summary = append(summary, "  Decided by: "+decidedBy)
+	}
+	changes, err := s.askOptional("Changes (the aggregates it adds, saves, or removes, comma-separated, optional):")
+	if err != nil {
+		return nil, err
+	}
+	if names := splitCommaList(changes); len(names) > 0 {
+		ch.SetChanges, ch.Changes = true, names
+		summary = append(summary, "  Changes: "+strings.Join(names, ", "))
+	}
+	reads, err := s.askOptional("Reads (the aggregates it loads and does not change, comma-separated, optional):")
+	if err != nil {
+		return nil, err
+	}
+	if names := splitCommaList(reads); len(names) > 0 {
+		ch.SetReads, ch.Reads = true, names
+		summary = append(summary, "  Reads: "+strings.Join(names, ", "))
+	}
+	return summary, nil
 }
 
 func parseGuidedConcept(line string, options []guidedOption) (guidedOption, bool) {
@@ -990,6 +1075,10 @@ func conceptNames(lang vocab.UbiquitousLanguage, concept vocab.Concept) []string
 			for _, q := range ctx.Questions {
 				names = append(names, q.Key)
 			}
+		case vocab.ConceptUseCase:
+			for _, u := range ctx.UseCases {
+				names = append(names, u.Name)
+			}
 		}
 	}
 	return names
@@ -1161,6 +1250,9 @@ required ones when first recorded:
   domain_service   --definition
   specification    --definition
   question         --text
+  usecase          --definition; optional --started-by
+                   --decided-by <domain service> --changes <aggregate>
+                   --reads <aggregate>
 
 The context map has no name argument, and the project takes its new name:
   relation         --from <context> --to <context> --kind <published kind>; optional --description
@@ -1218,6 +1310,10 @@ const defineExample = `  arclint domain define bounded_context ordering \
     --definition "The Order left the warehouse."
 
   arclint domain define question resale --text "Can an Order be resold?"
+
+  arclint domain define usecase PlaceOrder --started-by customer \
+    --definition "The customer turns a cart into an Order." \
+    --changes Order --reads Cart
 
   arclint domain define relation --from catalog --to ordering --kind conformist \
     --description "Ordering uses the catalog language."

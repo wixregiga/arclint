@@ -13,6 +13,9 @@ func Render(lang vocab.UbiquitousLanguage) ([]byte, error) {
 	if _, err := vocab.NewUbiquitousLanguage(lang.Project, lang.Description, lang.Contexts, lang.Relations); err != nil {
 		return nil, fmt.Errorf("render CML: %w", err)
 	}
+	if err := carriesNoUseCases(lang); err != nil {
+		return nil, fmt.Errorf("render CML: %w", err)
+	}
 	file := freshFile(lang)
 	data, err := syntax.FormatChecked(file)
 	if err != nil {
@@ -27,6 +30,16 @@ func Render(lang vocab.UbiquitousLanguage) ([]byte, error) {
 		return nil, fmt.Errorf("rendered CML does not preserve the recorded language")
 	}
 	return data, nil
+}
+
+// carriesNoUseCases refuses a language that records use cases.
+func carriesNoUseCases(lang vocab.UbiquitousLanguage) error {
+	for _, c := range lang.Contexts {
+		if len(c.UseCases) > 0 {
+			return fmt.Errorf("context %q records use cases, which a CML recording does not carry yet; record the domain in YAML to keep them", c.Name)
+		}
+	}
+	return nil
 }
 
 type writer struct {

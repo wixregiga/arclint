@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 79 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 85 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -144,13 +144,14 @@ A rule that selects several zones is stated once under Rules shared by several z
 
 ### Built-in rules
 
-27 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
+33 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
 
 - ubiquitous_language/terms-declared-in-code: Every recorded member entity, value object, and identity names one type declaration in the context's code, spelled with the recorded name in the language's type case (in Go, a name the package's own name completes, so rule.ID spells RuleID); a name no declaration spells, or one that two declarations spell with nothing to choose between them, is a finding. Aggregates, events, services, specifications, repositories, and factories state the same for themselves.
 - bounded_context/code-held-by-one-context: A file of a bounded context's code belongs to no other context; two contexts hold the same code only under a recorded shared_kernel relation between them, because a boundary two models straddle is not a boundary.
 - bounded_context/isolated: Code of one bounded context imports code of another only along a recorded relation between the two; an import between contexts the context map does not relate is a finding.
 - context_relation/imports-follow-influence: Under a one-way kind (customer_supplier, conformist, anticorruption_layer, open_host_service, published_language) only the downstream context's code imports the upstream's; under partnership or shared_kernel both may import each other; under separate_ways neither imports the other.
 - domain_isolation/model-imports-nothing-outside-itself: Code of a bounded context imports no code of a declared Zone that no context holds; whatever the architecture, dependencies run toward the model and never out of it. Without a declared Zone there is no outside to judge, and the invariant does not apply.
+- domain_isolation/model-imports-no-usecase: The model of a bounded context imports no unit that declares a use case, a unit being the package or file that declares it.
 - entity/identity: An entity declares a field whose type is its recorded identity, distinguishing it from every other object of its kind regardless of attributes.
 - value_object/constructed-through-one-door: A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try or try_); the invariant is enforced there, so a value that violates it never exists.
 - value_object/no-setters: A value object declares no method whose name begins with set; nothing changes a value after construction.
@@ -170,10 +171,15 @@ A rule that selects several zones is stated once under Rules shared by several z
 - domain_service/declared: A recorded service is a declared type spelled with the service's name in the language's type case.
 - domain_service/not-held-by-aggregates: No aggregate root or member entity declares a field whose type is a recorded domain service; a service reaches an aggregate only as a parameter of one command.
 - domain_service/records-an-assertion: A recorded domain service records at least one assertion, a guarantee of one of its operations; an invariant holds at all times for an aggregate or a value. The rule reads only the recording, never the code's interfaces or protocols.
+- usecase/declared: A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it.
+- usecase/changes-one-aggregate (warning): A use case changes at most one aggregate.
+- usecase/loaded-aggregates-have-repositories: Every aggregate a use case changes or reads records a repository.
+- usecase/holds-only-its-recorded-repositories: A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list".
+- usecase/calls-its-decision: A use case that names decided_by calls an operation of that domain service.
 - repository/declared: A recorded repository is a declared type (interface, or class in a language without interfaces) spelled with the recorded name in the language's type case, declared in the context's code. ArcLint's own convention, which no cited source states: "(interface, or class in a language without interfaces)".
 - repository/not-called-from-aggregates: No method of an aggregate root or of its members calls a repository.
 - factory/declared: A recorded factory is a declared type or function spelled with the recorded name in the language's case, declared in the context's code.
-- domain_recording/text-within-word-limit: Every recorded text stays within its word limit: 40 words for the definition of an aggregate, entity, value object, domain event, domain service, or specification; 60 for a bounded context's definition; 40 for an invariant's or assertion's statement; 100 for the project description
+- domain_recording/text-within-word-limit: Every recorded text stays within its word limit: 40 words for the definition of an aggregate, entity, value object, domain event, domain service, specification, or use case; 60 for a bounded context's definition; 40 for an invariant's or assertion's statement; 100 for the project description
 
 ### Repository-wide rules
 

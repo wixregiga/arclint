@@ -13,8 +13,8 @@ var contextName = regexp.MustCompile(ContextNamePattern)
 
 // BoundedContext is one model: the boundary within which every recorded
 // name has one meaning. It holds the context's aggregates, value
-// objects, events, services, specifications, and the open questions
-// the team recorded in place of a guess. The context's code is not
+// objects, events, services, specifications, use cases, and the open
+// questions the team recorded in place of a guess. The context's code is not
 // recorded here: it is located from the declarations that spell the
 // recorded terms, narrowed to the Zone spelled with the context's name
 // when rules.arclint.yaml declares one. Line is where the context is
@@ -27,6 +27,7 @@ type BoundedContext struct {
 	Events         []DomainEvent
 	Services       []DomainService
 	Specifications []Specification
+	UseCases       []UseCase
 	Questions      []Question
 	Line           int
 }
@@ -58,7 +59,7 @@ type Term struct {
 // Terms returns every recorded name of the context, one Term each, in
 // file order: each aggregate, then its member entities, value objects
 // (recorded, then the identities implied by aggregates and members),
-// events, services, specifications.
+// events, services, specifications, use cases.
 func (c BoundedContext) Terms() []Term {
 	var out []Term
 	for _, a := range c.Aggregates {
@@ -89,6 +90,9 @@ func (c BoundedContext) Terms() []Term {
 	}
 	for _, s := range c.Specifications {
 		out = append(out, Term{Name: s.Name, Concept: ConceptSpecification, Definition: s.Definition, Line: s.Line})
+	}
+	for _, u := range c.UseCases {
+		out = append(out, Term{Name: u.Name, Concept: ConceptUseCase, Definition: u.Definition, Line: u.Line})
 	}
 	return dedupeTerms(out)
 }
@@ -178,6 +182,16 @@ func (c BoundedContext) Specification(name string) (Specification, bool) {
 		}
 	}
 	return Specification{}, false
+}
+
+// UseCase finds one use case by name.
+func (c BoundedContext) UseCase(name string) (UseCase, bool) {
+	for _, u := range c.UseCases {
+		if u.Name == name {
+			return u, true
+		}
+	}
+	return UseCase{}, false
 }
 
 // Question finds one open question by key.
@@ -280,6 +294,11 @@ func (c BoundedContext) validate() error {
 			return err
 		}
 	}
+	for _, u := range c.UseCases {
+		if err := claim(u.Line, "a use case", u.Name); err != nil {
+			return err
+		}
+	}
 	for _, a := range c.Aggregates {
 		if err := a.validate(c); err != nil {
 			return err
@@ -302,6 +321,11 @@ func (c BoundedContext) validate() error {
 	}
 	for _, s := range c.Specifications {
 		if err := s.validate(); err != nil {
+			return err
+		}
+	}
+	for _, u := range c.UseCases {
+		if err := u.validate(c); err != nil {
 			return err
 		}
 	}
@@ -346,6 +370,9 @@ func (c BoundedContext) recordedAs(name string) (Concept, bool) {
 	if _, ok := c.Specification(name); ok {
 		return ConceptSpecification, true
 	}
+	if _, ok := c.UseCase(name); ok {
+		return ConceptUseCase, true
+	}
 	return "", false
 }
 
@@ -365,6 +392,10 @@ func (c BoundedContext) clone() BoundedContext {
 		out.Services = append(out.Services, s.clone())
 	}
 	out.Specifications = cloneSlice(c.Specifications)
+	out.UseCases = nil
+	for _, u := range c.UseCases {
+		out.UseCases = append(out.UseCases, u.clone())
+	}
 	out.Questions = cloneSlice(c.Questions)
 	return out
 }

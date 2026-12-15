@@ -59,6 +59,14 @@ type Change struct {
 	Factory       string
 	SetRaisedBy   bool
 	RaisedBy      string
+	SetStartedBy  bool
+	StartedBy     string
+	SetDecidedBy  bool
+	DecidedBy     string
+	SetChanges    bool
+	Changes       []string
+	SetReads      bool
+	Reads         []string
 }
 
 // The recorded property names, as the meta-model spells them.
@@ -73,6 +81,10 @@ const (
 	propRepository = "repository"
 	propFactory    = "factory"
 	propRaisedBy   = "raised_by"
+	propStartedBy  = "started_by"
+	propDecidedBy  = "decided_by"
+	propChanges    = "changes"
+	propReads      = "reads"
 	propName       = "name"
 	propKey        = "key"
 	// propDescription is the project's description, recorded at the top
@@ -94,6 +106,10 @@ func (ch Change) set() []string {
 	add(ch.SetRepository, propRepository)
 	add(ch.SetFactory, propFactory)
 	add(ch.SetRaisedBy, propRaisedBy)
+	add(ch.SetStartedBy, propStartedBy)
+	add(ch.SetDecidedBy, propDecidedBy)
+	add(ch.SetChanges, propChanges)
+	add(ch.SetReads, propReads)
 	add(ch.SetOn, propOn)
 	add(ch.SetStatement, propStatement)
 	add(ch.SetVerifiedBy, propVerifiedBy)
@@ -232,8 +248,9 @@ func (l UbiquitousLanguage) Define(c Concept, at Locator, ch Change) (Ubiquitous
 // Remove takes an entry out of the language, with everything recorded
 // under it. Removing a bounded context removes the relations that name
 // it; removing an aggregate removes its members, invariants, and
-// assertions, and an event it raised no longer names it; removing a
-// value object that an aggregate or member names as its identity leaves
+// assertions, and an event it raised or a use case that listed it no
+// longer names it; removing a domain service leaves a use case it
+// decided for without decided_by; removing a value object that an aggregate or member names as its identity leaves
 // the identity implied. A business rule is looked up among invariants,
 // then assertions.
 func (l UbiquitousLanguage) Remove(c Concept, at Locator) (UbiquitousLanguage, RemoveResult, error) {
@@ -393,6 +410,8 @@ func (c *BoundedContext) define(k Concept, at Locator, ch Change) (DefineResult,
 		return c.defineSpecification(at.Name, ch)
 	case ConceptQuestion:
 		return c.defineQuestion(at.Name, ch)
+	case ConceptUseCase:
+		return c.defineUseCase(at.Name, ch)
 	default:
 		return DefineResult{}, fmt.Errorf("%s has no entry of its own in the domain file", k)
 	}
@@ -620,6 +639,26 @@ func (c *BoundedContext) defineQuestion(key string, ch Change) (DefineResult, er
 	return outcome(created, changed), nil
 }
 
+func (c *BoundedContext) defineUseCase(name string, ch Change) (DefineResult, error) {
+	i := slices.IndexFunc(c.UseCases, func(u UseCase) bool { return u.Name == name })
+	created := i < 0
+	if created {
+		if err := ch.requiredToRecord(ConceptUseCase, "use case", name); err != nil {
+			return DefineResult{}, err
+		}
+		c.UseCases = append(c.UseCases, UseCase{Name: name})
+		i = len(c.UseCases) - 1
+	}
+	u := &c.UseCases[i]
+	var changed []string
+	setString(&u.Definition, ch.SetDefinition, ch.Definition, propDefinition, &changed)
+	setString(&u.StartedBy, ch.SetStartedBy, ch.StartedBy, propStartedBy, &changed)
+	setString(&u.DecidedBy, ch.SetDecidedBy, ch.DecidedBy, propDecidedBy, &changed)
+	setStrings(&u.Changes, ch.SetChanges, ch.Changes, propChanges, &changed)
+	setStrings(&u.Reads, ch.SetReads, ch.Reads, propReads, &changed)
+	return outcome(created, changed), nil
+}
+
 // remove takes one entry out of the context.
 func (c *BoundedContext) remove(k Concept, at Locator) (RemoveResult, error) {
 	switch k {
@@ -659,6 +698,7 @@ func (c *BoundedContext) remove(k Concept, at Locator) (RemoveResult, error) {
 			res.Also = append(res.Also, fmt.Sprintf("assertion %s removed with it", as.Key))
 		}
 		c.Services = slices.Delete(c.Services, i, i+1)
+		res.Also = append(res.Also, c.dropDecidedBy(at.Name)...)
 		return res, nil
 	case ConceptSpecification:
 		i := slices.IndexFunc(c.Specifications, func(s Specification) bool { return s.Name == at.Name })
@@ -673,6 +713,13 @@ func (c *BoundedContext) remove(k Concept, at Locator) (RemoveResult, error) {
 			return RemoveResult{}, c.notFound("question", at.Name)
 		}
 		c.Questions = slices.Delete(c.Questions, i, i+1)
+		return RemoveResult{Concept: k}, nil
+	case ConceptUseCase:
+		i := slices.IndexFunc(c.UseCases, func(u UseCase) bool { return u.Name == at.Name })
+		if i < 0 {
+			return RemoveResult{}, c.notFound("use case", at.Name)
+		}
+		c.UseCases = slices.Delete(c.UseCases, i, i+1)
 		return RemoveResult{Concept: k}, nil
 	default:
 		return RemoveResult{}, fmt.Errorf("%s has no entry of its own in the domain file", k)
@@ -702,7 +749,37 @@ func (c *BoundedContext) removeAggregate(name string) (RemoveResult, error) {
 			res.Also = append(res.Also, fmt.Sprintf("event %s no longer names what raises it", c.Events[j].Name))
 		}
 	}
+	res.Also = append(res.Also, c.dropUsedAggregate(name)...)
 	return res, nil
+}
+
+// dropUsedAggregate takes a removed aggregate out of every use case
+// that lists it, and reports each use case it changed.
+func (c *BoundedContext) dropUsedAggregate(name string) []string {
+	var also []string
+	for j := range c.UseCases {
+		u := &c.UseCases[j]
+		if !slices.Contains(u.Uses(), name) {
+			continue
+		}
+		u.Changes = slices.DeleteFunc(u.Changes, func(n string) bool { return n == name })
+		u.Reads = slices.DeleteFunc(u.Reads, func(n string) bool { return n == name })
+		also = append(also, fmt.Sprintf("use case %s no longer names %s", u.Name, name))
+	}
+	return also
+}
+
+// dropDecidedBy clears a removed domain service from every use case it
+// decided for, and reports each use case it changed.
+func (c *BoundedContext) dropDecidedBy(name string) []string {
+	var also []string
+	for j := range c.UseCases {
+		if c.UseCases[j].DecidedBy == name {
+			c.UseCases[j].DecidedBy = ""
+			also = append(also, fmt.Sprintf("use case %s no longer names what decides for it", c.UseCases[j].Name))
+		}
+	}
+	return also
 }
 
 func (c *BoundedContext) removeEntity(at Locator) (RemoveResult, error) {

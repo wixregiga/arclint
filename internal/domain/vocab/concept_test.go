@@ -22,6 +22,7 @@ func TestConceptsOrder(t *testing.T) {
 		vocab.ConceptBoundedContext,
 		vocab.ConceptBusinessRule,
 		vocab.ConceptQuestion,
+		vocab.ConceptUseCase,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Concepts() len = %d, want %d", len(got), len(want))

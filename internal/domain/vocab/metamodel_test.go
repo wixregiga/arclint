@@ -139,7 +139,7 @@ func TestDDDWarningInvariantsNeverReject(t *testing.T) {
 			warnings = append(warnings, inv.ID)
 		}
 	}
-	want := []string{"aggregate/protects-an-invariant", "aggregate/commands-named-for-behavior"}
+	want := []string{"aggregate/protects-an-invariant", "aggregate/commands-named-for-behavior", "usecase/changes-one-aggregate"}
 	if strings.Join(warnings, ",") != strings.Join(want, ",") {
 		t.Fatalf("warning-severity invariants = %v, want %v", warnings, want)
 	}

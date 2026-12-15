@@ -25,6 +25,8 @@ type Concept string
 // aggregate. business_rule always resolves to an invariant or an
 // assertion, never to its own section. bounded_context is the context
 // itself. question is an open question of a context, never a rule.
+// usecase is the meta-model's application service, recorded under a
+// context's usecases.
 const (
 	ConceptEntity         Concept = "entity"
 	ConceptValueObject    Concept = "value_object"
@@ -38,6 +40,7 @@ const (
 	ConceptBoundedContext Concept = "bounded_context"
 	ConceptBusinessRule   Concept = "business_rule"
 	ConceptQuestion       Concept = "question"
+	ConceptUseCase        Concept = "usecase"
 )
 
 // Concepts returns the published enum in stable explain order.
@@ -55,6 +58,7 @@ func Concepts() []Concept {
 		ConceptBoundedContext,
 		ConceptBusinessRule,
 		ConceptQuestion,
+		ConceptUseCase,
 	}
 }
 
@@ -107,6 +111,8 @@ func Listing(c Concept) string {
 		return "business_rules"
 	case ConceptQuestion:
 		return string(SectionQuestions)
+	case ConceptUseCase:
+		return string(SectionUseCases)
 	default:
 		return string(c)
 	}
@@ -215,6 +221,12 @@ func (c Concept) Doc() ConceptDoc {
 			"Is this a question, or a decision nobody has written down?",
 		}
 		doc.Supplies = "The project supplies the question's key and its text under the context it is about; nothing is enforced from it."
+	case ConceptUseCase:
+		doc.Questions = []string{
+			useCaseStartQuestion,
+			resultOrStepQuestion,
+		}
+		doc.Supplies = "The project supplies the use case's name and definition under the context it belongs to; who starts it, the domain service that decides for it, and the aggregates it changes and reads are optional, and it records no rule."
 	}
 	return doc
 }

@@ -147,6 +147,10 @@ func entryOf(ctx vocab.BoundedContext, c vocab.Concept, owner, name string) (Dom
 		q, ok := ctx.Question(name)
 		view.Question = q
 		return view, ok, nil
+	case vocab.ConceptUseCase:
+		u, ok := ctx.UseCase(name)
+		view.UseCase = u
+		return view, ok, nil
 	default:
 		return DomainEntryView{}, false, fmt.Errorf("%w: %s has no entry of its own in the domain file", ErrDomainUsage, c)
 	}
@@ -385,6 +389,9 @@ func entryCandidates(lang vocab.UbiquitousLanguage, context, owner string) []mat
 		}
 		for _, q := range ctx.Questions {
 			add(vocab.ConceptQuestion, ctx.Name, "", q.Key)
+		}
+		for _, u := range ctx.UseCases {
+			add(vocab.ConceptUseCase, ctx.Name, "", u.Name)
 		}
 	}
 	return out

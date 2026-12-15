@@ -209,11 +209,11 @@ func TestBuiltInRulesJudgeEveryContextOfTheRecordedDomain(t *testing.T) {
 			}
 		}
 	}
-	if domainRules != 27 {
-		t.Fatalf("built-in domain rules = %d, want 27", domainRules)
+	if domainRules != 33 {
+		t.Fatalf("built-in domain rules = %d, want 33", domainRules)
 	}
-	if got := len(a.AppliedRules()); got != 28 {
-		t.Errorf("applied rules = %d, want the 27 domain rules and the word limit", got)
+	if got := len(a.AppliedRules()); got != 34 {
+		t.Errorf("applied rules = %d, want the 33 domain rules and the word limit", got)
 	}
 
 	want := map[string][]string{

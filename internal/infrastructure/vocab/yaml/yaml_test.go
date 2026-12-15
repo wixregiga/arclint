@@ -173,6 +173,9 @@ func withoutLines(l vocab.UbiquitousLanguage) vocab.UbiquitousLanguage {
 		for j := range c.Specifications {
 			c.Specifications[j].Line = 0
 		}
+		for j := range c.UseCases {
+			c.UseCases[j].Line = 0
+		}
 		for j := range c.Questions {
 			c.Questions[j].Line = 0
 		}
@@ -424,11 +427,11 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 		},
 		{
 			"context", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    entities: {}\n",
-			`line 6: context "sales": unknown key "entities"; it records definition, aggregates, value_objects, events, services, specifications, questions`,
+			`line 6: context "sales": unknown key "entities"; it records definition, aggregates, value_objects, events, services, specifications, usecases, questions`,
 		},
 		{
 			"context zones", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    zones: [sales_core]\n",
-			`line 6: context "sales": unknown key "zones"; it records definition, aggregates, value_objects, events, services, specifications, questions`,
+			`line 6: context "sales": unknown key "zones"; it records definition, aggregates, value_objects, events, services, specifications, usecases, questions`,
 		},
 		{
 			"aggregate", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    aggregates:\n      Order:\n        definition: d\n        identity: OrderID\n        owner: x\n",

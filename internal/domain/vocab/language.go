@@ -115,6 +115,7 @@ type Counts struct {
 	Specifications int
 	Events         int
 	Services       int
+	UseCases       int
 	Questions      int
 	Relations      int
 }
@@ -129,6 +130,7 @@ func (l UbiquitousLanguage) Counts() Counts {
 		c.Specifications += len(ctx.Specifications)
 		c.Events += len(ctx.Events)
 		c.Services += len(ctx.Services)
+		c.UseCases += len(ctx.UseCases)
 		c.Questions += len(ctx.Questions)
 		for _, a := range ctx.Aggregates {
 			c.Entities += len(a.Entities)
