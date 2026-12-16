@@ -308,6 +308,17 @@ relations:
 	if afterRootBypass, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterRootBypass) {
 		t.Fatalf("aggregate_root unverified repo/factory on existing aggregate wrote disk!")
 	}
+	// Whitespace-only repository/factory values (repo-only, factory-only, and combined) must fail without modifying disk.
+	for name, blankYAML := range map[string]string{
+		"whitespace-repo":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
+		"whitespace-factory": `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, factory: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
+		"whitespace-both":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", factory: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
+	} {
+		runMetaBin(t, dir, blankYAML, 2, "meta", "define", "--apply", "-")
+		if afterBlank, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterBlank) {
+			t.Fatalf("%s modified domain.arclint.yaml!", name)
+		}
+	}
 	yamlIntake := runMetaBin(t, dir, "", 0, "meta", "intake", "--format", "json")
 	if !strings.Contains(yamlIntake, `"governs_boundary"`) || !strings.Contains(yamlIntake, `"open_questions"`) || !strings.Contains(yamlIntake, `"grace-period-days"`) {
 		t.Fatalf("expected structural links and open_questions in YAML intake: %s", yamlIntake)

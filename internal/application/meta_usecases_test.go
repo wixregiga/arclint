@@ -285,4 +285,22 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 	if err != nil || len(unverifiedRootExisting.Refusals) != 2 || repo.saves != 1 {
 		t.Fatalf("expected 2 refusals for unverified repository/factory on existing aggregate via aggregate_root, got %+v err=%v saves=%d", unverifiedRootExisting, err, repo.saves)
 	}
+
+	// Whitespace-only repository/factory values cannot silently clear recorded properties.
+	for name, ch := range map[string]vocab.Change{
+		"blank-repo":    {SetRepository: true, Repository: " "},
+		"blank-factory": {SetFactory: true, Factory: " "},
+		"blank-both":    {SetRepository: true, Repository: " ", SetFactory: true, Factory: " "},
+	} {
+		blankRes, blankErr := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+			{ID: "LoanRoot", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "Loan", Change: ch}},
+		}}, true)
+		if blankErr != nil || len(blankRes.Refusals) == 0 || blankRes.Applied || repo.saves != 1 {
+			t.Fatalf("%s: expected refusal and 0 extra saves, got res=%+v err=%v saves=%d", name, blankRes, blankErr, repo.saves)
+		}
+		got := repo.lang.Contexts[1].Aggregates[0]
+		if got.Repository != "LoanRepository" || got.Factory != "LoanFactory" {
+			t.Fatalf("%s: existing aggregate properties were cleared: %+v", name, got)
+		}
+	}
 }

@@ -221,7 +221,14 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 			{conceptRepository, strings.TrimSpace(it.Req.Change.Repository), agg.Repository, it.Req.Change.SetRepository},
 			{conceptFactory, strings.TrimSpace(it.Req.Change.Factory), agg.Factory, it.Req.Change.SetFactory},
 		} {
-			if p.set && p.val != "" && p.val != p.cur {
+			if !p.set {
+				continue
+			}
+			if p.val == "" {
+				refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, fmt.Sprintf("blank %s value cannot clear aggregate %q", p.k, it.Req.Name))
+				continue
+			}
+			if p.val != p.cur {
 				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, it.Req.Context, it.Req.Name, p.val}]); err != nil {
 					refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, err.Error())
 				}

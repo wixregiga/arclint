@@ -126,6 +126,12 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 		out.Project = &application.DefineProjectRequest{SetName: setName, Name: p.Name, SetDescription: setDesc, Description: p.Description}
 	}
 	for i, w := range doc.Items {
+		if w.Repository != "" && strings.TrimSpace(w.Repository) == "" {
+			return application.DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only repository", strings.TrimSpace(w.ID))
+		}
+		if w.Factory != "" && strings.TrimSpace(w.Factory) == "" {
+			return application.DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only factory", strings.TrimSpace(w.ID))
+		}
 		out.Items[i] = application.DefineEntryInput{
 			ID: strings.TrimSpace(w.ID), Facts: w.Facts, Cues: w.Cues,
 			Req: application.DefineDomainRequest{
@@ -134,8 +140,8 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 					SetDefinition: w.Definition != "", Definition: w.Definition, SetStatement: w.Statement != "", Statement: w.Statement,
 					SetOn: w.On != "", On: w.On, SetVerifiedBy: len(w.VerifiedBy) > 0, VerifiedBy: w.VerifiedBy,
 					SetText: w.Text != "", Text: w.Text, SetIdentity: w.Identity != "", Identity: w.Identity,
-					SetAliases: len(w.Aliases) > 0, Aliases: w.Aliases, SetRepository: w.Repository != "", Repository: w.Repository,
-					SetFactory: w.Factory != "", Factory: w.Factory, SetRaisedBy: w.RaisedBy != "", RaisedBy: w.RaisedBy,
+					SetAliases: len(w.Aliases) > 0, Aliases: w.Aliases, SetRepository: w.Repository != "", Repository: strings.TrimSpace(w.Repository),
+					SetFactory: w.Factory != "", Factory: strings.TrimSpace(w.Factory), SetRaisedBy: w.RaisedBy != "", RaisedBy: w.RaisedBy,
 				},
 			},
 		}
