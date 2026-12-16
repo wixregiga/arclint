@@ -16,7 +16,7 @@ func MetaTools(discover application.DiscoverDomain, evaluate application.Evaluat
 	return []Tool{
 		{
 			Name:        "domain_discover",
-			Description: "Inspect existing domain terms, homonyms, open questions, and scoped canonical DDD criteria. Call first to get revision and predicates.",
+			Description: "Inspect domain terms, homonyms, open questions, and canonical DDD criteria. Call first for revision and predicates.",
 			InputSchema: discoverInputSchema,
 			Hints:       ToolHints{ReadOnly: true, Idempotent: true},
 			Handler: func(_ context.Context, raw json.RawMessage) ToolResult {
@@ -36,7 +36,7 @@ func MetaTools(discover application.DiscoverDomain, evaluate application.Evaluat
 		},
 		{
 			Name:        "domain_evaluate",
-			Description: "Evaluate candidate DDD claims with sourced evidence against the live domain model and Clingo canon. Returns statuses, grouped questions, impact preview, and copy-ready define_request. Never writes disk.",
+			Description: "Evaluate candidate DDD claims with sourced evidence against the domain model and Clingo canon. Returns statuses, questions, impact, and define_request; read-only.",
 			InputSchema: evaluateInputSchema,
 			Hints:       ToolHints{ReadOnly: true, Idempotent: true},
 			Handler: func(_ context.Context, raw json.RawMessage) ToolResult {
@@ -53,7 +53,7 @@ func MetaTools(discover application.DiscoverDomain, evaluate application.Evaluat
 		},
 		{
 			Name:        "domain_define",
-			Description: "Atomically commit Supported domain changes using expected_revision, digest, and items from domain_evaluate. Fails closed on stale revision, digest mismatch, refusal, or validation error.",
+			Description: "Commit Supported domain changes using expected_revision, digest, and items from domain_evaluate. Fails closed on stale revision, digest mismatch, or errors.",
 			InputSchema: defineInputSchema,
 			Hints:       ToolHints{ReadOnly: false, Destructive: false, Idempotent: true},
 			Handler: func(_ context.Context, raw json.RawMessage) ToolResult {

@@ -17,7 +17,15 @@ type trackingClassifier struct {
 }
 
 func (t *trackingClassifier) Schema() (application.SchemaDocument, error) {
-	return application.SchemaDocument{}, nil
+	return application.SchemaDocument{
+		Predicates: []application.SchemaPredicate{
+			{Key: "identity", Participant: "domain_expert", Space: "problem_space"},
+			{Key: "continuity", Participant: "domain_expert", Space: "problem_space"},
+			{Key: "value_equality", Participant: "domain_expert", Space: "problem_space"},
+			{Key: "characteristic", Participant: "team", Space: "problem_space"},
+			{Key: "one_root", Participant: "developer", Space: "solution_space"},
+		},
+	}, nil
 }
 
 func (t *trackingClassifier) ConceptSchema(concepts []string) (application.SchemaDocument, error) {

@@ -193,8 +193,22 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 	needsFocus := false
 	focusItems := make([]EvaluatedItem, len(items))
 	allTerms := make([]string, 0, len(items))
+	var validator evidenceValidator
+	if hasAnyEvaluateEvidence(items) || len(req.Links) > 0 {
+		schema, err := uc.classifier.Schema()
+		if err != nil {
+			return EvaluateResult{}, fmt.Errorf("evaluate domain schema: %w", err)
+		}
+		validator = newEvidenceValidator(schema)
+		if err := validator.validateTopLevelLinks(req.Links); err != nil {
+			return EvaluateResult{}, err
+		}
+	}
 	for i, it := range items {
-		facts, links, err := compileEvidenceBlocks(it.ID, it.Evidence)
+		if it.Claim == string(vocab.ConceptQuestion) && len(it.Evidence) > 0 {
+			return EvaluateResult{}, fmt.Errorf("item %q (question): questions do not accept evidence blocks", it.ID)
+		}
+		facts, links, err := validator.compileBlocks(it.ID, it.Evidence)
 		if err != nil {
 			return EvaluateResult{}, err
 		}
@@ -420,21 +434,62 @@ func EvaluateItemsToDefineBatch(project *EvaluateProject, items []EvaluateItem, 
 	return batch, nil
 }
 
-func compileEvidenceBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, []CandidateLink, error) {
+func hasAnyEvaluateEvidence(items []EvaluateItem) bool {
+	for _, it := range items {
+		if len(it.Evidence) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+type evidenceValidator struct {
+	predByKey   map[string]SchemaPredicate
+	knownLinks  map[string]bool
+	linkTargets map[string][]string
+}
+
+func newEvidenceValidator(schema SchemaDocument) evidenceValidator {
+	preds := make(map[string]SchemaPredicate, len(schema.Predicates))
+	for _, sp := range schema.Predicates {
+		preds[sp.Key] = sp
+	}
+	known := make(map[string]bool, len(schema.LinkKinds)+len(schema.LinkTargets))
+	for k := range schema.LinkKinds {
+		known[k] = true
+	}
+	for k := range schema.LinkTargets {
+		known[k] = true
+	}
+	return evidenceValidator{predByKey: preds, knownLinks: known, linkTargets: schema.LinkTargets}
+}
+
+func (v evidenceValidator) validateTopLevelLinks(links []CandidateLink) error {
+	for idx, l := range links {
+		from, lk, to := strings.TrimSpace(l.From), strings.TrimSpace(l.Kind), strings.TrimSpace(l.To)
+		if from == "" || lk == "" || to == "" {
+			return fmt.Errorf("links[%d]: requires non-empty from, kind, and to", idx)
+		}
+		if !v.knownLinks[lk] {
+			return fmt.Errorf("links[%d]: unknown link kind %q", idx, lk)
+		}
+		if targets := v.linkTargets[lk]; len(targets) > 0 {
+			return fmt.Errorf("links[%d] (%s -> %s): %w: top-level transfer link %q derives %s and must be placed inside a sourced evidence block", idx, from, to, vocab.ErrEvidenceSourceIncompatible, lk, strings.Join(targets, ", "))
+		}
+	}
+	return nil
+}
+
+func (v evidenceValidator) compileBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, []CandidateLink, error) {
 	if len(blocks) == 0 {
 		return nil, nil, nil
 	}
 	var facts []Evidence
 	var links []CandidateLink
 	for idx, b := range blocks {
-		kind := strings.ToLower(strings.TrimSpace(b.SourceKind))
-		if kind == "assumption" {
-			return nil, nil, fmt.Errorf("UNSUPPORTED_BUSINESS_VALUE: item %q evidence[%d] uses source_kind=assumption; cite customer_quote, owner_answer, recording, code, or test", itemID, idx)
-		}
-		switch kind {
-		case "customer_quote", "owner_answer", "recording", "code", "test":
-		default:
-			return nil, nil, fmt.Errorf("item %q evidence[%d]: invalid source_kind %q (allowed: customer_quote, owner_answer, recording, code, test)", itemID, idx, b.SourceKind)
+		srcKind, err := vocab.ParseEvidenceSource(b.SourceKind)
+		if err != nil {
+			return nil, nil, fmt.Errorf("item %q evidence[%d]: %w", itemID, idx, err)
 		}
 		src := strings.TrimSpace(b.Source)
 		quote := strings.TrimSpace(b.Quote)
@@ -444,12 +499,15 @@ func compileEvidenceBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, [
 		if len(b.Yes) == 0 && len(b.No) == 0 && len(b.Links) == 0 {
 			return nil, nil, fmt.Errorf("item %q evidence[%d]: supply at least one yes, no, or link", itemID, idx)
 		}
-		tag := fmt.Sprintf("[%s] %s: %s", kind, src, quote)
+		tag := fmt.Sprintf("[%s] %s: %s", srcKind, src, quote)
 		yesSet := map[string]bool{}
 		for _, rawP := range b.Yes {
 			p := strings.TrimSpace(rawP)
 			if p == "" {
 				return nil, nil, fmt.Errorf("item %q evidence[%d]: empty predicate in yes", itemID, idx)
+			}
+			if err := v.checkPredicate(itemID, idx, srcKind, p, "yes"); err != nil {
+				return nil, nil, err
 			}
 			yesSet[p] = true
 			facts = append(facts, Evidence{Predicate: p, Value: true, Source: tag})
@@ -462,6 +520,9 @@ func compileEvidenceBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, [
 			if yesSet[p] {
 				return nil, nil, fmt.Errorf("item %q evidence[%d]: contradictory polarity for predicate %q within one evidence block", itemID, idx, p)
 			}
+			if err := v.checkPredicate(itemID, idx, srcKind, p, "no"); err != nil {
+				return nil, nil, err
+			}
 			facts = append(facts, Evidence{Predicate: p, Value: false, Source: tag})
 		}
 		for _, l := range b.Links {
@@ -469,10 +530,29 @@ func compileEvidenceBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, [
 			if lk == "" || to == "" {
 				return nil, nil, fmt.Errorf("item %q evidence[%d]: link requires non-empty kind and to", itemID, idx)
 			}
+			if !v.knownLinks[lk] {
+				return nil, nil, fmt.Errorf("item %q evidence[%d]: unknown link kind %q", itemID, idx, lk)
+			}
+			for _, targetPred := range v.linkTargets[lk] {
+				if err := v.checkPredicate(itemID, idx, srcKind, targetPred, "link:"+lk); err != nil {
+					return nil, nil, err
+				}
+			}
 			links = append(links, CandidateLink{From: itemID, Kind: lk, To: to})
 		}
 	}
 	return facts, links, nil
+}
+
+func (v evidenceValidator) checkPredicate(itemID string, idx int, srcKind vocab.EvidenceSource, pred, polarity string) error {
+	meta, ok := v.predByKey[pred]
+	if !ok {
+		return fmt.Errorf("item %q evidence[%d]: unknown predicate %q", itemID, idx, pred)
+	}
+	if err := srcKind.AllowsPredicate(meta.Participant, meta.Space); err != nil {
+		return fmt.Errorf("item %q evidence[%d] predicate %q (%s): %w", itemID, idx, pred, polarity, err)
+	}
+	return nil
 }
 
 func parseIntent(raw string) (string, error) {

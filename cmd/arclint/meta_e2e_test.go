@@ -69,8 +69,16 @@ func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 	if !strings.Contains(confOut, "**Conflict**") || !strings.Contains(confOut, "Stakeholder A") || !strings.Contains(confOut, "Stakeholder B") {
 		t.Fatalf("expected Conflict with both stakeholder quotes from schema Conflict Encoding example:\n%s", confOut)
 	}
-	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--dry-run", "-")
-	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--apply", "-")
+	dryRaw := runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	var dryOut struct {
+		Revision string `json:"revision"`
+		Digest   string `json:"digest"`
+	}
+	if err := json.Unmarshal([]byte(dryRaw), &dryOut); err != nil || dryOut.Revision == "" || dryOut.Digest == "" {
+		t.Fatalf("expected revision and digest from schema Define Example dry-run: err=%v out=%s", err, dryRaw)
+	}
+	runMetaBin(t, dir, defineYAML, 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
 	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
 	if !strings.Contains(checkOut, "0 active finding") {
 		t.Fatalf("expected 0 active findings after executing schema Define Example:\n%s", checkOut)
@@ -84,19 +92,18 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	domainPath := filepath.Join(dir, "domain.arclint.yaml")
 	before, _ := os.ReadFile(domainPath)
 
-	// P0 #6 & P1 #1: bogus --format (trailing OR leading before `--`) fails BEFORE writing disk!
-	validOne := `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`
+	validOne := `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles book loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Lending is a model boundary., yes: [model_boundary, consistent_terms]}]}]`
 	runMetaBin(t, dir, validOne, 2, "meta", "define", "--apply", "--format", "bogus", "-")
 	runMetaBin(t, dir, validOne, 2, "--format", "bogus", "meta", "define", "--apply", "--", "-")
 	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
 		t.Fatalf("define --apply with bogus --format wrote disk!")
 	}
-	// P0 #6 & P1 #2: unknown field typo, empty batch, trailing YAML doc, empty project, and relation kind under items fail strictly.
 	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "define", "--apply", "-")
 	runMetaBin(t, dir, "{}\n", 2, "meta", "define", "--apply", "-")
 	runMetaBin(t, dir, "project: {}\n", 2, "meta", "define", "--apply", "-")
 	runMetaBin(t, dir, validOne+"\n---\nitmes: []\n", 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, `items: [{id: r1, concept: conformist, name: r1, facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}]`, 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, `items: [{id: r1, concept: conformist, name: r1, evidence: [{source_kind: developer_decision, source: Design, quote: Adopts upstream., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}]`, 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`, 2, "meta", "define", "--dry-run", "-")
 	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "classify", "-")
 	runMetaBin(t, dir, "items: [{id: x}]\n---\nitmes: []\n", 2, "meta", "classify", "-")
 	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
@@ -131,7 +138,15 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	// P1 #1: leading --format json and --no-color before meta intake <otherDir> reads <otherDir>!
 	otherDir := t.TempDir()
 	runMetaBin(t, otherDir, "", 0, "init")
-	runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--apply", "-")
+	otherDry := runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	var otherGuard struct {
+		Revision string `json:"revision"`
+		Digest   string `json:"digest"`
+	}
+	if err := json.Unmarshal([]byte(otherDry), &otherGuard); err != nil || otherGuard.Revision == "" || otherGuard.Digest == "" {
+		t.Fatalf("dry-run otherDir: err=%v out=%s", err, otherDry)
+	}
+	runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--expected-revision", otherGuard.Revision, "--digest", otherGuard.Digest, "--apply", "-")
 	intakeJSON := runMetaBin(t, dir, "", 0, "--format", "json", "meta", "intake", otherDir)
 	if !strings.Contains(intakeJSON, `"id": "lending"`) {
 		t.Fatalf("expected --format json meta intake <otherDir> to read otherDir, got:\n%s", intakeJSON)
@@ -171,7 +186,7 @@ rules:
 		t.Fatalf("write rules.arclint.yaml: %v", err)
 	}
 	for _, phrase := range []string{"Uses Cobra commands.", "Managed by CobraHandler.", "Built with Co bra."} {
-		bad := `items: [{id: lending, concept: bounded_context, name: lending, definition: "` + phrase + `", facts: {model_boundary: true, setting: true, consistent_terms: true}}]`
+		bad := `items: [{id: lending, concept: bounded_context, name: lending, definition: "` + phrase + `", evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Lending is a model boundary., yes: [model_boundary, consistent_terms]}]}]`
 		out := runMetaBin(t, dir, bad, 1, "meta", "define", "--apply", "-")
 		if !strings.Contains(strings.ToLower(out), "cobra") {
 			t.Fatalf("expected adapter-vocab violation for %q, got:\n%s", phrase, out)
@@ -258,19 +273,19 @@ links:
 	beforeDisk, _ := os.ReadFile(domainPath)
 	for name, badYAML := range map[string]string{
 		"app-and-open": `items:
-  - {id: CheckoutCoordinator, concept: application_service, context: lending, definition: Coordinates workflow., facts: {use_case_flow: true, delegation: true, business_decision: false}}
-  - {id: UnverifiedVO, concept: value_object, context: lending, definition: Missing evidence., facts: {immutable: true}}`,
+  - {id: CheckoutCoordinator, concept: application_service, context: lending, definition: Coordinates workflow., evidence: [{source_kind: owner_answer, source: Owner, quote: No business decision., no: [business_decision]}, {source_kind: developer_decision, source: Design, quote: Orchestrates use case., yes: [use_case_flow, delegation]}]}
+  - {id: UnverifiedVO, concept: value_object, context: lending, definition: Missing evidence., evidence: [{source_kind: developer_decision, source: Design, quote: Replaced on change., yes: [immutable]}]}`,
 		"unverified-relation": `relations: [{from: catalog, to: lending, kind: conformist, description: Unverified.}]`,
 		"unverified-repo": `items:
-  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
-  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Checkout., repository: FakeRepo, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}`,
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Model boundary., yes: [model_boundary, consistent_terms]}]}
+  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Checkout., repository: FakeRepo, evidence: [{source_kind: owner_answer, source: Owner, quote: Block conflicts immediately., yes: [immediate_exclusivity_required, invariant_boundary]}, {source_kind: developer_decision, source: Design, quote: Single transactional root., yes: [cluster, one_root, atomic_change, temporary_reference, enforcement]}]}`,
 		"root-without-aggregate": `items:
-  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
-  - {id: Loan, concept: aggregate_root, context: lending, name: Loan, definition: Checkout., facts: {identity: true, continuity: true, root_entity: true}}`,
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Model boundary., yes: [model_boundary, consistent_terms]}]}
+  - {id: Loan, concept: aggregate_root, context: lending, name: Loan, definition: Checkout., evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked individually., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root entity., yes: [root_entity]}]}`,
 		"root-unverified-repo-on-new-aggregate": `items:
-  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
-  - {id: LoanAgg, concept: aggregate, context: lending, name: Loan, definition: Checkout., identity: LoanID, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}
-  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, facts: {identity: true, continuity: true, root_entity: true}}`,
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Model boundary., yes: [model_boundary, consistent_terms]}]}
+  - {id: LoanAgg, concept: aggregate, context: lending, name: Loan, definition: Checkout., identity: LoanID, evidence: [{source_kind: owner_answer, source: Owner, quote: Block conflicts immediately., yes: [immediate_exclusivity_required, invariant_boundary]}, {source_kind: developer_decision, source: Design, quote: Single transactional root., yes: [cluster, one_root, atomic_change, temporary_reference, enforcement]}]}
+  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked individually., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root entity., yes: [root_entity]}]}`,
 	} {
 		runMetaBin(t, dir, badYAML, 1, "meta", "define", "--apply", "-")
 		if after, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, after) {
@@ -278,25 +293,24 @@ links:
 		}
 	}
 
-	// Valid Supported batch with real relation facts AND independent repository/factory items.
 	goodDefine := `
 project: {name: library, description: Community lending and catalog management.}
 items:
-  - {id: catalog, concept: bounded_context, name: catalog, definition: Bibliographic records and holdings., facts: {model_boundary: true, setting: true, consistent_terms: true}}
-  - {id: lending, concept: bounded_context, name: lending, definition: "Member loans, renewals, and fines.", facts: {model_boundary: true, setting: true, consistent_terms: true}}
-  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Active checkout of one copy., identity: LoanID, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}
-  - {id: LoanRepository, concept: repository, context: lending, owner: Loan, name: LoanRepository, facts: {root_access: true, collection: true, storage_hidden: true}}
-  - {id: LoanFactory, concept: factory, context: lending, owner: Loan, name: LoanFactory, facts: {creation_encapsulated: true, valid_creation: true}}
-  - {id: CallNumber, concept: value_object, context: lending, name: CallNumber, definition: Shelf locator assigned by classification., facts: {value_equality: true, characteristic: true, immutable: true, identity: false}}
-  - {id: one-active-loan, concept: invariant, context: lending, owner: Loan, name: one-active-loan, statement: One copy has at most one active loan., facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true, explicit_guarantee: true, operation_guarantee: false}}
-  - {id: renew-extends-due-date, concept: assertion, context: lending, owner: Loan, name: renew-extends-due-date, on: Renew, statement: Renewing extends the due date by fourteen days., facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}
-  - {id: LoanReturned, concept: domain_event, context: lending, name: LoanReturned, definition: A borrowed copy was returned to stock., raised_by: Loan, facts: {happened: true, expert_interest: true}}
-  - {id: FineCalculator, concept: domain_service, context: lending, name: FineCalculator, definition: Computes overdue fines from policy schedules., facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}}
-  - {id: zero-fine-on-time, concept: assertion, context: lending, owner: FineCalculator, name: zero-fine-on-time, on: CalculateFine, statement: Returned copies on or before their due date incur zero fine., facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}
-  - {id: OverdueLoanPolicy, concept: specification, context: lending, name: OverdueLoanPolicy, definition: Identifies active loans past their due date., facts: {predicate: true, separate_criterion: true}}
+  - {id: catalog, concept: bounded_context, name: catalog, definition: Bibliographic records and holdings., evidence: [{source_kind: owner_answer, source: Owner, quote: Catalog manages bibliographic titles., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Catalog model boundary., yes: [model_boundary, consistent_terms]}]}
+  - {id: lending, concept: bounded_context, name: lending, definition: "Member loans, renewals, and fines.", evidence: [{source_kind: owner_answer, source: Owner, quote: Lending manages loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Lending model boundary., yes: [model_boundary, consistent_terms]}]}
+  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Active checkout of one copy., identity: LoanID, evidence: [{source_kind: owner_answer, source: Owner, quote: Block conflicts immediately., yes: [immediate_exclusivity_required, invariant_boundary]}, {source_kind: developer_decision, source: Design, quote: Single transactional root., yes: [cluster, one_root, atomic_change, temporary_reference, enforcement]}]}
+  - {id: LoanRepository, concept: repository, context: lending, owner: Loan, name: LoanRepository, evidence: [{source_kind: developer_decision, source: Design, quote: Collection-style store., yes: [root_access, collection, storage_hidden]}]}
+  - {id: LoanFactory, concept: factory, context: lending, owner: Loan, name: LoanFactory, evidence: [{source_kind: developer_decision, source: Design, quote: Encapsulates valid Loan creation., yes: [creation_encapsulated, valid_creation]}]}
+  - {id: CallNumber, concept: value_object, context: lending, name: CallNumber, definition: Shelf locator assigned by classification., evidence: [{source_kind: owner_answer, source: Owner, quote: Equal by code text., yes: [value_equality, characteristic], no: [identity]}, {source_kind: developer_decision, source: Design, quote: Immutable value., yes: [immutable]}]}
+  - {id: one-active-loan, concept: invariant, context: lending, owner: Loan, name: one-active-loan, statement: One copy has at most one active loan., evidence: [{source_kind: owner_answer, source: Owner, quote: Never two active loans., yes: [expert_rule, observable, immediate_exclusivity_required]}]}
+  - {id: renew-extends-due-date, concept: assertion, context: lending, owner: Loan, name: renew-extends-due-date, on: Renew, statement: Renewing extends the due date by fourteen days., evidence: [{source_kind: owner_answer, source: Owner, quote: Applies to Renew., no: [observable]}, {source_kind: developer_decision, source: Design, quote: Explicit guarantee on Renew., yes: [explicit_guarantee, operation_guarantee]}]}
+  - {id: LoanReturned, concept: domain_event, context: lending, name: LoanReturned, definition: A borrowed copy was returned to stock., raised_by: Loan, evidence: [{source_kind: owner_answer, source: Owner, quote: Staff care when returned., yes: [happened, expert_interest]}]}
+  - {id: FineCalculator, concept: domain_service, context: lending, name: FineCalculator, definition: Computes overdue fines from policy schedules., evidence: [{source_kind: owner_answer, source: Owner, quote: Decides overdue fines., yes: [business_decision]}, {source_kind: developer_decision, source: Design, quote: Standalone service., yes: [standalone], no: [natural_owner, use_case_flow]}]}
+  - {id: zero-fine-on-time, concept: assertion, context: lending, owner: FineCalculator, name: zero-fine-on-time, on: CalculateFine, statement: Returned copies on or before their due date incur zero fine., evidence: [{source_kind: owner_answer, source: Owner, quote: Applies to CalculateFine., no: [observable]}, {source_kind: developer_decision, source: Design, quote: Explicit operation guarantee., yes: [explicit_guarantee, operation_guarantee]}]}
+  - {id: OverdueLoanPolicy, concept: specification, context: lending, name: OverdueLoanPolicy, definition: Identifies active loans past their due date., evidence: [{source_kind: owner_answer, source: Owner, quote: Matches overdue loans., yes: [predicate]}, {source_kind: developer_decision, source: Design, quote: Separate criterion., yes: [separate_criterion]}]}
   - {id: grace-period-days, concept: question, context: lending, name: grace-period-days, text: "Does a three-day grace period apply before fines accrue?"}
 relations:
-  - {from: catalog, to: lending, kind: conformist, description: Lending consumes catalog titles as published., facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}
+  - {from: catalog, to: lending, kind: conformist, description: Lending consumes catalog titles as published., evidence: [{source_kind: developer_decision, source: Design, quote: Adopts catalog titles without translation., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}
 `
 	runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--dry-run", "-")
 	if afterDry, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterDry) {
@@ -331,18 +345,16 @@ relations:
 	if strings.ContainsRune(string(saved), '\u2014') || !strings.Contains(string(saved), "LoanRepository") || !strings.Contains(string(saved), "LoanFactory") {
 		t.Fatalf("unexpected saved domain file:\n%s", string(saved))
 	}
-	// P0 #1: Supported aggregate_root trying to overwrite repository/factory on an EXISTING aggregate must be refused without touching disk!
 	rootBypassExisting := `items:
-  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, facts: {identity: true, continuity: true, root_entity: true}}`
+  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked individually., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root entity., yes: [root_entity]}]}`
 	runMetaBin(t, dir, rootBypassExisting, 1, "meta", "define", "--apply", "-")
 	if afterRootBypass, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterRootBypass) {
 		t.Fatalf("aggregate_root unverified repo/factory on existing aggregate wrote disk!")
 	}
-	// Whitespace-only repository/factory values (repo-only, factory-only, and combined) must fail without modifying disk.
 	for name, blankYAML := range map[string]string{
-		"whitespace-repo":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
-		"whitespace-factory": `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, factory: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
-		"whitespace-both":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", factory: " ", facts: {identity: true, continuity: true, root_entity: true}}]`,
+		"whitespace-repo":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root., yes: [root_entity]}]}]`,
+		"whitespace-factory": `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, factory: " ", evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root., yes: [root_entity]}]}]`,
+		"whitespace-both":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", factory: " ", evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root., yes: [root_entity]}]}]`,
 	} {
 		runMetaBin(t, dir, blankYAML, 2, "meta", "define", "--apply", "-")
 		if afterBlank, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterBlank) {
@@ -409,7 +421,10 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
       "name": "lending",
       "claim": "bounded_context",
       "definition": "Member loans and shelf locators.",
-      "evidence": [{"source_kind": "owner_answer", "source": "Owner", "quote": "Lending has its own model boundary and terms.", "yes": ["model_boundary", "setting", "consistent_terms"]}]
+      "evidence": [
+        {"source_kind": "owner_answer", "source": "Owner", "quote": "Lending is the operational setting for member loans.", "yes": ["setting"]},
+        {"source_kind": "developer_decision", "source": "design", "quote": "Lending forms its own model boundary with consistent terms.", "yes": ["model_boundary", "consistent_terms"]}
+      ]
     },
     {
       "id": "lending/CallNumber",
@@ -417,7 +432,10 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
       "name": "CallNumber",
       "claim": "value_object",
       "definition": "Shelf locator code.",
-      "evidence": [{"source_kind": "owner_answer", "source": "Owner", "quote": "Two call numbers with the same code are identical.", "yes": ["value_equality", "characteristic", "immutable"], "no": ["identity"]}]
+      "evidence": [
+        {"source_kind": "owner_answer", "source": "Owner", "quote": "Two call numbers with the same code are identical.", "yes": ["value_equality", "characteristic"], "no": ["identity"]},
+        {"source_kind": "developer_decision", "source": "design", "quote": "CallNumber values are replaced rather than mutated.", "yes": ["immutable"]}
+      ]
     }
   ]
 }`
@@ -534,11 +552,17 @@ func TestAgentsMCPStdioWorkbench(t *testing.T) {
 				"items": []map[string]any{
 					{
 						"id": "lending", "name": "lending", "claim": "bounded_context", "definition": "Member loans and holdings.",
-						"evidence": []map[string]any{{"source_kind": "owner_answer", "source": "Owner", "quote": "Lending is its own model boundary.", "yes": []string{"model_boundary", "setting", "consistent_terms"}}},
+						"evidence": []map[string]any{
+							{"source_kind": "owner_answer", "source": "Owner", "quote": "Lending is the operational setting for loans.", "yes": []string{"setting"}},
+							{"source_kind": "developer_decision", "source": "design", "quote": "Lending is its own model boundary.", "yes": []string{"model_boundary", "consistent_terms"}},
+						},
 					},
 					{
 						"id": "lending/CallNumber", "context": "lending", "name": "CallNumber", "claim": "value_object", "definition": "Shelf locator code.",
-						"evidence": []map[string]any{{"source_kind": "owner_answer", "source": "Owner", "quote": "Equal by code value.", "yes": []string{"value_equality", "characteristic", "immutable"}, "no": []string{"identity"}}},
+						"evidence": []map[string]any{
+							{"source_kind": "owner_answer", "source": "Owner", "quote": "Equal by code value.", "yes": []string{"value_equality", "characteristic"}, "no": []string{"identity"}},
+							{"source_kind": "developer_decision", "source": "design", "quote": "Replaced rather than mutated.", "yes": []string{"immutable"}},
+						},
 					},
 				},
 			},
@@ -587,6 +611,152 @@ func TestAgentsMCPStdioWorkbench(t *testing.T) {
 	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
 	if !strings.Contains(checkOut, "0 active finding") {
 		t.Fatalf("expected 0 active findings after MCP domain_define:\n%s", checkOut)
+	}
+}
+
+func TestEvidenceSourceCompatibilityMCPAndCLIParity(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+	domainPath := filepath.Join(dir, "domain.arclint.yaml")
+	beforeDisk, _ := os.ReadFile(domainPath)
+
+	badPayload := `{
+  "items": [{
+    "id": "lending/Loan",
+    "context": "lending",
+    "name": "Loan",
+    "claim": "aggregate",
+    "definition": "Active checkout.",
+    "identity": "LoanID",
+    "evidence": [{
+      "source_kind": "owner_answer",
+      "source": "Owner",
+      "quote": "Every loan has its own id.",
+      "yes": ["one_root"]
+    }]
+  }]
+}`
+	cliEvalErr := runMetaBin(t, dir, badPayload, 2, "meta", "evaluate", "--format", "json", "-")
+	if !strings.Contains(cliEvalErr, "EVIDENCE_SOURCE_MISMATCH") || !strings.Contains(cliEvalErr, "one_root") {
+		t.Fatalf("expected CLI meta evaluate EVIDENCE_SOURCE_MISMATCH, got:\n%s", cliEvalErr)
+	}
+	cliDefErr := runMetaBin(t, dir, badPayload, 2, "meta", "define", "--apply", "--format", "json", "-")
+	if !strings.Contains(cliDefErr, "EVIDENCE_SOURCE_MISMATCH") || !strings.Contains(cliDefErr, "one_root") {
+		t.Fatalf("expected CLI meta define EVIDENCE_SOURCE_MISMATCH, got:\n%s", cliDefErr)
+	}
+	if afterCLI, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterCLI) {
+		t.Fatalf("rejected CLI meta define mutated disk")
+	}
+
+	cmd := exec.Command(binPath, "agents", "mcp", dir)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("stdin pipe: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start mcp: %v", err)
+	}
+	reader := bufio.NewReader(stdout)
+	send := func(v any) {
+		t.Helper()
+		raw, _ := json.Marshal(v)
+		_, _ = io.WriteString(stdin, string(raw)+"\n")
+	}
+	recv := func() map[string]any {
+		t.Helper()
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read mcp: %v (stderr=%s)", err, stderr.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(line), &out); err != nil {
+			t.Fatalf("unmarshal mcp: %v", err)
+		}
+		return out
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "parity", "version": "1.0"},
+		},
+	})
+	_ = recv()
+	send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{
+			"name": "domain_evaluate",
+			"arguments": map[string]any{
+				"items": []map[string]any{{
+					"id": "lending/Loan", "context": "lending", "name": "Loan", "claim": "aggregate",
+					"evidence": []map[string]any{{
+						"source_kind": "owner_answer", "source": "Owner", "quote": "Every loan has its own id.",
+						"no": []string{"one_root"},
+					}},
+				}},
+			},
+		},
+	})
+	badEvalMsg := recv()
+	badEvalRes := badEvalMsg["result"].(map[string]any)
+	badEvalText := extractMCPToolText(t, badEvalMsg)
+	if isErr, _ := badEvalRes["isError"].(bool); !isErr || !strings.Contains(badEvalText, "EVIDENCE_SOURCE_MISMATCH") {
+		t.Fatalf("expected MCP domain_evaluate EVIDENCE_SOURCE_MISMATCH, got res=%v text=%s", badEvalRes, badEvalText)
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "domain_discover", "arguments": map[string]any{"terms": []string{"Loan"}}},
+	})
+	discText := extractMCPToolText(t, recv())
+	var disc struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(discText), &disc); err != nil || disc.Revision == "" {
+		t.Fatalf("discover revision: %s", discText)
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{
+			"name": "domain_define",
+			"arguments": map[string]any{
+				"expected_revision": disc.Revision,
+				"digest":            "sha256:placeholder",
+				"items": []map[string]any{{
+					"id": "lending/Loan", "context": "lending", "name": "Loan", "claim": "aggregate",
+					"evidence": []map[string]any{{
+						"source_kind": "owner_answer", "source": "Owner", "quote": "Loan is root.",
+						"yes": []string{"one_root"},
+					}},
+				}},
+			},
+		},
+	})
+	badDefMsg := recv()
+	badDefRes := badDefMsg["result"].(map[string]any)
+	badDefText := extractMCPToolText(t, badDefMsg)
+	if isErr, _ := badDefRes["isError"].(bool); !isErr || !strings.Contains(badDefText, "EVIDENCE_SOURCE_MISMATCH") {
+		t.Fatalf("expected MCP domain_define EVIDENCE_SOURCE_MISMATCH, got res=%v text=%s", badDefRes, badDefText)
+	}
+	if afterMCP, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterMCP) {
+		t.Fatalf("rejected MCP domain_define mutated disk")
+	}
+
+	_ = stdin.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("agents mcp wait: %v (stderr=%s)", err, stderr.String())
 	}
 }
 

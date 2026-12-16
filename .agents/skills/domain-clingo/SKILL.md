@@ -24,33 +24,40 @@ Use the **Hands + Playbook** boundary:
 
 ### Evidence, Claims, and Error Recovery
 
+- `claim` is a hypothesis to test; `evidence[].yes` and `evidence[].no` are asserted facts backed by exact quotes. Omit unsupported predicates rather than guessing, and omit `evidence` on `claim: "question"` items.
 - Place sourced `evidence` blocks before `claim` on each item: `{source_kind, source, quote, yes[], no[], links[{kind, to}]}`. Put bare predicate names from `predicates` into `yes[]` or `no[]` (for example `"yes": ["identity"]`, never `"identity=yes"`).
-- Allowed `source_kind` values: `customer_quote`, `owner_answer`, `recording`, `code`, `test`. Never submit `assumption` or fabricated quotes; omit unknown predicates.
+- Separate evidence by provenance (`source_kind`):
+  - `owner_answer`, `customer_quote`: business/problem-space facts stated directly by the owner or stakeholder.
+  - `developer_decision`: pre-code solution-space design choices (`one_root`, `cluster`, `atomic_change`, `standalone`, `natural_owner`, `explicit_guarantee`, `operation_guarantee`, `model_boundary`, etc.).
+  - `code`, `test`, `recording`: existing codebase files, tests, or recorded domain entries.
+  - Never submit `assumption`, never relabel an owner answer as `developer_decision` or `code`, and never fabricate quotes, code, or tests.
 - Set concept-specific recording fields whenever observed: `identity` (on `aggregate`/`entity`), `owner` (on `entity`/`invariant`/`assertion`), `on` (operation name on `assertion`), `raised_by` (raising concept on `domain_event`), `statement` and `verified_by` (on `invariant`/`assertion`), and `text` (on `question`).
 - Use canonical DDD claims directly (`bounded_context`, `aggregate`, `aggregate_root`, `entity`, `value_object`, `invariant`, `assertion`, `specification`, `domain_event`, `domain_service`, `application_service`, `repository`, `factory`, `context_relation`, or concrete relation kinds; `relation` resolves to `context_relation`).
-- Use `links` (`governs_boundary`, `exclusivity_for`, `root_candidate_of`, `homonym_splits`) for cross-candidate evidence. Link only cross-object cluster invariants with `governs_boundary`.
+- Use `links` (`governs_boundary`, `exclusivity_for`, `root_candidate_of`, `homonym_splits`) for cross-candidate evidence inside blocks whose `source_kind` matches the transferred predicate's authority.
 - For pure UI or infrastructure changes with no business-rule change, call `domain_evaluate` with `intent: "presentation"` or `intent: "technical"` to short-circuit cleanly with `required_changes: []`.
-- Status recovery:
+- Error and status recovery:
+  - `EVIDENCE_SOURCE_MISMATCH`: fix provenance honestly by separating business quotes (`owner_answer`/`customer_quote`) from solution-space design choices (`developer_decision`) or existing `code`/`test` citations, or remove unsupported predicates and ask the right participant; never relabel a quote to bypass validation.
   - `stale_revision`: reload live `revision` with `domain_discover` and re-run `domain_evaluate`.
   - `review_changed`: re-run `domain_evaluate` on the updated items to obtain a fresh `define_request` and `digest`.
-  - `needs_details`: fill missing recording fields listed under `impact.errors` (such as `definition`, `statement`, `identity`, `owner`, or `on`) and re-run `domain_evaluate`.
-  - `deferred` or empty owner `questions`: business evidence is proven; resolve remaining developer/solution-space predicates (`cluster`, `single_root`, transactional boundary) from `source_kind: "code"` / contract evidence without asking technical questions to the owner, or hand off to developers.
+  - `needs_details`: fill missing recording fields listed under `impact.errors` (`definition`, `statement`, `identity`, `owner`, `on`) and re-run `domain_evaluate`.
+  - `deferred`: business evidence is proven; supply genuine `developer_decision` or `code` evidence for remaining solution-space predicates (`cluster`, `atomic_change`, `one_root`), or report the unresolved technical choice honestly without asking the owner. Empty `questions` under `audience: "owner"` only means no `domain_expert` questions remain; inspect item verdicts and unresolved predicates (including `team` or `developer` predicates) rather than assuming business evidence is complete, and honor explicitly undecided answers with `claim: "question"`.
 
 ## Workflow
 
 1. **Orient to the repository.**
    - Run `arclint context . --format json` to inspect active zones, architectural contracts, and the domain recording path. If `rules.arclint.yaml` is missing, offer `arclint init`.
-   - Call `domain_discover` with candidate terms and tentative canonical claims. Capture `revision`, inspect existing `matches`, `open_questions`, and cross-context `homonyms`, and read the scoped `predicates`.
+   - Call `domain_discover` with candidate terms and tentative canonical claims. Capture `revision`, inspect existing `matches`, `open_questions`, and cross-context `homonyms`, and read the scoped `predicates` (`participant` and `space`).
+   - Sequencing: when the prompt lacks enough sourced facts to form initial predicates, `domain_discover` alone is sufficient before asking the first round of plain-language owner questions. Call `domain_evaluate` first whenever the prompt or repo already supplies sourced quotes/code to test, conflicts to surface, or a pure `presentation`/`technical` short-circuit.
 
 2. **Evaluate observed evidence and interview the owner in plain business language.**
-   - Call `domain_evaluate` with `expected_revision`, `audience: "owner"`, and only directly observed evidence from the prompt, codebase, or recorded domain.
-   - Paraphrase unresolved `domain_expert` / `problem_space` prompts from grouped `questions` into plain business English with zero DDD or engineering jargon (avoid words like "aggregate", "entity", "value object", "invariant", "repository", or "atomic transaction" when questioning a non-technical owner).
-   - Also ask any necessary business-behavior edge cases beyond classification predicates (such as state-transition conflicts or boundary limits) in the same concise numbered round. Never ask what the input already answers, and never ask `developer` / `solution_space` questions to a business owner.
+   - Call `domain_evaluate` with `expected_revision`, `audience: "owner"`, and only directly observed evidence.
+   - Paraphrase unresolved `domain_expert` / `problem_space` prompts from grouped `questions` into plain business English with zero DDD or engineering jargon. Throughout every owner-visible message (interviews, approval summaries, and final completion summaries), avoid DDD and engineering terminology ("aggregate", "entity", "value object", "invariant", "assertion", "domain event", "domain service", "repository", "bounded context", "single root", "atomic transaction", or lock/mutex internals) and never append a developer/technical section inside an owner-facing reply.
+   - Ask any necessary business-behavior edge cases in the same concise numbered round. Never ask what the input already answers, and never ask `developer` / `solution_space` questions to a business owner.
    - Surface every `conflict` with both stakeholder quotes verbatim, and surface every `classification_disagreement` or cross-context homonym explicitly before deciding.
-   - Re-evaluate after each owner reply by adding `source_kind: "owner_answer"` blocks quoting their exact answer. Record confirmed tracked concepts (including their identity invariant when an aggregate has no other confirmed rule yet) while recording undecided secondary rules as `claim: "question"` (lowercase kebab-case `name` + `text`) rather than blocking confirmed concepts or forcing unsupported rules.
+   - Re-evaluate after each owner reply by adding `source_kind: "owner_answer"` blocks quoting their exact words (only predicates genuinely entailed by the quote). Keep developer design choices in separate `developer_decision` or `code` blocks. Record confirmed tracked concepts (including their identity invariant when an aggregate has no other confirmed rule yet) while recording undecided business rules as `claim: "question"` (lowercase kebab-case `name` + `text`) rather than guessing.
 
 3. **Separate owner business approval from technical classification and commit atomically.**
-   - Once `domain_evaluate` returns `status: "ready_to_define"`, present the plain-English business meanings, rules, open questions, and `impact.diff` (`created`, `updated`, `affected_refs`) to the owner for business approval.
+   - Once `domain_evaluate` returns `status: "ready_to_define"`, present a plain-English owner approval summary (business meanings, business rules, open questions, and what changes) free of DDD jargon; keep tactical classifications, `impact.diff` details, and developer choices strictly in code, tests, or separate developer-only channels.
    - Include planned verifying test targets in `verified_by` (`path/to/file_test.go:TestName`) on invariants and assertions when known, or run a clean second `domain_discover -> domain_evaluate -> domain_define` pass immediately after writing tests to attach `verified_by`.
    - After owner approval, call `domain_define` with the exact unmodified `define_request` (`expected_revision`, `digest`, `items`). Never hand-edit `domain.arclint.yaml`.
    - Leave non-domain concepts (`application_service`, `command`, `query`, `use_case`, unresolved `business_rule`) unrecorded. Keep definitions and statements concise, within word limits, free of adapter or vendor names, and free of em dashes.
@@ -62,4 +69,4 @@ Use the **Hands + Playbook** boundary:
 
 5. **Verify contracts and report honestly.**
    - Run `arclint check .` and confirm `0 active finding(s)` with complete contract coverage (`contracts:`), and run the full test suite (`go test -race ./...` or project equivalent).
-   - Report separately: domain entries recorded, behavior verified by tests, architectural checks passed, and any remaining open questions or unverified gaps.
+   - Keep owner-facing completion reports in plain business language (what behaviors now work, what rules are checked by automated tests, and what business questions remain open); save technical diagnostics (recorded concept kinds, structural check disclaimers, and code-level gaps) for developer reports or code artifacts.

@@ -48,10 +48,10 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 67 value objects, 95 invariants.
+7 contexts, 1 aggregates, 68 value objects, 96 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
-- **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification
+- **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification, EvidenceSource
 - **rule**: aggregates Rule; value objects RuleID, ZoneName, Rationale, Constraint, Scope, Severity, Language, PatternReference, Expansion, ExpansionSource, TermCase, CaseSpec, DomainFile, Assurance, RuleTest, TimeLimit, Project, Fact, Enforcement, Glob, Subject, Zone, Pattern, Disablement, Exclusion, Suppression, UnknownImportPolicy; services RulesetCheck
 - **adoption**: value objects Binding, Override, Installation
 - **conformance**: value objects ContractCoverage, DependencyImport, Facts, Violation, ExtensionFailure, NearLimit, TermUse, UndeterminedUse, Outcome, Evaluation, Assessment, Diagnostic, Observations, Carrier, LanguageFacts

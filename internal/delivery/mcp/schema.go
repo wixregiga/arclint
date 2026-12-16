@@ -42,7 +42,7 @@ var (
       "additionalProperties": false,
       "required": ["source_kind", "source", "quote"],
       "properties": {
-        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "recording", "code", "test"]},
+        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "developer_decision", "recording", "code", "test"]},
         "source": {"type": "string"},
         "quote": {"type": "string"},
         "yes": {"type": "array", "items": {"type": "string"}},
@@ -115,7 +115,7 @@ var (
       "additionalProperties": false,
       "required": ["source_kind", "source", "quote"],
       "properties": {
-        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "recording", "code", "test"]},
+        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "developer_decision", "recording", "code", "test"]},
         "source": {"type": "string"},
         "quote": {"type": "string"},
         "yes": {"type": "array", "items": {"type": "string"}},

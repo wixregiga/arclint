@@ -158,6 +158,7 @@ type (
 		Concepts       []string            `json:"concepts"`
 		ConceptsDetail []ConceptSpec       `json:"concepts_detail,omitempty"`
 		LinkKinds      map[string][]string `json:"link_kinds,omitempty"`
+		LinkTargets    map[string][]string `json:"link_targets,omitempty"`
 		Predicates     []SchemaPredicate   `json:"predicates"`
 	}
 	// ClassifyDomain coordinates black-box classification over ConceptClassifier.

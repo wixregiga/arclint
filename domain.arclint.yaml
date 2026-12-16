@@ -204,6 +204,20 @@ contexts:
             verified_by:
               - internal/domain/vocab/classification_test.go:TestClassificationAuthorizesSupportedRecordableConcepts
               - internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts
+      EvidenceSource:
+        definition: >-
+          Provenance kind of a sourced evidence passage (customer quote, owner
+          answer, recording, code, test, or developer decision) governing which
+          metamodel participant and space predicates it may assert.
+        invariants:
+          source-matches-participant-space:
+            statement: >-
+              Owner and customer evidence assert only problem-space predicates,
+              developer decisions assert only solution-space predicates, and
+              assumptions are always refused.
+            verified_by:
+              - internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceCompatibilityMatrix
+              - internal/domain/vocab/evidence_source_test.go:TestParseEvidenceSourceRejectsAssumptionAndUnknown
   rule:
     definition: >-
       The rule bounded context: the Rule aggregate's home, holding everything a

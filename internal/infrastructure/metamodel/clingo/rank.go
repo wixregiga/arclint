@@ -215,6 +215,7 @@ func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocumen
 	}
 	if !scoped {
 		doc.LinkKinds = m.linkKindDocs()
+		doc.LinkTargets = m.linkTargetPredicates()
 	}
 	return doc, nil
 }
@@ -248,6 +249,16 @@ func audienceAllows(audience, participant string) bool {
 	default:
 		return false
 	}
+}
+
+func (m *metamodel) linkTargetPredicates() map[string][]string {
+	out := map[string][]string{}
+	for _, tr := range m.transfers {
+		if !slices.Contains(out[tr.kind], tr.targetPred) {
+			out[tr.kind] = append(out[tr.kind], tr.targetPred)
+		}
+	}
+	return out
 }
 
 func (m *metamodel) linkKindDocs() map[string][]string {

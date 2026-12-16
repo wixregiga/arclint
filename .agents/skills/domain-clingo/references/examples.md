@@ -23,6 +23,8 @@ arclint meta discover --terms Loan,CallNumber --claims entity,invariant --contex
 
 ## 2. Evaluate Sourced Claims and Preview Impact
 
+Prerequisite: the target bounded context (`lending`) already exists in `domain.arclint.yaml` (or is included as a `bounded_context` item in the same batch), and `expected_revision` comes from `domain_discover`.
+
 MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --format json`):
 
 ```json
@@ -30,6 +32,28 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
   "expected_revision": "sha256:<revision-from-discover>",
   "audience": "owner",
   "items": [
+    {
+      "id": "lending/Loan",
+      "context": "lending",
+      "name": "Loan",
+      "evidence": [
+        {
+          "source_kind": "owner_answer",
+          "source": "Operations Owner",
+          "quote": "A loan tracks its checked-out copies together and conflicting checkouts must be blocked immediately.",
+          "yes": ["invariant_boundary", "immediate_exclusivity_required"]
+        },
+        {
+          "source_kind": "developer_decision",
+          "source": "Domain design",
+          "quote": "Loan is the sole root enforcing checkout consistency in one transaction.",
+          "yes": ["cluster", "atomic_change", "one_root"]
+        }
+      ],
+      "claim": "aggregate",
+      "definition": "Active checkout of one or more copies to a member.",
+      "identity": "LoanID"
+    },
     {
       "id": "lending/LoanItem",
       "context": "lending",
@@ -72,8 +96,14 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
         {
           "source_kind": "owner_answer",
           "source": "Operations Owner",
-          "quote": "Computing overdue fines combines loan history and member tier rules; no single record owns it.",
-          "yes": ["standalone", "business_decision"],
+          "quote": "Computing overdue fines decides the fee from loan duration and member tier rules.",
+          "yes": ["business_decision"]
+        },
+        {
+          "source_kind": "developer_decision",
+          "source": "Domain design",
+          "quote": "Standalone calculation spanning Loan and Member; neither object owns it and it does not orchestrate a use case.",
+          "yes": ["standalone"],
           "no": ["natural_owner", "use_case_flow"]
         }
       ],
@@ -89,9 +119,14 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
         {
           "source_kind": "owner_answer",
           "source": "Operations Owner",
-          "quote": "CalculateFine guarantees on-time returns incur zero fine.",
-          "yes": ["explicit_guarantee", "operation_guarantee"],
+          "quote": "On-time returns incur zero fine when CalculateFine runs, rather than being a stored state constraint.",
           "no": ["observable"]
+        },
+        {
+          "source_kind": "developer_decision",
+          "source": "Domain design",
+          "quote": "CalculateFine states an explicit post-condition guarantee on the service operation.",
+          "yes": ["explicit_guarantee", "operation_guarantee"]
         }
       ],
       "claim": "assertion",
@@ -128,7 +163,48 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
 
 When `status` is `"ready_to_define"`, inspect `impact.diff` (`created`, `updated`, `removed`, `changes`) and `impact.affected_refs`, obtain owner approval, then pass `define_request` unmodified to `domain_define` (or `arclint meta define - --apply --format json`).
 
-## 3. Pure Presentation or Technical Short-Circuit
+## 3. Deferred Technical Boundary and Transfer Links
+
+When business evidence proves immediate exclusivity but developer boundary/root choices remain open, `domain_evaluate` returns `status: "deferred"` without guessing:
+
+```json
+{
+  "expected_revision": "sha256:<revision-from-discover>",
+  "audience": "owner",
+  "items": [
+    {
+      "id": "lending/one-active-loan",
+      "context": "lending",
+      "owner": "Loan",
+      "name": "one-active-loan",
+      "evidence": [
+        {
+          "source_kind": "owner_answer",
+          "source": "Operations Owner",
+          "quote": "Conflicting checkouts on one copy must be blocked immediately.",
+          "yes": ["expert_rule", "observable", "immediate_exclusivity_required"],
+          "links": [
+            {"kind": "governs_boundary", "to": "lending/Loan"},
+            {"kind": "exclusivity_for", "to": "lending/Loan"}
+          ]
+        }
+      ],
+      "claim": "invariant",
+      "statement": "A copy has at most one active Loan at any time."
+    },
+    {
+      "id": "lending/Loan",
+      "context": "lending",
+      "name": "Loan",
+      "claim": "aggregate",
+      "definition": "Active checkout of copies to a member.",
+      "identity": "LoanID"
+    }
+  ]
+}
+```
+
+## 4. Pure Presentation or Technical Short-Circuit
 
 ```json
 {

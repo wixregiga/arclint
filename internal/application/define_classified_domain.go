@@ -97,6 +97,13 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		return DefineResult{}, fmt.Errorf("define classified domain: project requires name or description")
 	}
 	for _, it := range batch.Items {
+		if len(it.Facts) > 0 || len(it.Cues) > 0 {
+			label := strings.TrimSpace(it.ID)
+			if label == "" {
+				label = strings.TrimSpace(it.Req.Name)
+			}
+			return DefineResult{}, fmt.Errorf("define classified domain: item %q uses raw facts/cues; supply sourced evidence blocks instead (raw facts/cues are accepted only by meta classify)", label)
+		}
 		if c := strings.TrimSpace(it.Req.Concept); c != "" {
 			if _, err := vocab.ParseRelationKind(c); err == nil {
 				label := strings.TrimSpace(it.ID)
@@ -105,6 +112,11 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 				}
 				return DefineResult{}, fmt.Errorf("define classified domain: item %q uses relation kind %q under items; define context relations under relations instead", label, c)
 			}
+		}
+	}
+	for i, r := range batch.Relations {
+		if len(r.Facts) > 0 {
+			return DefineResult{}, fmt.Errorf("define classified domain: relation %s->%s#%d uses raw facts; supply sourced evidence blocks instead", r.From, r.To, i)
 		}
 	}
 	lang, found, err := uc.knowledge.RecordedLanguage()
@@ -151,6 +163,9 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		res.Status = "dry_run"
 		return res, nil
 	}
+	if strings.TrimSpace(batch.ExpectedRevision) == "" || strings.TrimSpace(batch.Digest) == "" {
+		return DefineResult{}, fmt.Errorf("define classified domain: apply requires expected_revision and digest from evaluate or dry-run")
+	}
 	if staged.dirty {
 		if err := uc.knowledge.Record(staged.lang); err != nil {
 			return DefineResult{}, fmt.Errorf("save domain model: %w", err)
@@ -163,38 +178,59 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 }
 
 func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.UbiquitousLanguage) ([]DefineRefusal, error) {
-	cls, relIDs := ClassificationBatch{Links: batch.Links, Rank: true}, make([]string, len(batch.Relations))
-	for i := range batch.Items {
-		it := &batch.Items[i]
-		it.Req.Concept, it.Req.Name, it.ID = strings.TrimSpace(it.Req.Concept), strings.TrimSpace(it.Req.Name), strings.TrimSpace(it.ID)
-		if it.ID == "" {
-			it.ID = it.Req.Name
+	cls := ClassificationBatch{Links: slices.Clone(batch.Links), Rank: true}
+	relIDs := make([]string, len(batch.Relations))
+	itemIDs := make([]string, len(batch.Items))
+	itemConcepts := make([]string, len(batch.Items))
+	itemNames := make([]string, len(batch.Items))
+	var validator evidenceValidator
+	if hasAnyDefineEvidence(batch) || len(batch.Links) > 0 {
+		schema, err := uc.classifier.Schema()
+		if err != nil {
+			return nil, fmt.Errorf("load metamodel schema: %w", err)
 		}
-		if it.Req.Name == "" {
-			it.Req.Name = it.ID
-		}
-		if len(it.Evidence) > 0 {
-			evFacts, evLinks, err := compileEvidenceBlocks(it.ID, it.Evidence)
-			if err != nil {
-				return nil, err
-			}
-			it.Facts = append(slices.Clone(it.Facts), evFacts...)
-			cls.Links = append(cls.Links, evLinks...)
-		}
-		if it.Req.Concept != string(vocab.ConceptQuestion) {
-			cls.Items = append(cls.Items, CandidateInput{ID: it.ID, Context: it.Req.Context, Check: slices.DeleteFunc([]string{it.Req.Concept}, func(s string) bool { return s == "" }), Facts: it.Facts, Cues: it.Cues})
+		validator = newEvidenceValidator(schema)
+		if err := validator.validateTopLevelLinks(batch.Links); err != nil {
+			return nil, err
 		}
 	}
-	for i := range batch.Relations {
-		r := &batch.Relations[i]
-		relIDs[i] = fmt.Sprintf("relation:%s->%s#%d", r.From, r.To, i)
-		facts := slices.Clone(r.Facts)
-		if len(r.Evidence) > 0 {
-			evFacts, evLinks, err := compileEvidenceBlocks(relIDs[i], r.Evidence)
+	for i, it := range batch.Items {
+		concept := strings.TrimSpace(it.Req.Concept)
+		name := strings.TrimSpace(it.Req.Name)
+		id := strings.TrimSpace(it.ID)
+		if id == "" {
+			id = name
+		}
+		if name == "" {
+			name = id
+		}
+		itemIDs[i], itemConcepts[i], itemNames[i] = id, concept, name
+		if concept == string(vocab.ConceptQuestion) {
+			if len(it.Evidence) > 0 {
+				return nil, fmt.Errorf("item %q (question): questions do not accept evidence blocks", id)
+			}
+			continue
+		}
+		var facts []Evidence
+		if len(it.Evidence) > 0 {
+			evFacts, evLinks, err := validator.compileBlocks(id, it.Evidence)
 			if err != nil {
 				return nil, err
 			}
-			facts = append(facts, evFacts...)
+			facts = evFacts
+			cls.Links = append(cls.Links, evLinks...)
+		}
+		cls.Items = append(cls.Items, CandidateInput{ID: id, Context: it.Req.Context, Check: slices.DeleteFunc([]string{concept}, func(s string) bool { return s == "" }), Facts: facts})
+	}
+	for i, r := range batch.Relations {
+		relIDs[i] = fmt.Sprintf("relation:%s->%s#%d", r.From, r.To, i)
+		var facts []Evidence
+		if len(r.Evidence) > 0 {
+			evFacts, evLinks, err := validator.compileBlocks(relIDs[i], r.Evidence)
+			if err != nil {
+				return nil, err
+			}
+			facts = evFacts
 			cls.Links = append(cls.Links, evLinks...)
 		}
 		cls.Items = append(cls.Items, CandidateInput{ID: relIDs[i], Check: slices.DeleteFunc([]string{strings.TrimSpace(r.Kind)}, func(s string) bool { return s == "" }), Facts: facts})
@@ -239,29 +275,30 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 		return err == nil
 	}
 	supAgg, supProp := map[[2]string]bool{}, map[[4]string]bool{}
-	for _, it := range batch.Items {
-		if c := it.Req.Concept; c != string(vocab.ConceptQuestion) && gate(it.ID, c, false) {
+	for i, it := range batch.Items {
+		if c := itemConcepts[i]; c != string(vocab.ConceptQuestion) && gate(itemIDs[i], c, false) {
 			if c == string(vocab.ConceptAggregate) {
-				supAgg[[2]string{it.Req.Context, it.Req.Name}] = true
+				supAgg[[2]string{it.Req.Context, itemNames[i]}] = true
 			} else if c == conceptRepository || c == conceptFactory {
-				supProp[[4]string{c, it.Req.Context, it.Req.Owner, it.Req.Name}] = true
+				supProp[[4]string{c, it.Req.Context, it.Req.Owner, itemNames[i]}] = true
 			}
 		}
 	}
-	for _, it := range batch.Items {
-		rep := reports[it.ID]
-		v, ok := rep.Verdict(it.Req.Concept)
+	for i, it := range batch.Items {
+		c := itemConcepts[i]
+		rep := reports[itemIDs[i]]
+		v, ok := rep.Verdict(c)
 		if !ok || v.Status != vocab.VerdictSupported {
 			continue
 		}
-		cl, err := vocab.NewClassification(it.Req.Concept, v.Status)
+		cl, err := vocab.NewClassification(c, v.Status)
 		if err != nil || !cl.MutatesAggregate() {
 			continue
 		}
-		agg, exists := findAggregate(existing, it.Req.Context, it.Req.Name)
-		if !exists && !supAgg[[2]string{it.Req.Context, it.Req.Name}] {
+		agg, exists := findAggregate(existing, it.Req.Context, itemNames[i])
+		if !exists && !supAgg[[2]string{it.Req.Context, itemNames[i]}] {
 			if err := cl.CanCreateAggregate(); err != nil {
-				refuse(it.ID, it.Req.Concept, v, rep, err.Error())
+				refuse(itemIDs[i], c, v, rep, err.Error())
 			}
 		}
 		for _, p := range []struct {
@@ -275,12 +312,12 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 				continue
 			}
 			if p.val == "" {
-				refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, fmt.Sprintf("blank %s value cannot clear aggregate %q", p.k, it.Req.Name))
+				refuse(itemIDs[i], p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, fmt.Sprintf("blank %s value cannot clear aggregate %q", p.k, itemNames[i]))
 				continue
 			}
 			if p.val != p.cur {
-				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, it.Req.Context, it.Req.Name, p.val}]); err != nil {
-					refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, err.Error())
+				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, it.Req.Context, itemNames[i], p.val}]); err != nil {
+					refuse(itemIDs[i], p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, err.Error())
 				}
 			}
 		}
@@ -311,10 +348,16 @@ func stageAll(stager DefineDomainDefinition, staged *stagedRepo, batch DefineBat
 			}
 		}
 		for _, it := range batch.Items {
-			if it.Req.Concept != target {
+			concept := strings.TrimSpace(it.Req.Concept)
+			if concept != target {
 				continue
 			}
 			req := it.Req
+			req.Concept = concept
+			req.Name = strings.TrimSpace(req.Name)
+			if req.Name == "" {
+				req.Name = strings.TrimSpace(it.ID)
+			}
 			if target == conceptRepository || target == conceptFactory {
 				owner := strings.TrimSpace(req.Owner)
 				if _, ok := findAggregate(staged.lang, req.Context, owner); owner == "" || !ok {
@@ -378,6 +421,20 @@ func (uc DefineClassifiedDomain) validateLanguage(lang vocab.UbiquitousLanguage)
 		}
 	}
 	return errs, nil
+}
+
+func hasAnyDefineEvidence(batch DefineBatch) bool {
+	for _, it := range batch.Items {
+		if len(it.Evidence) > 0 {
+			return true
+		}
+	}
+	for _, r := range batch.Relations {
+		if len(r.Evidence) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func findAggregate(lang vocab.UbiquitousLanguage, ctxName, aggName string) (vocab.Aggregate, bool) {
