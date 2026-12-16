@@ -371,6 +371,79 @@ relations:
 	}
 }
 
+func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+
+	discRaw := runMetaBin(t, dir, "", 0, "meta", "discover", "--terms", "CallNumber", "--claims", "value_object", "--format", "json")
+	var disc struct {
+		Revision   string `json:"revision"`
+		Concepts   []any  `json:"concepts"`
+		Predicates []any  `json:"predicates"`
+	}
+	if err := json.Unmarshal([]byte(discRaw), &disc); err != nil || disc.Revision == "" || len(disc.Concepts) < 2 || len(disc.Predicates) == 0 {
+		t.Fatalf("unexpected discover output: err=%v raw=%s", err, discRaw)
+	}
+
+	presOut := runMetaBin(t, dir, `{"intent":"presentation"}`, 0, "meta", "evaluate", "--format", "json", "-")
+	if !strings.Contains(presOut, `"no_domain_change"`) {
+		t.Fatalf("expected presentation short-circuit:\n%s", presOut)
+	}
+
+	focusOut := runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber"}]}`, 0, "meta", "evaluate", "--format", "json", "-")
+	if !strings.Contains(focusOut, `"needs_focus"`) || !strings.Contains(focusOut, `"canonical_claims"`) {
+		t.Fatalf("expected needs_focus without unrestricted ranking:\n%s", focusOut)
+	}
+
+	runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber","claim":"value_object","evidence":[{"source_kind":"assumption","source":"agent","quote":"guess","yes":["value_equality"]}]}]}`, 2, "meta", "evaluate", "--format", "json", "-")
+
+	evalReq := `{
+  "expected_revision": "` + disc.Revision + `",
+  "project": {"name": "library", "description": "Catalog and member lending."},
+  "items": [
+    {
+      "id": "lending",
+      "name": "lending",
+      "claim": "bounded_context",
+      "definition": "Member loans and shelf locators.",
+      "evidence": [{"source_kind": "owner_answer", "source": "Owner", "quote": "Lending has its own model boundary and terms.", "yes": ["model_boundary", "setting", "consistent_terms"]}]
+    },
+    {
+      "id": "lending/CallNumber",
+      "context": "lending",
+      "name": "CallNumber",
+      "claim": "value_object",
+      "definition": "Shelf locator code.",
+      "evidence": [{"source_kind": "owner_answer", "source": "Owner", "quote": "Two call numbers with the same code are identical.", "yes": ["value_equality", "characteristic", "immutable"], "no": ["identity"]}]
+    }
+  ]
+}`
+	evalRaw := runMetaBin(t, dir, evalReq, 0, "meta", "evaluate", "--format", "json", "-")
+	var evalOut struct {
+		Status        string          `json:"status"`
+		DefineRequest json.RawMessage `json:"define_request"`
+	}
+	if err := json.Unmarshal([]byte(evalRaw), &evalOut); err != nil || evalOut.Status != "ready_to_define" || len(evalOut.DefineRequest) == 0 {
+		t.Fatalf("expected ready_to_define with define_request: err=%v raw=%s", err, evalRaw)
+	}
+
+	applyOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "meta", "define", "--apply", "--format", "json", "-")
+	if !strings.Contains(applyOut, `"applied": true`) {
+		t.Fatalf("expected define --apply to succeed from evaluate define_request:\n%s", applyOut)
+	}
+
+	staleOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 1, "meta", "define", "--apply", "--format", "json", "-")
+	if !strings.Contains(staleOut, `"stale_revision"`) {
+		t.Fatalf("expected replaying stale define_request to fail closed:\n%s", staleOut)
+	}
+
+	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
+	if !strings.Contains(checkOut, "0 active finding") {
+		t.Fatalf("expected 0 active findings after discover->evaluate->define:\n%s", checkOut)
+	}
+}
+
 func extractYAMLBlock(t *testing.T, md, heading string) string {
 	t.Helper()
 	idx := strings.Index(md, heading)

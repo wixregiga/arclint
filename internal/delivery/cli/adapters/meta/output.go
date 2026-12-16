@@ -123,6 +123,116 @@ func writePredicatesMD(b *strings.Builder, predicates []application.SchemaPredic
 	}
 }
 
+// WriteDiscover writes a discovery result in md or json.
+func (Codec) WriteDiscover(w io.Writer, res application.DiscoverResult, format string) error {
+	return render(w, res, format, false, func(b *strings.Builder) {
+		fmt.Fprintf(b, "# Domain Discover: `%s`\n\n- Revision: `%s`\n", res.Source, res.Revision)
+		if len(res.Contexts) > 0 {
+			fmt.Fprintf(b, "- Contexts: `%s`\n", strings.Join(res.Contexts, "`, `"))
+		}
+		for _, h := range res.Homonyms {
+			fmt.Fprintf(b, "- **Homonym** `%s`: contexts `%s`\n", h.Term, strings.Join(h.Contexts, "`, `"))
+		}
+		if len(res.Matches) > 0 {
+			b.WriteString("\n## Matches\n")
+			for _, m := range res.Matches {
+				fmt.Fprintf(b, "- `%s/%s` (`%s`, %s)", m.Context, m.Name, m.Concept, m.MatchKind)
+				if m.Definition != "" {
+					fmt.Fprintf(b, ": %s", m.Definition)
+				} else if m.Statement != "" {
+					fmt.Fprintf(b, ": %s", m.Statement)
+				}
+				b.WriteByte('\n')
+				if len(m.RelatedRefs) > 0 {
+					fmt.Fprintf(b, "  - Related: `%s`\n", strings.Join(m.RelatedRefs, "`, `"))
+				}
+			}
+		}
+		if len(res.Concepts) > 0 {
+			b.WriteString("\n## Scoped Concepts\n")
+			for _, spec := range res.Concepts {
+				fmt.Fprintf(b, "### `%s` (`%s`)\n", spec.Key, spec.ArclintKind)
+				if spec.Summary != "" {
+					fmt.Fprintf(b, "%s\n", spec.Summary)
+				}
+				writeTagList(b, "Tests", spec.Tests)
+				writeTagList(b, "Discuss", spec.Discuss)
+				writeTagList(b, "Incompatible", spec.Incompatible)
+				writeTagList(b, "Specializes", spec.Specializes)
+				writeTagList(b, "Can realize", spec.CanRealize)
+				writeTagList(b, "Can contain", spec.CanContain)
+			}
+		}
+		if len(res.Predicates) > 0 {
+			b.WriteByte('\n')
+			writePredicatesMD(b, res.Predicates)
+		}
+		if res.NextAction != "" {
+			fmt.Fprintf(b, "\n**Next:** %s\n", res.NextAction)
+		}
+	})
+}
+
+// WriteEvaluate writes an evaluation result in md or json.
+func (Codec) WriteEvaluate(w io.Writer, res application.EvaluateResult, format string) error {
+	return render(w, res, format, false, func(b *strings.Builder) {
+		fmt.Fprintf(b, "# Domain Evaluate (`%s`): `%s`\n\n- Revision: `%s`\n", res.Status, res.Source, res.Revision)
+		for _, e := range res.Errors {
+			fmt.Fprintf(b, "- Error: %s\n", e)
+		}
+		for _, h := range res.Homonyms {
+			fmt.Fprintf(b, "- **Homonym** `%s`: contexts `%s`\n", h.Term, strings.Join(h.Contexts, "`, `"))
+		}
+		if len(res.CanonicalClaims) > 0 {
+			fmt.Fprintf(b, "- Canonical claims: `%s`\n", strings.Join(res.CanonicalClaims, "`, `"))
+		}
+		for _, it := range res.Items {
+			fmt.Fprintf(b, "\n## `%s` (`%s`)\n", it.ID, it.ModelStatus)
+			writeConflicts(b, "- **Conflict**", it.Conflicts)
+			if len(it.Verdicts) > 0 {
+				b.WriteString("\n| Concept | Status | Action | Kind | Details |\n|---|---|---|---|---|\n")
+				for _, v := range it.Verdicts {
+					fmt.Fprintf(b, "| `%s` | **%s** | `%s` | `%s` | %s |\n", v.Concept, v.Status, v.Action, v.ArclintKind, verdictDetails(v))
+				}
+			}
+		}
+		if len(res.Questions) > 0 {
+			b.WriteString("\n## Questions\n")
+			for i, q := range res.Questions {
+				targets := make([]string, len(q.Targets))
+				for j, t := range q.Targets {
+					targets[j] = fmt.Sprintf("%s#%d(%.3g)", t.ID, t.Rank, t.Score)
+				}
+				fmt.Fprintf(b, "%d. `%s` [%s/%s] (%s): %s\n", i+1, q.Key, q.Participant, q.Space, strings.Join(targets, ", "), q.Prompt)
+			}
+		}
+		if res.Impact != nil {
+			b.WriteString("\n## Impact Preview\n")
+			if len(res.Impact.Diff.Created) > 0 {
+				fmt.Fprintf(b, "- Created: %s\n", strings.Join(res.Impact.Diff.Created, ", "))
+			}
+			if len(res.Impact.Diff.Updated) > 0 {
+				fmt.Fprintf(b, "- Updated: %s\n", strings.Join(res.Impact.Diff.Updated, ", "))
+			}
+			if len(res.Impact.Diff.Removed) > 0 {
+				fmt.Fprintf(b, "- Removed: %s\n", strings.Join(res.Impact.Diff.Removed, ", "))
+			}
+			if len(res.Impact.AffectedRefs) > 0 {
+				fmt.Fprintf(b, "- Affected: %s\n", strings.Join(res.Impact.AffectedRefs, ", "))
+			}
+			for _, e := range res.Impact.Errors {
+				fmt.Fprintf(b, "- Error: %s\n", e)
+			}
+		}
+		if res.DefineRequest != nil {
+			fmt.Fprintf(b, "\n- Ready digest: `%s`\n", res.DefineRequest.Digest)
+		}
+		if res.NextAction != "" {
+			fmt.Fprintf(b, "\n**Next:** %s\n", res.NextAction)
+		}
+	})
+}
+
 // WriteReport writes a classification report in md, json, or yaml.
 func (Codec) WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error {
 	return render(w, rep, format, compactJSON, func(b *strings.Builder) { formatReportMD(b, rep) })

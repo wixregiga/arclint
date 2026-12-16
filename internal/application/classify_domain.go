@@ -8,8 +8,11 @@ import (
 )
 
 const (
-	conceptRepository = "repository"
-	conceptFactory    = "factory"
+	conceptRepository      = "repository"
+	conceptFactory         = "factory"
+	conceptContextRelation = "context_relation"
+	arclintKindNotRecorded = "not_recorded"
+	matchKindExact         = "exact"
 )
 
 type (
@@ -183,7 +186,7 @@ func ArclintKind(conceptKey string) string {
 	if _, err := vocab.ParseRelationKind(k); err == nil {
 		return "relation." + k
 	}
-	return "not_recorded"
+	return arclintKindNotRecorded
 }
 
 // VerdictAction maps a concept key and verdict status to its decision action.
@@ -196,7 +199,7 @@ func VerdictAction(conceptKey string, status vocab.VerdictStatus) string {
 	case vocab.VerdictContradicted:
 		return "reject"
 	case vocab.VerdictSupported:
-		if ArclintKind(conceptKey) == "not_recorded" {
+		if ArclintKind(conceptKey) == arclintKindNotRecorded {
 			return "exclude_from_domain"
 		}
 		return "record"

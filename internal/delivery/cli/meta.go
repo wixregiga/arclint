@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/wixregiga/arclint/internal/application"
@@ -19,21 +20,25 @@ const (
 	metaFlagCompact                     = "compact"
 	metaFlagAudience                    = "audience"
 	metaAudienceOwner                   = "owner"
+	metaFlagExpectedRev                 = "expected-revision"
 )
 
 // MetaCodec decodes strict JSON/YAML meta inputs and renders compact outputs.
 type MetaCodec interface {
 	ValidateFormat(subcmd, format string) error
 	DecodeBatch(raw []byte) (application.ClassificationBatch, error)
+	DecodeEvaluate(raw []byte) (application.EvaluateRequest, error)
 	DecodeDefine(raw []byte) (application.DefineBatch, error)
 	WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error
+	WriteDiscover(w io.Writer, res application.DiscoverResult, format string) error
+	WriteEvaluate(w io.Writer, res application.EvaluateResult, format string) error
 	WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error
 	WriteIntake(w io.Writer, res application.IntakeResult, format string) error
 	WriteDefine(w io.Writer, res application.DefineResult, format string) error
 }
 
-// NewMetaCommand builds `arclint meta` with schema, classify, intake, and define.
-func NewMetaCommand(classify application.ClassifyDomain, intake application.IntakeDomain, define application.DefineClassifiedDomain, codec MetaCodec) Command {
+// NewMetaCommand builds `arclint meta` with schema, discover, evaluate, classify, intake, and define.
+func NewMetaCommand(classify application.ClassifyDomain, discover application.DiscoverDomain, evaluate application.EvaluateDomain, intake application.IntakeDomain, define application.DefineClassifiedDomain, codec MetaCodec) Command {
 	sub := func(name, short string, maxArgs int, fmts []string, extra []Flag, fn func(Context, string) error) Command {
 		flags := append([]Flag{{Name: metaFmtFlag, Default: metaFmtMD, Doc: "output format: " + strings.Join(fmts, ", "), Options: fmts}}, extra...)
 		return Command{
@@ -75,6 +80,64 @@ func NewMetaCommand(classify application.ClassifyDomain, intake application.Inta
 				}
 				if err := codec.WriteSchema(ctx.Stdout, doc, format); err != nil {
 					return fmt.Errorf("write schema: %w", err)
+				}
+				return nil
+			}),
+			sub("discover", "search existing domain terms, homonyms, and scoped canonical criteria", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
+				{Name: "terms", Doc: "comma-separated candidate terms or names to look up"},
+				{Name: "claims", Doc: "comma-separated canonical DDD claims to inspect"},
+				{Name: contextCommand, Doc: "filter lookup to one bounded context"},
+				{Name: "level", Default: "2", Doc: "detail level 1..4"},
+			}, func(ctx Context, format string) error {
+				level := 2
+				if rawLvl := strings.TrimSpace(ctx.String("level")); rawLvl != "" {
+					parsed, err := strconv.Atoi(rawLvl)
+					if err != nil || parsed < 1 || parsed > 4 {
+						return fmt.Errorf("meta discover: level must be 1..4, got %q", rawLvl)
+					}
+					level = parsed
+				}
+				res, err := discover.Execute(application.DiscoverRequest{
+					Terms:   splitCSV(ctx.String("terms")),
+					Claims:  splitCSV(ctx.String("claims")),
+					Context: strings.TrimSpace(ctx.String(contextCommand)),
+					Level:   level,
+				})
+				if err != nil {
+					return fmt.Errorf("meta discover: %w", err)
+				}
+				if err := codec.WriteDiscover(ctx.Stdout, res, format); err != nil {
+					return fmt.Errorf("write discover: %w", err)
+				}
+				return nil
+			}),
+			sub("evaluate", "evaluate sourced claims against the live domain model and preview impact", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
+				{Name: metaFlagAudience, Default: metaFlagAll, Doc: "filter next questions by audience: all, owner, team, developer", Options: []string{metaFlagAll, metaAudienceOwner, "team", "developer"}},
+				{Name: metaFlagExpectedRev, Doc: "require live recording revision to match before evaluating"},
+			}, func(ctx Context, format string) error {
+				raw, err := readMetaInput(ctx)
+				if err != nil {
+					return err
+				}
+				req, err := codec.DecodeEvaluate(raw)
+				if err != nil {
+					return fmt.Errorf("meta evaluate: %w", err)
+				}
+				if ctx.Changed(metaFlagAudience) || strings.TrimSpace(req.Audience) == "" {
+					req.Audience = ctx.String(metaFlagAudience)
+				}
+				if rev := strings.TrimSpace(ctx.String(metaFlagExpectedRev)); rev != "" {
+					req.ExpectedRevision = rev
+				}
+				res, err := evaluate.Execute(req)
+				if err != nil {
+					return fmt.Errorf("meta evaluate: %w", err)
+				}
+				if err := codec.WriteEvaluate(ctx.Stdout, res, format); err != nil {
+					return fmt.Errorf("write evaluate: %w", err)
+				}
+				if res.Status == "stale_revision" {
+					return ViolationsExit()
 				}
 				return nil
 			}),
@@ -122,7 +185,7 @@ func NewMetaCommand(classify application.ClassifyDomain, intake application.Inta
 			sub(metaDefCmd, "classify evidence and record only Supported domain entries", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
 				{Name: "apply", Bool: true, Doc: "write validated changes atomically"},
 				{Name: "dry-run", Bool: true, Doc: "validate and preview without writing (default)"},
-				{Name: "expected-revision", Doc: "require live recording revision to match before applying"},
+				{Name: metaFlagExpectedRev, Doc: "require live recording revision to match before applying"},
 				{Name: "digest", Doc: "require computed dry-run digest to match before applying"},
 			}, func(ctx Context, format string) error {
 				raw, err := readMetaInput(ctx)
@@ -133,7 +196,7 @@ func NewMetaCommand(classify application.ClassifyDomain, intake application.Inta
 				if err != nil {
 					return fmt.Errorf("meta define: %w", err)
 				}
-				if rev := strings.TrimSpace(ctx.String("expected-revision")); rev != "" {
+				if rev := strings.TrimSpace(ctx.String(metaFlagExpectedRev)); rev != "" {
 					batch.ExpectedRevision = rev
 				}
 				if dig := strings.TrimSpace(ctx.String("digest")); dig != "" {
@@ -200,4 +263,18 @@ func readMetaInput(ctx Context) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: %w", ctx.Args[0], err)
 	}
 	return data, nil
+}
+
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

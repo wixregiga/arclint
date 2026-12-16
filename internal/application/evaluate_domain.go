@@ -1,0 +1,746 @@
+package application
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/wixregiga/arclint/internal/domain/vocab"
+)
+
+const (
+	evalStatusNoDomainChange    = "no_domain_change"
+	evalStatusStaleRevision     = "stale_revision"
+	evalStatusNeedsFocus        = "needs_focus"
+	evalStatusConflict          = "conflict"
+	evalStatusDisagreement      = "classification_disagreement"
+	evalStatusAlreadySatisfied  = "already_satisfied"
+	evalStatusSupportedChange   = "supported_change"
+	evalStatusExcludedNonDomain = "excluded_non_domain"
+	evalStatusDeferred          = "deferred"
+	evalStatusContradicted      = "contradicted"
+	evalStatusUnresolved        = "unresolved"
+	evalStatusNeedsDetails      = "needs_details"
+	evalStatusReadyToDefine     = "ready_to_define"
+	evalStatusRecordableQ       = "recordable_question"
+	intentDomain                = "domain"
+)
+
+type (
+	// EvidenceLink connects a candidate to another candidate id inside an evidence block.
+	EvidenceLink struct {
+		Kind string `json:"kind" yaml:"kind"`
+		To   string `json:"to" yaml:"to"`
+	}
+	// EvidenceBlock groups observed predicates and links under one sourced passage.
+	EvidenceBlock struct {
+		SourceKind string         `json:"source_kind" yaml:"source_kind"`
+		Source     string         `json:"source" yaml:"source"`
+		Quote      string         `json:"quote" yaml:"quote"`
+		Yes        []string       `json:"yes,omitempty" yaml:"yes,omitempty"`
+		No         []string       `json:"no,omitempty" yaml:"no,omitempty"`
+		Links      []EvidenceLink `json:"links,omitempty" yaml:"links,omitempty"`
+	}
+	// EvaluateItem describes one candidate with sourced evidence, canonical claim, and optional recording fields.
+	EvaluateItem struct {
+		ID         string          `json:"id" yaml:"id"`
+		Label      string          `json:"label,omitempty" yaml:"label,omitempty"`
+		Context    string          `json:"context,omitempty" yaml:"context,omitempty"`
+		Owner      string          `json:"owner,omitempty" yaml:"owner,omitempty"`
+		Name       string          `json:"name,omitempty" yaml:"name,omitempty"`
+		Evidence   []EvidenceBlock `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+		Claim      string          `json:"claim,omitempty" yaml:"claim,omitempty"`
+		Check      []string        `json:"check,omitempty" yaml:"check,omitempty"`
+		Definition string          `json:"definition,omitempty" yaml:"definition,omitempty"`
+		Statement  string          `json:"statement,omitempty" yaml:"statement,omitempty"`
+		On         string          `json:"on,omitempty" yaml:"on,omitempty"`
+		Text       string          `json:"text,omitempty" yaml:"text,omitempty"`
+		Identity   string          `json:"identity,omitempty" yaml:"identity,omitempty"`
+		Aliases    []string        `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+		Repository string          `json:"repository,omitempty" yaml:"repository,omitempty"`
+		Factory    string          `json:"factory,omitempty" yaml:"factory,omitempty"`
+		RaisedBy   string          `json:"raised_by,omitempty" yaml:"raised_by,omitempty"`
+		VerifiedBy []string        `json:"verified_by,omitempty" yaml:"verified_by,omitempty"`
+		From       string          `json:"from,omitempty" yaml:"from,omitempty"`
+		To         string          `json:"to,omitempty" yaml:"to,omitempty"`
+	}
+	// EvaluateProject carries optional project name and description edits.
+	EvaluateProject struct {
+		Name        string `json:"name,omitempty" yaml:"name,omitempty"`
+		Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	}
+	// EvaluateRequest asks to classify claims against the live domain model and preview structural impact.
+	EvaluateRequest struct {
+		Intent           string           `json:"intent,omitempty" yaml:"intent,omitempty"`
+		Audience         string           `json:"audience,omitempty" yaml:"audience,omitempty"`
+		ExpectedRevision string           `json:"expected_revision,omitempty" yaml:"expected_revision,omitempty"`
+		Project          *EvaluateProject `json:"project,omitempty" yaml:"project,omitempty"`
+		Items            []EvaluateItem   `json:"items,omitempty" yaml:"items,omitempty"`
+		Links            []CandidateLink  `json:"links,omitempty" yaml:"links,omitempty"`
+	}
+	// QuestionTarget preserves one candidate's original rank and score inside a grouped question.
+	QuestionTarget struct {
+		ID    string  `json:"id"`
+		Rank  int     `json:"rank"`
+		Score float64 `json:"score"`
+	}
+	// GroupedQuestion merges identical clarifying prompts across candidates without altering rank order.
+	GroupedQuestion struct {
+		Key         string           `json:"key"`
+		Participant string           `json:"participant"`
+		Space       string           `json:"space"`
+		Prompt      string           `json:"prompt"`
+		Targets     []QuestionTarget `json:"targets"`
+	}
+	// EvaluatedItem reports model-aware status, existing matches, and Clingo verdicts for one candidate.
+	EvaluatedItem struct {
+		ID              string                 `json:"id"`
+		Name            string                 `json:"name,omitempty"`
+		Context         string                 `json:"context,omitempty"`
+		Claim           string                 `json:"claim,omitempty"`
+		ResolvedClaim   string                 `json:"resolved_claim,omitempty"`
+		ModelStatus     string                 `json:"model_status"`
+		ExistingMatches []vocab.DiscoveryMatch `json:"existing_matches,omitempty"`
+		Verdicts        []ConceptVerdict       `json:"verdicts,omitempty"`
+		Conflicts       []ConflictQuote        `json:"conflicts,omitempty"`
+		DerivedFacts    []DerivedFact          `json:"derived_facts,omitempty"`
+		Splits          [][2]string            `json:"splits,omitempty"`
+		LinkWarnings    []string               `json:"link_warnings,omitempty"`
+	}
+	// ImpactPreview summarizes staged mutations, affected references, and validation errors.
+	ImpactPreview struct {
+		Diff         vocab.LanguageDiff `json:"diff"`
+		AffectedRefs []string           `json:"affected_refs,omitempty"`
+		Errors       []string           `json:"errors,omitempty"`
+		Refusals     []DefineRefusal    `json:"refusals,omitempty"`
+	}
+	// ReadyDefineRequest is a copy-ready payload accepted by domain_define and arclint meta define.
+	ReadyDefineRequest struct {
+		ExpectedRevision string           `json:"expected_revision"`
+		Digest           string           `json:"digest"`
+		Project          *EvaluateProject `json:"project,omitempty"`
+		Items            []EvaluateItem   `json:"items,omitempty"`
+		Links            []CandidateLink  `json:"links,omitempty"`
+	}
+	// EvaluateResult combines model-aware verdicts, grouped questions, impact preview, and copy-ready define request.
+	EvaluateResult struct {
+		Source          string                   `json:"source"`
+		Status          string                   `json:"status"`
+		Revision        string                   `json:"revision"`
+		RequiredChanges []string                 `json:"required_changes"`
+		CanonicalClaims []string                 `json:"canonical_claims,omitempty"`
+		Homonyms        []vocab.DiscoveryHomonym `json:"homonyms,omitempty"`
+		Items           []EvaluatedItem          `json:"items,omitempty"`
+		Questions       []GroupedQuestion        `json:"questions,omitempty"`
+		Impact          *ImpactPreview           `json:"impact,omitempty"`
+		DefineRequest   *ReadyDefineRequest      `json:"define_request,omitempty"`
+		Errors          []string                 `json:"errors,omitempty"`
+		NextAction      string                   `json:"next_action,omitempty"`
+	}
+	// EvaluateDomain coordinates model-aware claim evaluation, question grouping, and dry-run impact preview.
+	EvaluateDomain struct {
+		knowledge  vocab.Repository
+		classifier ConceptClassifier
+		define     DefineClassifiedDomain
+	}
+)
+
+// NewEvaluateDomain constructs EvaluateDomain.
+func NewEvaluateDomain(knowledge vocab.Repository, classifier ConceptClassifier, define DefineClassifiedDomain) (EvaluateDomain, error) {
+	if knowledge == nil || classifier == nil {
+		return EvaluateDomain{}, fmt.Errorf("evaluate domain: missing repository or classifier")
+	}
+	return EvaluateDomain{knowledge, classifier, define}, nil
+}
+
+// Execute evaluates candidate claims against the live recording and canonical Clingo model without writing to disk.
+func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
+	intent, err := parseIntent(req.Intent)
+	if err != nil {
+		return EvaluateResult{}, err
+	}
+	lang, _, err := uc.knowledge.RecordedLanguage()
+	if err != nil {
+		return EvaluateResult{}, fmt.Errorf("evaluate domain: %w", err)
+	}
+	liveRev := lang.Revision()
+	res := EvaluateResult{
+		Source:          uc.knowledge.Recording().Path(),
+		Revision:        liveRev,
+		RequiredChanges: []string{},
+	}
+	if intent == "presentation" || intent == "technical" {
+		res.Status = evalStatusNoDomainChange
+		res.NextAction = fmt.Sprintf("No domain model change required for %s work.", intent)
+		return res, nil
+	}
+	if exp := strings.TrimSpace(req.ExpectedRevision); exp != "" && exp != liveRev {
+		res.Status = evalStatusStaleRevision
+		res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", exp, liveRev)}
+		res.NextAction = "Reload the live model with domain_discover and re-evaluate against the current revision."
+		return res, nil
+	}
+	if len(req.Items) == 0 && req.Project == nil {
+		return EvaluateResult{}, fmt.Errorf("evaluate domain: supply at least one item or project")
+	}
+	items := normalizeEvaluateItems(req.Items)
+	clsBatch := ClassificationBatch{
+		Links:    slices.Clone(req.Links),
+		Rank:     true,
+		Compact:  false,
+		Audience: req.Audience,
+	}
+	needsFocus := false
+	focusItems := make([]EvaluatedItem, len(items))
+	allTerms := make([]string, 0, len(items))
+	for i, it := range items {
+		facts, links, err := compileEvidenceBlocks(it.ID, it.Evidence)
+		if err != nil {
+			return EvaluateResult{}, err
+		}
+		clsBatch.Links = append(clsBatch.Links, links...)
+		allTerms = append(allTerms, it.Name)
+		matches := exactOrAliasMatches(lang, it.Context, it.Name)
+		focusItems[i] = EvaluatedItem{
+			ID:              it.ID,
+			Name:            it.Name,
+			Context:         it.Context,
+			Claim:           it.Claim,
+			ExistingMatches: matches,
+		}
+		if it.Claim == string(vocab.ConceptQuestion) {
+			focusItems[i].ModelStatus = evalStatusRecordableQ
+			continue
+		}
+		if it.Claim == "" && len(it.Check) == 0 {
+			needsFocus = true
+			focusItems[i].ModelStatus = evalStatusNeedsFocus
+			continue
+		}
+		check, err := uc.expandCheck(it.Claim, it.Check)
+		if err != nil {
+			return EvaluateResult{}, fmt.Errorf("evaluate domain item %q: %w", it.ID, err)
+		}
+		clsBatch.Items = append(clsBatch.Items, CandidateInput{
+			ID:      it.ID,
+			Label:   it.Label,
+			Context: it.Context,
+			Check:   check,
+			Facts:   facts,
+		})
+	}
+	res.Homonyms = lang.Discover(vocab.DiscoveryQuery{Terms: allTerms, Level: 1}).Homonyms
+	if needsFocus {
+		res.Status = evalStatusNeedsFocus
+		res.CanonicalClaims = slices.Clone(canonicalClaimChooser)
+		res.Items = focusItems
+		res.NextAction = "Set a canonical claim on each unfocused item and re-run domain_evaluate."
+		return res, nil
+	}
+	reports := map[string]ItemReport{}
+	if len(clsBatch.Items) > 0 {
+		rep, err := uc.classifier.Classify(clsBatch)
+		if err != nil {
+			return EvaluateResult{}, fmt.Errorf("evaluate domain classify: %w", err)
+		}
+		res.Questions = groupRankedQuestions(rep.Items)
+		for _, r := range rep.Items {
+			reports[r.ID] = r
+		}
+	}
+	resolvedItems := slices.Clone(items)
+	for i, it := range items {
+		if it.Claim == string(vocab.ConceptQuestion) {
+			continue
+		}
+		rep := reports[it.ID]
+		ei := &focusItems[i]
+		ei.Verdicts = rep.Verdicts
+		ei.Conflicts = rep.Conflicts
+		ei.DerivedFacts = rep.DerivedFacts
+		ei.Splits = rep.Splits
+		ei.LinkWarnings = rep.LinkWarnings
+		resolvedClaim, modelStatus := reconcileItemStatus(it, rep, ei.ExistingMatches)
+		ei.ResolvedClaim = resolvedClaim
+		ei.ModelStatus = modelStatus
+		if resolvedClaim != "" {
+			resolvedItems[i].Claim = resolvedClaim
+		}
+		if modelStatus == evalStatusSupportedChange {
+			res.RequiredChanges = append(res.RequiredChanges, it.ID)
+		}
+	}
+	res.Items = focusItems
+	res.Status = summarizeEvaluateStatus(focusItems, req.Project != nil)
+	if canPreviewDefine(focusItems, req.Project != nil) {
+		uc.attachImpactPreview(&res, lang, req.Project, resolvedItems, req.Links, liveRev)
+	}
+	res.NextAction = evaluateNextAction(res)
+	return res, nil
+}
+
+func (uc EvaluateDomain) expandCheck(claim string, explicit []string) ([]string, error) {
+	check := cleanUniqueStrings(explicit)
+	if claim == "" {
+		return check, nil
+	}
+	doc, err := uc.classifier.ConceptSchema([]string{claim})
+	if err != nil {
+		return nil, fmt.Errorf("expand concept schema: %w", err)
+	}
+	for _, k := range doc.Concepts {
+		if !slices.Contains(check, k) {
+			check = append(check, k)
+		}
+	}
+	return check, nil
+}
+
+func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.UbiquitousLanguage, project *EvaluateProject, items []EvaluateItem, links []CandidateLink, liveRev string) {
+	recordable := make([]EvaluateItem, 0, len(items))
+	for i, it := range items {
+		st := res.Items[i].ModelStatus
+		if st == evalStatusSupportedChange || st == evalStatusRecordableQ || st == evalStatusAlreadySatisfied {
+			recordable = append(recordable, it)
+		}
+	}
+	if len(recordable) == 0 && project == nil {
+		return
+	}
+	defBatch, err := EvaluateItemsToDefineBatch(project, recordable, links, liveRev, "")
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		res.Status = evalStatusNeedsDetails
+		return
+	}
+	dry, err := uc.define.Execute(defBatch, false)
+	if err != nil {
+		res.Errors = append(res.Errors, err.Error())
+		res.Status = evalStatusNeedsDetails
+		return
+	}
+	var diff vocab.LanguageDiff
+	if dry.Diff != nil {
+		diff = *dry.Diff
+	}
+	impact := &ImpactPreview{
+		Diff:         diff,
+		AffectedRefs: collectAffectedRefs(lang, diff),
+		Errors:       dry.Errors,
+		Refusals:     dry.Refusals,
+	}
+	res.Impact = impact
+	if len(dry.Refusals) > 0 || len(dry.Errors) > 0 {
+		res.Status = evalStatusNeedsDetails
+		return
+	}
+	if diff.Empty() {
+		res.Status = evalStatusAlreadySatisfied
+		res.RequiredChanges = []string{}
+		for i := range res.Items {
+			if res.Items[i].ModelStatus == evalStatusSupportedChange {
+				res.Items[i].ModelStatus = evalStatusAlreadySatisfied
+			}
+		}
+		return
+	}
+	res.Status = evalStatusReadyToDefine
+	res.DefineRequest = &ReadyDefineRequest{
+		ExpectedRevision: liveRev,
+		Digest:           dry.Digest,
+		Project:          project,
+		Items:            recordable,
+		Links:            links,
+	}
+}
+
+// EvaluateItemsToDefineBatch converts unified EvaluateItem entries into a DefineBatch for DefineClassifiedDomain.
+func EvaluateItemsToDefineBatch(project *EvaluateProject, items []EvaluateItem, links []CandidateLink, expectedRev, digest string) (DefineBatch, error) {
+	batch := DefineBatch{
+		ExpectedRevision: strings.TrimSpace(expectedRev),
+		Digest:           strings.TrimSpace(digest),
+		Links:            slices.Clone(links),
+	}
+	if project != nil {
+		setName, setDesc := strings.TrimSpace(project.Name) != "", strings.TrimSpace(project.Description) != ""
+		if !setName && !setDesc {
+			return DefineBatch{}, fmt.Errorf("define input: project requires name or description")
+		}
+		batch.Project = &DefineProjectRequest{SetName: setName, Name: project.Name, SetDescription: setDesc, Description: project.Description}
+	}
+	for _, raw := range items {
+		it := normalizeEvaluateItem(raw)
+		if it.Repository != "" && strings.TrimSpace(it.Repository) == "" {
+			return DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only repository", it.ID)
+		}
+		if it.Factory != "" && strings.TrimSpace(it.Factory) == "" {
+			return DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only factory", it.ID)
+		}
+		if _, err := vocab.ParseRelationKind(it.Claim); err == nil {
+			from, to := strings.TrimSpace(it.From), strings.TrimSpace(it.To)
+			if from == "" || to == "" {
+				return DefineBatch{}, fmt.Errorf("define input: relation item %q requires non-empty from and to", it.ID)
+			}
+			batch.Relations = append(batch.Relations, DefineRelationInput{
+				DefineRelationRequest: DefineRelationRequest{
+					From:           from,
+					To:             to,
+					SetKind:        true,
+					Kind:           it.Claim,
+					SetDescription: strings.TrimSpace(it.Definition) != "",
+					Description:    it.Definition,
+				},
+				Evidence: it.Evidence,
+			})
+			continue
+		}
+		batch.Items = append(batch.Items, DefineEntryInput{
+			ID:       it.ID,
+			Evidence: it.Evidence,
+			Req: DefineDomainRequest{
+				Concept: it.Claim,
+				Context: it.Context,
+				Owner:   it.Owner,
+				Name:    it.Name,
+				Change: vocab.Change{
+					SetDefinition: it.Definition != "", Definition: it.Definition,
+					SetStatement: it.Statement != "", Statement: it.Statement,
+					SetOn: it.On != "", On: it.On,
+					SetVerifiedBy: len(it.VerifiedBy) > 0, VerifiedBy: it.VerifiedBy,
+					SetText: it.Text != "", Text: it.Text,
+					SetIdentity: it.Identity != "", Identity: it.Identity,
+					SetAliases: len(it.Aliases) > 0, Aliases: it.Aliases,
+					SetRepository: it.Repository != "", Repository: strings.TrimSpace(it.Repository),
+					SetFactory: it.Factory != "", Factory: strings.TrimSpace(it.Factory),
+					SetRaisedBy: it.RaisedBy != "", RaisedBy: it.RaisedBy,
+				},
+			},
+		})
+	}
+	return batch, nil
+}
+
+func compileEvidenceBlocks(itemID string, blocks []EvidenceBlock) ([]Evidence, []CandidateLink, error) {
+	if len(blocks) == 0 {
+		return nil, nil, nil
+	}
+	var facts []Evidence
+	var links []CandidateLink
+	for idx, b := range blocks {
+		kind := strings.ToLower(strings.TrimSpace(b.SourceKind))
+		if kind == "assumption" {
+			return nil, nil, fmt.Errorf("UNSUPPORTED_BUSINESS_VALUE: item %q evidence[%d] uses source_kind=assumption; cite customer_quote, owner_answer, recording, code, or test", itemID, idx)
+		}
+		switch kind {
+		case "customer_quote", "owner_answer", "recording", "code", "test":
+		default:
+			return nil, nil, fmt.Errorf("item %q evidence[%d]: invalid source_kind %q (allowed: customer_quote, owner_answer, recording, code, test)", itemID, idx, b.SourceKind)
+		}
+		src := strings.TrimSpace(b.Source)
+		quote := strings.TrimSpace(b.Quote)
+		if src == "" || quote == "" {
+			return nil, nil, fmt.Errorf("item %q evidence[%d]: source and quote are required", itemID, idx)
+		}
+		if len(b.Yes) == 0 && len(b.No) == 0 && len(b.Links) == 0 {
+			return nil, nil, fmt.Errorf("item %q evidence[%d]: supply at least one yes, no, or link", itemID, idx)
+		}
+		tag := fmt.Sprintf("[%s] %s: %s", kind, src, quote)
+		yesSet := map[string]bool{}
+		for _, rawP := range b.Yes {
+			p := strings.TrimSpace(rawP)
+			if p == "" {
+				return nil, nil, fmt.Errorf("item %q evidence[%d]: empty predicate in yes", itemID, idx)
+			}
+			yesSet[p] = true
+			facts = append(facts, Evidence{Predicate: p, Value: true, Source: tag})
+		}
+		for _, rawP := range b.No {
+			p := strings.TrimSpace(rawP)
+			if p == "" {
+				return nil, nil, fmt.Errorf("item %q evidence[%d]: empty predicate in no", itemID, idx)
+			}
+			if yesSet[p] {
+				return nil, nil, fmt.Errorf("item %q evidence[%d]: contradictory polarity for predicate %q within one evidence block", itemID, idx, p)
+			}
+			facts = append(facts, Evidence{Predicate: p, Value: false, Source: tag})
+		}
+		for _, l := range b.Links {
+			lk, to := strings.TrimSpace(l.Kind), strings.TrimSpace(l.To)
+			if lk == "" || to == "" {
+				return nil, nil, fmt.Errorf("item %q evidence[%d]: link requires non-empty kind and to", itemID, idx)
+			}
+			links = append(links, CandidateLink{From: itemID, Kind: lk, To: to})
+		}
+	}
+	return facts, links, nil
+}
+
+func parseIntent(raw string) (string, error) {
+	switch s := strings.ToLower(strings.TrimSpace(raw)); s {
+	case "", intentDomain:
+		return intentDomain, nil
+	case "presentation", "technical":
+		return s, nil
+	default:
+		return "", fmt.Errorf("unknown intent %q (allowed: domain, presentation, technical)", raw)
+	}
+}
+
+func normalizeEvaluateItems(items []EvaluateItem) []EvaluateItem {
+	out := make([]EvaluateItem, len(items))
+	for i, it := range items {
+		out[i] = normalizeEvaluateItem(it)
+	}
+	return out
+}
+
+func normalizeEvaluateItem(it EvaluateItem) EvaluateItem {
+	it.ID = strings.TrimSpace(it.ID)
+	it.Label = strings.TrimSpace(it.Label)
+	it.Context = strings.TrimSpace(it.Context)
+	it.Owner = strings.TrimSpace(it.Owner)
+	it.Name = strings.TrimSpace(it.Name)
+	it.Claim = strings.ToLower(strings.TrimSpace(it.Claim))
+	if it.Claim == "relation" {
+		it.Claim = conceptContextRelation
+	}
+	if it.Name == "" {
+		if idx := strings.LastIndex(it.ID, "/"); idx >= 0 && idx+1 < len(it.ID) {
+			it.Name = it.ID[idx+1:]
+		} else {
+			it.Name = it.ID
+		}
+	}
+	if it.ID == "" {
+		if it.Context != "" {
+			it.ID = it.Context + "/" + it.Name
+		} else {
+			it.ID = it.Name
+		}
+	}
+	return it
+}
+
+func exactOrAliasMatches(lang vocab.UbiquitousLanguage, ctx, name string) []vocab.DiscoveryMatch {
+	if name == "" {
+		return nil
+	}
+	disc := lang.Discover(vocab.DiscoveryQuery{Terms: []string{name}, Context: ctx, Level: 2})
+	var out []vocab.DiscoveryMatch
+	for _, m := range disc.Matches {
+		if m.MatchKind == matchKindExact || m.MatchKind == "alias" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.DiscoveryMatch) (string, string) {
+	resolved := it.Claim
+	if resolved == conceptContextRelation {
+		for _, v := range rep.Verdicts {
+			if v.Status == vocab.VerdictSupported {
+				if _, err := vocab.ParseRelationKind(v.Concept); err == nil {
+					resolved = v.Concept
+					break
+				}
+			}
+		}
+	}
+	v, ok := rep.Verdict(resolved)
+	if !ok && len(rep.Verdicts) == 1 {
+		v, ok = rep.Verdicts[0], true
+		resolved = v.Concept
+	}
+	if len(rep.Conflicts) > 0 || (ok && v.Status == vocab.VerdictConflict) {
+		return resolved, evalStatusConflict
+	}
+	if !ok {
+		return resolved, evalStatusUnresolved
+	}
+	switch v.Status {
+	case vocab.VerdictSupported:
+		if ArclintKind(resolved) == arclintKindNotRecorded {
+			return resolved, evalStatusExcludedNonDomain
+		}
+		if hasClassificationDisagreement(resolved, matches) {
+			return resolved, evalStatusDisagreement
+		}
+		if matchesExistingNoMutation(it, resolved, matches) {
+			return resolved, evalStatusAlreadySatisfied
+		}
+		return resolved, evalStatusSupportedChange
+	case vocab.VerdictDeferred:
+		return resolved, evalStatusDeferred
+	case vocab.VerdictContradicted:
+		return resolved, evalStatusContradicted
+	default:
+		return resolved, evalStatusUnresolved
+	}
+}
+
+func hasClassificationDisagreement(resolved string, matches []vocab.DiscoveryMatch) bool {
+	for _, m := range matches {
+		if m.Concept == resolved {
+			return false
+		}
+		if resolved == string(vocab.ConceptAggregateRoot) && m.Concept == string(vocab.ConceptAggregate) {
+			return false
+		}
+	}
+	return len(matches) > 0
+}
+
+func matchesExistingNoMutation(it EvaluateItem, resolved string, matches []vocab.DiscoveryMatch) bool {
+	for _, m := range matches {
+		if m.Concept != resolved {
+			continue
+		}
+		hasEdit := (it.Definition != "" && it.Definition != m.Definition) ||
+			(it.Statement != "" && it.Statement != m.Statement) ||
+			(it.On != "" && it.On != m.On) ||
+			(it.Identity != "" && it.Identity != m.Identity) ||
+			(it.Repository != "" && strings.TrimSpace(it.Repository) != m.Repository) ||
+			(it.Factory != "" && strings.TrimSpace(it.Factory) != m.Factory) ||
+			(it.RaisedBy != "" && it.RaisedBy != m.RaisedBy) ||
+			len(it.Aliases) > 0 || len(it.VerifiedBy) > 0
+		return !hasEdit
+	}
+	return false
+}
+
+func groupRankedQuestions(items []ItemReport) []GroupedQuestion {
+	maxRank := 0
+	for _, it := range items {
+		if len(it.NextQuestions) > maxRank {
+			maxRank = len(it.NextQuestions)
+		}
+	}
+	var out []GroupedQuestion
+	idxByKey := map[[4]string]int{}
+	for r := range maxRank {
+		for _, it := range items {
+			if r >= len(it.NextQuestions) {
+				continue
+			}
+			q := it.NextQuestions[r]
+			key := [4]string{q.Key, q.Participant, q.Space, q.Prompt}
+			idx, exists := idxByKey[key]
+			if !exists {
+				idx = len(out)
+				idxByKey[key] = idx
+				out = append(out, GroupedQuestion{
+					Key:         q.Key,
+					Participant: q.Participant,
+					Space:       q.Space,
+					Prompt:      q.Prompt,
+				})
+			}
+			out[idx].Targets = append(out[idx].Targets, QuestionTarget{
+				ID:    it.ID,
+				Rank:  r + 1,
+				Score: q.Score,
+			})
+		}
+	}
+	return out
+}
+
+func summarizeEvaluateStatus(items []EvaluatedItem, hasProject bool) string {
+	hasChange, hasDisagree, hasConflict, hasUnresolved, hasDeferred, hasContra := hasProject, false, false, false, false, false
+	for _, it := range items {
+		switch it.ModelStatus {
+		case evalStatusConflict:
+			hasConflict = true
+		case evalStatusDisagreement:
+			hasDisagree = true
+		case evalStatusUnresolved:
+			hasUnresolved = true
+		case evalStatusDeferred:
+			hasDeferred = true
+		case evalStatusContradicted:
+			hasContra = true
+		case evalStatusSupportedChange, evalStatusRecordableQ:
+			hasChange = true
+		}
+	}
+	switch {
+	case hasConflict:
+		return evalStatusConflict
+	case hasDisagree:
+		return evalStatusDisagreement
+	case hasUnresolved:
+		return evalStatusUnresolved
+	case hasDeferred:
+		return evalStatusDeferred
+	case hasContra:
+		return evalStatusContradicted
+	case hasChange:
+		return evalStatusSupportedChange
+	default:
+		return evalStatusAlreadySatisfied
+	}
+}
+
+func canPreviewDefine(items []EvaluatedItem, hasProject bool) bool {
+	hasAny := hasProject
+	for _, it := range items {
+		switch it.ModelStatus {
+		case evalStatusSupportedChange, evalStatusRecordableQ:
+			hasAny = true
+		case evalStatusAlreadySatisfied, evalStatusExcludedNonDomain:
+		default:
+			return false
+		}
+	}
+	return hasAny
+}
+
+func collectAffectedRefs(lang vocab.UbiquitousLanguage, diff vocab.LanguageDiff) []string {
+	var refs []string
+	paths := append(slices.Clone(diff.Updated), diff.Removed...)
+	for _, p := range paths {
+		_, rest, ok := strings.Cut(p, ":")
+		if !ok {
+			continue
+		}
+		parts := strings.Split(rest, "/")
+		term := parts[len(parts)-1]
+		ctx := ""
+		if len(parts) >= 2 {
+			ctx = parts[0]
+		}
+		disc := lang.Discover(vocab.DiscoveryQuery{Terms: []string{term}, Context: ctx, Level: 3})
+		for _, m := range disc.Matches {
+			if m.MatchKind != matchKindExact {
+				continue
+			}
+			for _, ref := range m.RelatedRefs {
+				if !slices.Contains(refs, ref) {
+					refs = append(refs, ref)
+				}
+			}
+		}
+	}
+	slices.Sort(refs)
+	return refs
+}
+
+func evaluateNextAction(res EvaluateResult) string {
+	switch res.Status {
+	case evalStatusReadyToDefine:
+		return "Call domain_define with the returned define_request (expected_revision, digest, and items) to commit atomically."
+	case evalStatusNeedsDetails:
+		return "Supply the missing required recording fields reported under impact.errors and re-run domain_evaluate."
+	case evalStatusConflict:
+		return "Resolve the surfaced conflicting evidence quotes with the stakeholder before re-evaluating."
+	case evalStatusDisagreement:
+		return "An existing entry is recorded under a different concept; explicitly remove or re-scope it before recording."
+	case evalStatusAlreadySatisfied:
+		return "No domain recording change is required; existing entries already match."
+	case evalStatusDeferred:
+		return "Business requirements are proven; route remaining design decisions to a developer or record an open question."
+	default:
+		return "Ask the top grouped question(s) for the appropriate participant and re-run domain_evaluate with the sourced answer."
+	}
+}

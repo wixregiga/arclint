@@ -36,23 +36,29 @@ type (
 		Cues    flexEv   `yaml:"cues"`
 	}
 	defineWireItem struct {
-		ID         string   `yaml:"id"`
-		Context    string   `yaml:"context"`
-		Facts      flexEv   `yaml:"facts"`
-		Cues       flexEv   `yaml:"cues"`
-		Concept    string   `yaml:"concept"`
-		Name       string   `yaml:"name"`
-		Owner      string   `yaml:"owner"`
-		Definition string   `yaml:"definition"`
-		Statement  string   `yaml:"statement"`
-		On         string   `yaml:"on"`
-		Text       string   `yaml:"text"`
-		Identity   string   `yaml:"identity"`
-		Aliases    []string `yaml:"aliases"`
-		Repository string   `yaml:"repository"`
-		Factory    string   `yaml:"factory"`
-		RaisedBy   string   `yaml:"raised_by"`
-		VerifiedBy []string `yaml:"verified_by"`
+		ID         string                      `yaml:"id"`
+		Label      string                      `yaml:"label"`
+		Context    string                      `yaml:"context"`
+		Facts      flexEv                      `yaml:"facts"`
+		Cues       flexEv                      `yaml:"cues"`
+		Evidence   []application.EvidenceBlock `yaml:"evidence"`
+		Concept    string                      `yaml:"concept"`
+		Claim      string                      `yaml:"claim"`
+		Check      []string                    `yaml:"check"`
+		Name       string                      `yaml:"name"`
+		Owner      string                      `yaml:"owner"`
+		Definition string                      `yaml:"definition"`
+		Statement  string                      `yaml:"statement"`
+		On         string                      `yaml:"on"`
+		Text       string                      `yaml:"text"`
+		Identity   string                      `yaml:"identity"`
+		Aliases    []string                    `yaml:"aliases"`
+		Repository string                      `yaml:"repository"`
+		Factory    string                      `yaml:"factory"`
+		RaisedBy   string                      `yaml:"raised_by"`
+		VerifiedBy []string                    `yaml:"verified_by"`
+		From       string                      `yaml:"from"`
+		To         string                      `yaml:"to"`
 	}
 )
 
@@ -94,6 +100,32 @@ func (Codec) DecodeBatch(raw []byte) (application.ClassificationBatch, error) {
 	return application.ClassificationBatch{Items: items, Links: doc.Links}, nil
 }
 
+// DecodeEvaluate strictly parses a JSON or YAML `arclint meta evaluate` request.
+func (Codec) DecodeEvaluate(raw []byte) (application.EvaluateRequest, error) {
+	var doc struct {
+		Intent           string                       `yaml:"intent"`
+		Audience         string                       `yaml:"audience"`
+		ExpectedRevision string                       `yaml:"expected_revision"`
+		Project          *application.EvaluateProject `yaml:"project"`
+		Items            []application.EvaluateItem   `yaml:"items"`
+		Links            flexLinks                    `yaml:"links"`
+	}
+	if err := decodeStrict(raw, &doc); err != nil {
+		return application.EvaluateRequest{}, fmt.Errorf("evaluate input: %w", err)
+	}
+	if p := doc.Project; p != nil && strings.TrimSpace(p.Name) == "" && strings.TrimSpace(p.Description) == "" {
+		return application.EvaluateRequest{}, fmt.Errorf("evaluate input: project requires name or description")
+	}
+	return application.EvaluateRequest{
+		Intent:           strings.TrimSpace(doc.Intent),
+		Audience:         strings.TrimSpace(doc.Audience),
+		ExpectedRevision: strings.TrimSpace(doc.ExpectedRevision),
+		Project:          doc.Project,
+		Items:            doc.Items,
+		Links:            doc.Links,
+	}, nil
+}
+
 // DecodeDefine strictly parses a JSON or YAML `arclint meta define` batch.
 func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	var doc struct {
@@ -106,11 +138,12 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 		Items     []defineWireItem `yaml:"items"`
 		Links     flexLinks        `yaml:"links"`
 		Relations []struct {
-			From        string `yaml:"from"`
-			To          string `yaml:"to"`
-			Kind        string `yaml:"kind"`
-			Description string `yaml:"description"`
-			Facts       flexEv `yaml:"facts"`
+			From        string                      `yaml:"from"`
+			To          string                      `yaml:"to"`
+			Kind        string                      `yaml:"kind"`
+			Description string                      `yaml:"description"`
+			Facts       flexEv                      `yaml:"facts"`
+			Evidence    []application.EvidenceBlock `yaml:"evidence"`
 		} `yaml:"relations"`
 	}
 	if err := decodeStrict(raw, &doc); err != nil {
@@ -123,7 +156,7 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 		ExpectedRevision: strings.TrimSpace(doc.ExpectedRevision),
 		Digest:           strings.TrimSpace(doc.Digest),
 		Links:            doc.Links,
-		Items:            make([]application.DefineEntryInput, len(doc.Items)),
+		Items:            make([]application.DefineEntryInput, 0, len(doc.Items)),
 	}
 	if p := doc.Project; p != nil {
 		setName, setDesc := strings.TrimSpace(p.Name) != "", strings.TrimSpace(p.Description) != ""
@@ -132,17 +165,33 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 		}
 		out.Project = &application.DefineProjectRequest{SetName: setName, Name: p.Name, SetDescription: setDesc, Description: p.Description}
 	}
-	for i, w := range doc.Items {
+	for _, w := range doc.Items {
 		if w.Repository != "" && strings.TrimSpace(w.Repository) == "" {
 			return application.DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only repository", strings.TrimSpace(w.ID))
 		}
 		if w.Factory != "" && strings.TrimSpace(w.Factory) == "" {
 			return application.DefineBatch{}, fmt.Errorf("define input: item %q has whitespace-only factory", strings.TrimSpace(w.ID))
 		}
-		out.Items[i] = application.DefineEntryInput{
-			ID: strings.TrimSpace(w.ID), Facts: w.Facts, Cues: w.Cues,
+		concept := strings.TrimSpace(w.Concept)
+		claim := strings.TrimSpace(w.Claim)
+		if concept != "" && claim != "" && concept != claim {
+			return application.DefineBatch{}, fmt.Errorf("define input: item %q specifies both concept %q and claim %q", strings.TrimSpace(w.ID), concept, claim)
+		}
+		if concept == "" {
+			concept = claim
+		}
+		if from, to := strings.TrimSpace(w.From), strings.TrimSpace(w.To); from != "" || to != "" {
+			out.Relations = append(out.Relations, application.DefineRelationInput{
+				DefineRelationRequest: application.DefineRelationRequest{From: from, To: to, SetKind: concept != "", Kind: concept, SetDescription: strings.TrimSpace(w.Definition) != "", Description: w.Definition},
+				Facts:                 w.Facts,
+				Evidence:              w.Evidence,
+			})
+			continue
+		}
+		out.Items = append(out.Items, application.DefineEntryInput{
+			ID: strings.TrimSpace(w.ID), Facts: w.Facts, Cues: w.Cues, Evidence: w.Evidence,
 			Req: application.DefineDomainRequest{
-				Concept: strings.TrimSpace(w.Concept), Context: strings.TrimSpace(w.Context), Owner: strings.TrimSpace(w.Owner), Name: strings.TrimSpace(w.Name),
+				Concept: concept, Context: strings.TrimSpace(w.Context), Owner: strings.TrimSpace(w.Owner), Name: strings.TrimSpace(w.Name),
 				Change: vocab.Change{
 					SetDefinition: w.Definition != "", Definition: w.Definition, SetStatement: w.Statement != "", Statement: w.Statement,
 					SetOn: w.On != "", On: w.On, SetVerifiedBy: len(w.VerifiedBy) > 0, VerifiedBy: w.VerifiedBy,
@@ -151,12 +200,13 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 					SetFactory: w.Factory != "", Factory: strings.TrimSpace(w.Factory), SetRaisedBy: w.RaisedBy != "", RaisedBy: w.RaisedBy,
 				},
 			},
-		}
+		})
 	}
 	for _, r := range doc.Relations {
 		out.Relations = append(out.Relations, application.DefineRelationInput{
 			DefineRelationRequest: application.DefineRelationRequest{From: strings.TrimSpace(r.From), To: strings.TrimSpace(r.To), SetKind: strings.TrimSpace(r.Kind) != "", Kind: strings.TrimSpace(r.Kind), SetDescription: strings.TrimSpace(r.Description) != "", Description: r.Description},
 			Facts:                 r.Facts,
+			Evidence:              r.Evidence,
 		})
 	}
 	return out, nil

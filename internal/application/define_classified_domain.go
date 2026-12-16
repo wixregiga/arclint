@@ -19,12 +19,14 @@ type (
 	// DefineRelationInput describes a context relation to classify and record.
 	DefineRelationInput struct {
 		DefineRelationRequest
-		Facts []Evidence
+		Facts    []Evidence
+		Evidence []EvidenceBlock
 	}
 	// DefineEntryInput pairs candidate evidence with a DefineDomainRequest.
 	DefineEntryInput struct {
 		ID          string
 		Facts, Cues []Evidence
+		Evidence    []EvidenceBlock
 		Req         DefineDomainRequest
 	}
 	// DefineBatch groups project, entries, links, and relations for gated recording.
@@ -171,13 +173,31 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 		if it.Req.Name == "" {
 			it.Req.Name = it.ID
 		}
+		if len(it.Evidence) > 0 {
+			evFacts, evLinks, err := compileEvidenceBlocks(it.ID, it.Evidence)
+			if err != nil {
+				return nil, err
+			}
+			it.Facts = append(slices.Clone(it.Facts), evFacts...)
+			cls.Links = append(cls.Links, evLinks...)
+		}
 		if it.Req.Concept != string(vocab.ConceptQuestion) {
 			cls.Items = append(cls.Items, CandidateInput{ID: it.ID, Context: it.Req.Context, Check: slices.DeleteFunc([]string{it.Req.Concept}, func(s string) bool { return s == "" }), Facts: it.Facts, Cues: it.Cues})
 		}
 	}
-	for i, r := range batch.Relations {
+	for i := range batch.Relations {
+		r := &batch.Relations[i]
 		relIDs[i] = fmt.Sprintf("relation:%s->%s#%d", r.From, r.To, i)
-		cls.Items = append(cls.Items, CandidateInput{ID: relIDs[i], Check: slices.DeleteFunc([]string{strings.TrimSpace(r.Kind)}, func(s string) bool { return s == "" }), Facts: r.Facts})
+		facts := slices.Clone(r.Facts)
+		if len(r.Evidence) > 0 {
+			evFacts, evLinks, err := compileEvidenceBlocks(relIDs[i], r.Evidence)
+			if err != nil {
+				return nil, err
+			}
+			facts = append(facts, evFacts...)
+			cls.Links = append(cls.Links, evLinks...)
+		}
+		cls.Items = append(cls.Items, CandidateInput{ID: relIDs[i], Check: slices.DeleteFunc([]string{strings.TrimSpace(r.Kind)}, func(s string) bool { return s == "" }), Facts: facts})
 	}
 	reports := make(map[string]ItemReport, len(cls.Items))
 	if len(cls.Items) > 0 {
