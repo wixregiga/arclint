@@ -152,7 +152,7 @@ criterion(specification, separate_criterion, test, yes).
 % Consistency boundaries
 criterion(aggregate, cluster,                        test,    yes).
 criterion(aggregate, invariant_boundary,             test,    yes).
-
+criterion(aggregate, immediate_exclusivity_required, test,    yes).
 criterion(aggregate, atomic_change,                  test,    yes).
 criterion(aggregate, one_root,                       test,    yes).
 criterion(aggregate, enforcement,                    discuss, yes).

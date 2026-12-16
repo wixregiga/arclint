@@ -6,17 +6,17 @@
 %   candidate(C).
 %   direct_fact(C, Pred, yes|no, Source).
 %   cue(C, Pred, yes|no, RuleId, Source).
-%   policy_status_input(C, proposed|adopted|rejected, Source).
 %   candidate_link(SourceCand, LinkKind, TargetCand).
 %   use_cues.
 
 % Silence Clingo warnings when optional input predicates are absent in a case
 #defined direct_fact/4.
 #defined cue/5.
-#defined policy_status_input/3.
 #defined candidate_link/3.
 #defined use_cues/0.
 #defined focus_concept/2.
+#defined stage2_derived/5.
+#defined derived_fact/5.
 
 % =============================================================================
 % 1. Transitive closure of predicate implications (including contrapositives)
@@ -30,19 +30,41 @@ pred(P) :- implies_eff(P, _, _, _).
 pred(P) :- implies_eff(_, _, P, _).
 
 % =============================================================================
-% 2. Hard evidence collection, propagation & explicit conflict detection
+% 2. Stratified hard evidence collection, paraconsistent propagation & conflict
 % =============================================================================
+% Stratum 1: local direct-fact closure and local conflict detection
+local_all(C, P, V)   :- direct_fact(C, P, V, _).
+local_all(C, P2, V2) :- local_all(C, P1, V1), implies_eff(P1, V1, P2, V2).
+local_conflict(C, P) :- local_all(C, P, yes), local_all(C, P, no).
+
+% Stratum 2: upstream cross-candidate transfer closure (gates Agg -> Root transfer)
+stage2_raw(C, P, V)   :- direct_fact(C, P, V, _).
+stage2_raw(C, P, V)   :- stage2_derived(C, P, V, _, _).
+stage2_all(C, P, V)   :- stage2_raw(C, P, V).
+stage2_all(C, P2, V2) :- stage2_all(C, P1, V1), implies_eff(P1, V1, P2, V2).
+stage2_conflict(C, P) :- stage2_all(C, P, yes), stage2_all(C, P, no).
+stage2_concept_conflict(C, K) :- candidate(C), effective_criterion(K, P, test, _), stage2_conflict(C, P).
+stage2_concept_conflict(C, K) :- candidate(C), effective_criterion(K, P, any, _), stage2_conflict(C, P).
+
+% Stratum 3: global evidence closure, explicit conflict detection, and clean closure
 ev_raw(C, P, V, direct(Src))          :- direct_fact(C, P, V, Src).
 ev_raw(C, P, V, derived(RuleId, Src)) :- derived_fact(C, P, V, RuleId, Src).
 
-ev_hard(C, P, V)  :- ev_raw(C, P, V, _).
-ev_hard(C, P2, V2) :- ev_hard(C, P1, V1), implies_eff(P1, V1, P2, V2).
+ev_all(C, P, V)   :- ev_raw(C, P, V, _).
+ev_all(C, P2, V2) :- ev_all(C, P1, V1), implies_eff(P1, V1, P2, V2).
 
 % Explicit conflict/2: NEVER silently collapses to UNSAT!
-conflict(C, P) :- ev_hard(C, P, yes), ev_hard(C, P, no).
+conflict(C, P) :- ev_all(C, P, yes), ev_all(C, P, no).
 
-pinned_hard(C, P, V) :- ev_hard(C, P, V), not conflict(C, P).
-has_hard(C, P)       :- ev_hard(C, P, _).
+% Clean closure: conflicted predicates NEVER propagate one-sided hard facts.
+ev_clean(C, P, V)   :- ev_raw(C, P, V, _), not conflict(C, P).
+ev_clean(C, P2, V2) :- ev_clean(C, P1, V1), implies_eff(P1, V1, P2, V2), not conflict(C, P2).
+
+pinned_hard(C, P, V) :- ev_clean(C, P, V).
+ev_hard(C, P, V)     :- pinned_hard(C, P, V).
+ev_hard(C, P, V)     :- conflict(C, P), ev_all(C, P, V).
+has_hard(C, P)       :- pinned_hard(C, P, _).
+has_hard(C, P)       :- conflict(C, P).
 
 % =============================================================================
 % 4. Open-world consistent world exploration via choice rules
@@ -98,6 +120,7 @@ discuss_review(C, K, P) :-
 
 % =============================================================================
 % Typed DAG role annotations on simultaneously supported concepts
+% =============================================================================
 active_realization(C, Realizer, Target) :-
     can_realize(Realizer, Target),
     supported_in_world(C, Realizer),
@@ -115,8 +138,8 @@ active_specialization(C, Sub, Super) :-
 #show contradicted_in_world/2.
 #show concept_conflict/2.
 #show conflict/2.
+#show pinned_hard/3.
 #show deferred/3.
-#show adoption_status/2.
 #show discuss_review/3.
 #show contrary_reason/4.
 #show active_cue/4.

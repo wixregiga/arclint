@@ -59,7 +59,7 @@ def catalog(meta):
     guidance = {(k, p): msg for k, p, msg in facts["contrary_msg"]}
     concepts = {}
     for k, definition in sorted(meta["concepts"].items()):
-        rules, gates, prompts = [], [], []
+        rules, prompts = [], []
         for child, owner, p, role, v in facts["requirement"]:
             if child != k:
                 continue
@@ -71,7 +71,7 @@ def catalog(meta):
             }
             if owner != k:
                 rule["inherited_from"] = owner
-            (gates if rule["provenance"] == "convention" else rules).append(rule)
+            rules.append(rule)
             prompt = dict(questions[p])
             if (owner, p) in guidance:
                 prompt["review"] = guidance[owner, p]
@@ -88,17 +88,16 @@ def catalog(meta):
             **provenance(f"concept({k})"),
             "criteria": rules,
             "relations": relations,
-            "interview": {"additional_criteria": gates, "questions": prompts},
+            "interview": {"questions": prompts},
         }
-    implications, heuristics = [], []
+    implications = []
     for p, v, q, w in facts["implies_pred"]:
-        item = {
-            "if": {p: v},
-            "then": {q: w},
-            **provenance(f"implies_pred({p},{v},{q},{w})"),
-        }
-        (heuristics if item["provenance"] == "convention" else implications).append(
-            item
+        implications.append(
+            {
+                "if": {p: v},
+                "then": {q: w},
+                **provenance(f"implies_pred({p},{v},{q},{w})"),
+            }
         )
     transfers = []
     for link, direction, target, rule in facts["transfer_rule"]:
@@ -133,7 +132,6 @@ def catalog(meta):
                 k: {"kind": t, "description": s} for k, t, s in facts["convention"]
             },
             "transfers": transfers,
-            "implications": heuristics,
             "turn_order": meta["turn_order"],
             "weights_quarter_points": meta["weight"],
         },
@@ -203,19 +201,18 @@ def card(data, key):
     if rel_count == 0:
         lines.append("  none declared")
 
-    # Neighbor contrasts: other concepts sharing any test/any predicate
+    # Neighbor contrasts: other concepts sharing any canonical test/any predicate
     my_preds = {
         r["predicate"]: (r["role"], r["expected"])
-        for r in concept["criteria"] + concept["interview"]["additional_criteria"]
+        for r in concept["criteria"]
         if r["role"] in ("test", "any")
     }
     contrasts = []
     for other_key, other_entry in data["concepts"].items():
         if other_key == key:
             continue
-        other_rules = other_entry["criteria"] + other_entry["interview"]["additional_criteria"]
         shared = []
-        for r in other_rules:
+        for r in other_entry["criteria"]:
             if r["role"] in ("test", "any") and r["predicate"] in my_preds:
                 _, my_exp = my_preds[r["predicate"]]
                 relation = "agrees on" if my_exp == r["expected"] else "opposes on"
@@ -227,21 +224,16 @@ def card(data, key):
         lines.extend(["", "Neighbor contrasts (shared test predicates)"])
         lines.extend(contrasts)
 
-    lines.extend(["", "ArcLint interview conventions"])
-    for gate in concept["interview"]["additional_criteria"]:
-        p = gate["predicate"]
-        lines.append(
-            f"  {roles[gate['role']]} {p} = {gate['expected']} (convention: {gate['basis']})"
-        )
-        lines.append(
-            "    " + data["conventions"]["policies"][gate["basis"]]["description"]
-        )
-
-    # Deferred gates applicable to this concept
+    lines.extend(["", "Interview routing & questions"])
     defer_map = {
-        "aggregate": ("deferral", "Deferred to developer once invariant_boundary and immediate_exclusivity_required are proven."),
-        "aggregate_root": ("deferral", "Deferred to developer once linked or co-located Aggregate boundary exclusivity is proven."),
-        "invariant": ("adoption", "Deferred while policy status is Proposed and awaits owner ratification."),
+        "aggregate": (
+            "boundary",
+            "Deferred to developer once canonical invariant_boundary and immediate_exclusivity_required are proven.",
+        ),
+        "aggregate_root": (
+            "boundary",
+            "Deferred to developer once linked or co-located Aggregate boundary exclusivity is proven.",
+        ),
     }
     if key in defer_map:
         pol_key, note = defer_map[key]
@@ -282,19 +274,31 @@ def schema_data(meta):
                     "focus_concepts": ["concept keys to inspect; omit for all 38"],
                     "direct_facts": [["<predicate>", "yes|no", "evidence quote or file:line"]],
                     "cues": [["<predicate>", "yes|no", "cue_rule_id", "evidence quote"]],
-                    "policy_status": "proposed | adopted | rejected (optional)",
-                    "policy_status_src": "evidence quote for policy_status (optional)",
                 }
             ],
-            "links": [
-                ["<source_cid>", "<link_kind>", "<target_cid>"]
-            ],
+            "links": [["<source_cid>", "<link_kind>", "<target_cid>"]],
         },
         "link_kinds": {
-            "governs_boundary": "Source cross-object invariant governs Target aggregate consistency boundary (do not use for single-field scalar checks).",
-            "exclusivity_for": "Source immediate-exclusivity rule proves immediate_exclusivity_required for Target aggregate boundary.",
-            "root_candidate_of": "Source entity candidate is the candidate root of Target aggregate boundary (syncs root_entity <-> one_root).",
-            "homonym_splits": "Two contexts using the same term differently undermine Target cross-team ubiquitous_language.",
+            "governs_boundary": (
+                "Source canonical invariant (requires expert_rule=yes and observable=yes on Source; "
+                "same candidate_context or unscoped) proves invariant_boundary=yes on Target aggregate boundary "
+                "(do not use for single-field scalar checks)."
+            ),
+            "exclusivity_for": (
+                "Source rule (requires immediate_exclusivity_required=yes on Source; same candidate_context "
+                "or unscoped) proves immediate_exclusivity_required=yes on Target aggregate boundary."
+            ),
+            "root_candidate_of": (
+                "Source entity candidate is a root candidate for Target aggregate boundary (same candidate_context "
+                "or unscoped). Forward: root_entity=yes -> one_root=yes on Target. Reverse: one_root=no -> "
+                "root_entity=no on Source; one_root=yes -> root_entity=yes ONLY when Target aggregate has all "
+                "5 canonical tests proven with no conflict AND Source is Target's sole linked root candidate."
+            ),
+            "homonym_splits": (
+                "Bypasses context scoping. Link >=2 distinct source context candidates (each with setting=yes "
+                "or model_boundary=yes) to a target ubiquitous_language candidate with shared_vocabulary=no; "
+                "emits context_splits on Target."
+            ),
         },
         "concepts": sorted(meta["concepts"].keys()),
         "predicates": predicates,
@@ -302,8 +306,11 @@ def schema_data(meta):
             "verdicts.<concept>.status": "Supported | Plausible | Deferred | Open | Contradicted | Conflict",
             "verdicts.<concept>.reason": "Deferred explanation (present when status == Deferred)",
             "verdicts.<concept>.reasons": "List of {pred, message} contradiction reasons (present when status == Contradicted)",
+            "verdicts.<concept>.conflicts": "Conflicting test/any predicates causing Conflict (present when status == Conflict)",
+            "verdicts.<concept>.missing_criteria": "Orthogonal still-unknown test/any predicates on a Conflict verdict",
             "verdicts.<concept>.backfill": "Minimal {prove, refute, prove_alternatives, refute_alternatives} sets",
             "verdicts.<concept>.discuss_review": "Advisory discuss predicates that failed or conflicted",
+            "link_diagnostics": "Explanations when caller-supplied links did not meet their preconditions",
             "next_questions": "Ranked formal rule predicates [{key, participant, space, score, prompt, if_yes, if_no}]",
         },
     }
@@ -314,7 +321,7 @@ def schema_markdown(meta):
     lines = [
         "# ArcLint Clingo DDD Classifier: Black-Box CLI Contract",
         "",
-        "Do not read solver `.py` or `.lp` internals. Supply only directly observed evidence as `direct_facts` (hard) or `cues` (defeasible); leave anything unknown omitted so Clingo ranks the highest-leverage next rule questions.",
+        "Do not read solver `.py` or `.lp` internals. Every concept criterion is strictly canonical (verbatim primary sources). Supply only directly observed evidence as `direct_facts` (hard) or `cues` (defeasible); leave anything unknown omitted so Clingo ranks the highest-leverage next rule questions.",
         "",
         "## Commands",
         "- `classifier.py schema [--format md|json]`",
@@ -344,8 +351,6 @@ def schema_markdown(meta):
             indent=2,
         ),
         "```",
-        "",
-        "Optional candidate fields: `policy_status` (`proposed` | `adopted` | `rejected`), `policy_status_src`.",
         "",
         "## Link Kinds (`links: [[src_cid, kind, dst_cid]]`)",
     ]
@@ -378,8 +383,6 @@ def classify_markdown(results):
         if res.get("candidate_context"):
             header += f" (context: `{res['candidate_context']}`)"
         lines.append(header)
-        if res.get("adoption_status") and res["adoption_status"] != "unconfirmed":
-            lines.append(f"- **Policy status:** `{res['adoption_status']}`")
         if res.get("predicate_conflicts"):
             lines.append(
                 "- **Predicate conflicts:** "
@@ -397,6 +400,10 @@ def classify_markdown(results):
                 for s in res["context_splits"]
             ]
             lines.append("- **Context splits:** " + ", ".join(splits))
+        if res.get("link_diagnostics"):
+            lines.append(
+                "- **Link diagnostics:** " + "; ".join(res["link_diagnostics"])
+            )
         lines.extend(
             [
                 "",
@@ -406,8 +413,6 @@ def classify_markdown(results):
         )
         for key, v in res["verdicts"].items():
             notes = []
-            if v.get("adoption_status") and v["adoption_status"] != "Unconfirmed":
-                notes.append(f"adoption={v['adoption_status']}")
             if v.get("specializes"):
                 notes.append("specializes " + ", ".join(v["specializes"]))
             if v.get("realizes"):
@@ -418,6 +423,10 @@ def classify_markdown(results):
                 notes.append(
                     "; ".join(f"{r['pred']}: {r['message']}" for r in v["reasons"])
                 )
+            if v.get("conflicts"):
+                notes.append("conflict on: " + ", ".join(v["conflicts"]))
+            if v.get("missing_criteria"):
+                notes.append("missing: " + ", ".join(v["missing_criteria"]))
             if v.get("discuss_review"):
                 notes.append("review: " + ", ".join(v["discuss_review"]))
             bf = v.get("backfill")

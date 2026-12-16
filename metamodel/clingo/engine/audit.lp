@@ -5,14 +5,22 @@
 %   1. Every concept is satisfiable (at least one conflict-free world supports it).
 %   2. No conflict-free world simultaneously supports two incompatible concepts.
 %   3. Every specializes(Sub, Super) edge is logically entailed in all worlds.
-%   4. Every formal predicate in any criterion is reachable via a question/bridge,
-%      every concept has at least one test criterion and citation, and specializes is acyclic.
+%   4. Every formal predicate in any criterion is reachable via a question, every
+%      question maps to a canonical predicate, every concept has a test and
+%      verbatim citation, specializes is acyclic, and zero non-canonical criteria
+%      or implications exist.
 %   5. Under empty evidence, every concept is strictly Open (neither Supported nor Contradicted).
+
+#defined interview_criterion/4.
+#defined interview_implication/4.
 
 % Structural audit checks (evaluated on metamodel facts directly)
 used_pred(P) :- effective_criterion(_, P, _, _).
 reachable_pred(P) :- formal_question(P, _, _, _).
 unreachable_pred(P) :- used_pred(P), not reachable_pred(P).
+issue(unused_question(P)) :- formal_question(P, _, _, _), not used_pred(P).
+issue(non_canonical_criterion(K, P)) :- interview_criterion(K, P, _, _).
+issue(non_canonical_implication(P, Q)) :- interview_implication(P, _, Q, _).
 
 concept_missing_test(K) :-
     concept(K, _, _, _, _),
@@ -34,13 +42,11 @@ specializes_cycle(K) :- specializes_tr(K, K).
 #show criterion_missing_citation/2.
 #show specializes_cycle/1.
 
-% @audit Canonical module vocabulary is closed. Interview gates never belong here.
+% @audit Canonical module vocabulary is closed. Conventions never belong here.
 allowed(("concept",5);("criterion",4);("citation",6);("paraphrase",6);("work",6);("provenance",3)).
 allowed(("specializes",2);("incompatible",2);("can_realize",2);("can_contain",2);("can_cause",2)).
 allowed(("implies_pred",4)).
 issue(leak(F,S)) :- canonical_use(F,S), not allowed(S).
-issue(overlap(K,P)) :- criterion(K,P,_,_), interview_criterion(K,P,_,_).
-
 
 edge(specializes(A,B),A,B) :- specializes(A,B).
 edge(incompatible(A,B),A,B) :- incompatible(A,B).
@@ -50,7 +56,7 @@ edge(can_cause(A,B),A,B) :- can_cause(A,B).
 canonical(concept(K)) :- concept(K,_,_,_,_).
 canonical(criterion(K,P,R,V)) :- criterion(K,P,R,V).
 canonical(I) :- edge(I,_,_).
-canonical(implies_pred(P,V,Q,W)) :- implies_pred(P,V,Q,W), not interview_implication(P,V,Q,W).
+canonical(implies_pred(P,V,Q,W)) :- implies_pred(P,V,Q,W).
 read_tier("Tier 1 · read";"Tier 2 · read";"Primary · read").
 verbatim_cited(K,P) :-
     citation(K,P,W,S,_,T), not paraphrase(K,P,W,S,_,T),
@@ -71,7 +77,6 @@ issue(bad_tag(I,T,B)) :- canonical(I), provenance(I,T,B), not source_kind(T).
 issue(bad_basis(I,B)) :- canonical(I), provenance(I,_,B), not grounded(B).
 issue(unknown_work(W)) :- citation(_,_,W,_,_,_), not work(W,_,_,_,_,_).
 issue(unknown_convention(I,B)) :- provenance(I,convention,B), not convention(B,_,_).
-issue(missing_gate(K,P)) :- interview_criterion(K,P,R,V), not provenance(criterion(K,P,R,V),convention,_).
 issue(bad_count) :- #count { K : concept(K,_,_,_,_) } != 38.
 issue(unknown_owner(K)) :- effective_criterion(K,_,_,_), not concept(K,_,_,_,_).
 issue(missing_endpoint(I)) :- edge(I,A,_), not canonical(concept(A)).

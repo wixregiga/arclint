@@ -1,38 +1,12 @@
-% @convention Interview thresholds. These tests supplement the sourced criteria.
-% A business rule can be proposed. Enforcing it as an invariant needs sign-off.
-% Ask for immediate exclusivity before choosing a boundary. Require a human
-% actor and a completed outcome to distinguish workflows from displays or alerts.
-interview_criterion(business_rule, policy_adopted, discuss, yes).
-interview_criterion(invariant, policy_adopted, test, yes).
-interview_criterion(aggregate, immediate_exclusivity_required, test,    yes).
-interview_criterion(use_case, actor_initiated, test, yes).
-interview_criterion(use_case, goal_outcome,    test, yes).
-
-% @convention A single candidate may be discussed as a boundary and its root.
-interview_implication(one_root,    yes, root_entity, yes).
-interview_implication(root_entity, yes, one_root,    yes).
-
-implies_pred(P,V,Q,W) :- interview_implication(P,V,Q,W).
-
-% 6. Policy Adoption Status (separates semantic fit from ratification, e.g. Y10)
 % =============================================================================
-adoption_status(C, proposed) :-
-    candidate(C),
-    policy_status_input(C, proposed, _),
-    not pinned_hard(C, policy_adopted, yes),
-    not pinned_hard(C, policy_adopted, no).
-adoption_status(C, adopted)    :- candidate(C), pinned_hard(C, policy_adopted, yes).
-adoption_status(C, rejected)   :- candidate(C), pinned_hard(C, policy_adopted, no).
-adoption_status(C, conflicted) :- candidate(C), conflict(C, policy_adopted).
-adoption_status(C, unconfirmed) :-
-    candidate(C),
-    not adoption_status(C, proposed),
-    not adoption_status(C, adopted),
-    not adoption_status(C, rejected),
-    not adoption_status(C, conflicted).
+% ArcLint DDD Classifier: Interview Deferral, Explanations & Defeasible Cues
+% =============================================================================
+% Canonical criteria and implications live exclusively in canonical/.
+% This file never adds non-canonical criteria or alters canonical Supported /
+% Contradicted verdicts.
 
 % =============================================================================
-% 7. Deferred Status (business requirement proven, design/ratification open)
+% 1. Deferred Status (canonical business requirements proven, design open)
 % =============================================================================
 hard_contradicted(C, K) :-
     candidate(C),
@@ -51,7 +25,8 @@ has_unpinned_expert_test(C, K) :-
     not has_hard(C, P),
     formal_question(P, _, domain_expert, _).
 
-% Aggregate deferral: business invariant + immediate exclusivity proven, remaining tests belong to the developer
+% Aggregate deferral: canonical business invariant + immediate exclusivity proven;
+% remaining transactional boundary and root choices belong to the developer.
 deferred(C, aggregate, "Business invariant and immediate exclusivity are proven; transactional boundary and root selection are deferred to the developer.") :-
     candidate(C),
     pinned_hard(C, invariant_boundary, yes),
@@ -63,27 +38,22 @@ deferred(C, aggregate, "Business invariant and immediate exclusivity are proven;
 
 % Aggregate Root deferral (on same candidate or linked root candidate):
 deferred(C, aggregate_root, "Boundary exclusivity is proven; Aggregate Root designation is deferred to the developer.") :-
-    deferral_boundary(C,C),
+    deferral_boundary(C, C),
     not hard_contradicted(C, aggregate_root),
     not concept_conflict(C, aggregate_root),
     not has_hard(C, root_entity).
 
 deferred(Root, aggregate_root, "Linked Aggregate boundary exclusivity is proven; Aggregate Root designation is deferred to the developer.") :-
-    deferral_boundary(Root,Agg), Root != Agg,
+    deferral_boundary(Root, Agg), Root != Agg,
     not hard_contradicted(Root, aggregate_root),
     not concept_conflict(Root, aggregate_root),
     not has_hard(Root, root_entity).
 
-% Invariant policy-ratification deferral (e.g. Y10):
-deferred(C, invariant, "Business rule subject matter is established, but policy is Proposed and awaits owner ratification before enforcing as an Invariant.") :-
-    candidate(C),
-    pinned_hard(C, expert_rule, yes),
-    adoption_status(C, proposed),
-    not hard_contradicted(C, invariant),
-    not concept_conflict(C, invariant).
+deferral_boundary(C, C) :- deferred(C, aggregate, _).
+deferral_boundary(C, A) :- scoped_link(C, root_candidate_of, A), deferred(A, aggregate, _).
 
 % =============================================================================
-% 8. Contextual Contrary Reasons (fixes Matrix!F70) & DAG Role Annotations
+% 2. Contextual Contrary Reasons (fixes Matrix!F70)
 % =============================================================================
 command_returns_reason(C, "It combines a change and a result under strict command-query separation.") :-
     candidate(C), pinned_hard(C, returns_information, yes), pinned_hard(C, changes_state, yes).
@@ -110,6 +80,7 @@ contrary_reason(C, K, P, Msg) :-
     not contrary_msg(K, P, _),
     (K, P) != (command, returns_information).
 
+% =============================================================================
 % 3. Defeasible cues (retracted cleanly if contradicted by hard evidence or cues)
 % =============================================================================
 cue_conflict(C, P) :- cue(C, P, yes, _, _), cue(C, P, no, _, _).
@@ -154,11 +125,3 @@ pinned(C, P, V) :-
     not cued_conflict(C, P),
     not conflict(C, P).
 has_pinned(C, P) :- pinned(C, P, _).
-
-% =============================================================================
-
-% @convention An explicit owner decision carries the same weight as sign-off.
-derived_fact(C,policy_adopted,yes,owner,S) :- policy_status_input(C,adopted,S).
-derived_fact(C,policy_adopted,no,owner,S) :- policy_status_input(C,rejected,S).
-deferral_boundary(C,C) :- deferred(C,aggregate,_).
-deferral_boundary(C,A) :- scoped_link(C,root_candidate_of,A), deferred(A,aggregate,_).

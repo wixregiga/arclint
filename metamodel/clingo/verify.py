@@ -1,30 +1,31 @@
-"""Verify public views, source hygiene and plain-language examples."""
+"""Verify public views, canonical purity, source hygiene and plain-language examples."""
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
+from pathlib import Path
 import subprocess
 import sys
-from dataclasses import replace
-from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
 
 from classifier import (
-    HERE,
-    ENGINE,
-    MODEL,
     AUDIT_FILE,
+    ENGINE,
+    HERE,
+    MODEL,
     CandidateInput,
     evaluate_candidates,
+    extract_atoms,
     load_metamodel_metadata,
     run_clingo,
-    extract_atoms,
 )
 
 
 def verify_case(case, meta):
     candidates = [
-        CandidateInput(**c, focus_concepts=list(case["expect"][c["cid"]]))
+        CandidateInput(**c, focus_concepts=list(case["expect"].get(c["cid"], ())))
         for c in case["candidates"]
     ]
     results = evaluate_candidates(
@@ -41,12 +42,35 @@ def verify_case(case, meta):
     if "realizes" in case:
         cid, key, target = case["realizes"]
         assert target in results[cid]["verdicts"][key]["realizes"]
-    if "adoption" in case:
-        cid, status = case["adoption"]
-        assert results[cid]["adoption_status"] == status
     if "next" in case:
         cid, key = case["next"]
-        assert results[cid]["next_questions"][0]["key"] == key
+        qs = results[cid]["next_questions"]
+        assert qs and qs[0]["key"] == key, (cid, key, qs)
+    if "review" in case:
+        cid, key, preds = case["review"]
+        assert sorted(results[cid]["verdicts"][key].get("discuss_review", [])) == sorted(
+            preds
+        ), (cid, key, results[cid]["verdicts"][key])
+    if "conflicts" in case:
+        cid, key, preds = case["conflicts"]
+        assert sorted(results[cid]["verdicts"][key].get("conflicts", [])) == sorted(
+            preds
+        ), (cid, key, results[cid]["verdicts"][key])
+    if "missing_criteria" in case:
+        cid, key, preds = case["missing_criteria"]
+        assert sorted(
+            results[cid]["verdicts"][key].get("missing_criteria", [])
+        ) == sorted(preds), (cid, key, results[cid]["verdicts"][key])
+    if "splits" in case:
+        cid, ctx_a, ctx_b = case["splits"]
+        assert {"context_a": ctx_a, "context_b": ctx_b} in results[cid][
+            "context_splits"
+        ], results[cid]["context_splits"]
+    if "link_diag" in case:
+        cid, snippet = case["link_diag"]
+        assert any(
+            snippet in d for d in results[cid].get("link_diagnostics", [])
+        ), (cid, snippet, results[cid].get("link_diagnostics"))
     if "reason" in case:
         cid, key, text = case["reason"]
         assert any(
@@ -64,7 +88,7 @@ def verify_case(case, meta):
     for cid in case.get("no_transfer", []):
         assert not any(
             f["rule_id"].startswith("xcand_") for f in results[cid]["derived_facts"]
-        )
+        ), results[cid]["derived_facts"]
     if "acyclic" in case:
         cid, key = case["acyclic"]
         graph = results[cid]["verdicts"][key]["justification"]
@@ -72,7 +96,11 @@ def verify_case(case, meta):
         for edge in graph:
             if "from" in edge:
                 dst = (edge["candidate"], edge["predicate"], edge["value"])
-                src = (edge["from"]["candidate"], edge["from"]["predicate"], edge["from"]["value"])
+                src = (
+                    edge["from"]["candidate"],
+                    edge["from"]["predicate"],
+                    edge["from"]["value"],
+                )
                 adj.setdefault(dst, []).append(src)
         visiting: set[tuple[str, str, str]] = set()
         visited: set[tuple[str, str, str]] = set()
@@ -150,42 +178,53 @@ def replay_all_concepts(meta):
 def verify():
     if not __debug__:
         raise RuntimeError("Run verification with Python assertions enabled")
-    generated = cli("export-catalog", "--format", "yaml")
+    meta = load_metamodel_metadata()
+    import views
+
+    catalog = views.catalog(meta)
+    generated = views.render(catalog, "yaml")
     if generated != (HERE / "CATALOG.yaml").read_text():
         raise SystemExit(
             "CATALOG.yaml drift. Regenerate with export-catalog --format yaml."
         )
-    catalog = json.loads(cli("export-catalog"))
     assert catalog == yaml.safe_load(generated)
     assert len(catalog["concepts"]) == 38
-    inv_card = cli("inspect", "invariant")
+    inv_card = views.card(catalog, "invariant")
     for expected_snippet in (
         "Can be expressed by Assertion",
         "[verbatim]",
         "inherited from Business Rule",
         "Neighbor contrasts",
-        "Deferred gate",
         "Interview questions & canonical tags:",
     ):
         assert expected_snippet in inv_card, (expected_snippet, inv_card)
     assert "\u2014" not in inv_card, "Em dash found in inspect output"
     assert "[paraphrase" not in inv_card, "Invariant must be 100% verbatim-sourced"
     assert "fed by observable" not in inv_card, "Inspect card must stay rules-only"
-    schema_md = cli("schema")
-    schema_js = json.loads(cli("schema", "--format", "json"))
+    assert "policy_adopted" not in inv_card, "Non-canonical policy_adopted leaked into invariant"
+    agg_card = views.card(catalog, "aggregate")
+    assert "immediate_exclusivity_required = yes (inferred)" in agg_card, agg_card
+    assert "Deferred gate" in agg_card, agg_card
+    schema_md = views.schema_markdown(meta)
+    schema_js = views.schema_data(meta)
     assert len(schema_js["concepts"]) == 38
     assert "Formal Rule Predicates" in schema_md
     assert "governs_boundary" in schema_md
+    assert "shared_vocabulary=no" in schema_md
+    assert "sole linked root candidate" in schema_md
     questions_text = (HERE / "conventions" / "questions.lp").read_text()
-    for leaked in (
+    for forbidden in (
         "engine hours",
         "dollar amount",
         "overlapping shifts",
         "booking the same machine",
         "approval and payout",
+        "policy_adopted",
+        "actor_initiated",
+        "goal_outcome",
     ):
-        assert leaked not in schema_md, leaked
-        assert leaked not in questions_text, leaked
+        assert forbidden not in schema_md, forbidden
+        assert forbidden not in questions_text, forbidden
     for entry in catalog["concepts"].values():
         assert set(entry["relations"]) == {
             "specializes",
@@ -194,6 +233,7 @@ def verify():
             "can_contain",
             "can_cause",
         }
+        assert "additional_criteria" not in entry["interview"]
         for rule in entry["criteria"]:
             assert rule["citations"] and rule["provenance"] in ("quoted", "inferred")
         for q in entry["interview"]["questions"]:
@@ -207,7 +247,7 @@ def verify():
             assert q["participant_basis"]["provenance"] == (
                 "quoted" if direct else "inferred"
             )
-    print("[PASS] 38 concept cards, YAML/JSON parity, 0 catalog drift")
+    print("[PASS] 38 canonical concept cards, YAML/JSON parity, 0 catalog drift")
     examples = yaml.safe_load((HERE / "truth_cases.yaml").read_text())
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "input.json"
@@ -225,20 +265,26 @@ def verify():
         ), outputs[0]["asset"]["next_questions"]
         md_report = cli("classify", path, "--format", "md")
         assert "## `asset`" in md_report and "**Next rule questions:**" in md_report
-        path = Path(tmp) / "bad.lp"
-        path.write_text('convention(rogue,test,"misplaced") :- absent.\n')
-        probe = f'canonical_file("{path}"). can_cause(domain,entity).'
+        bad_lp = Path(tmp) / "bad.lp"
+        bad_lp.write_text('convention(rogue,test,"misplaced") :- absent.\n')
+        probe = (
+            f'canonical_file("{bad_lp}"). '
+            "can_cause(domain,entity). "
+            "interview_criterion(use_case,fake_gate,test,yes). "
+            "interview_implication(one_root,yes,root_entity,yes)."
+        )
         atoms = extract_atoms(
             run_clingo(MODEL + [ENGINE / "ownership.lp", AUDIT_FILE], probe)
         )
         assert any(a.startswith("issue(leak(") for a in atoms), atoms
         assert "issue(uncited(can_cause(domain,entity)))" in atoms, atoms
+        assert "issue(non_canonical_criterion(use_case,fake_gate))" in atoms, atoms
+        assert "issue(non_canonical_implication(one_root,root_entity))" in atoms, atoms
         # Negative D16 check: paraphrase-only criterion must fail audit
         para_probe = 'criterion(domain,dummy_p,test,yes). paraphrase(domain,dummy_p,"evans2015","Definitions","vi","summary").'
         para_atoms = extract_atoms(run_clingo(MODEL + [AUDIT_FILE], para_probe))
         assert "issue(paraphrase_only(domain,dummy_p))" in para_atoms, para_atoms
-    print("[PASS] Classification parity and negative audit controls (incl. D16 paraphrase_only)")
-    meta = load_metamodel_metadata()
+    print("[PASS] Classification parity and negative canonical-purity audit controls")
     # Fast deterministic pairwise closure check over all 703 concept pairs
     implies_map: dict[tuple[str, str], set[tuple[str, str]]] = {}
     opp = {"yes": "no", "no": "yes"}
@@ -262,8 +308,16 @@ def verify():
 
     concept_reqs: dict[str, list[list[tuple[str, str]]]] = {}
     for k in meta["concepts"]:
-        tests = [(c["pred"], c["expected"]) for c in meta["criteria"].get(k, []) if c["role"] == "test"]
-        anys = [(c["pred"], c["expected"]) for c in meta["criteria"].get(k, []) if c["role"] == "any"]
+        tests = [
+            (c["pred"], c["expected"])
+            for c in meta["criteria"].get(k, [])
+            if c["role"] == "test"
+        ]
+        anys = [
+            (c["pred"], c["expected"])
+            for c in meta["criteria"].get(k, [])
+            if c["role"] == "any"
+        ]
         concept_reqs[k] = [tests + [a] for a in anys] if anys else [tests]
 
     def can_co_support(a: str, b: str) -> bool:
@@ -278,13 +332,17 @@ def verify():
     for op in ("command", "query", "use_case", "application_service", "domain_service"):
         assert not can_co_support("domain_event", op), f"domain_event overlaps {op}"
     assert not can_co_support("aggregate", "value_object"), "aggregate overlaps value_object"
-    print(f"[PASS] Deterministic pairwise exclusion check ({len(meta['relations']['incompatible'])} incompatible pairs verified)")
+    print(
+        f"[PASS] Deterministic pairwise exclusion check ({len(meta['relations']['incompatible'])} incompatible pairs verified)"
+    )
     replay_all_concepts(meta)
-    for case in examples:
-        try:
-            verify_case(case, meta)
-        except Exception as exc:
-            raise AssertionError(case["name"]) from exc
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [(case["name"], pool.submit(verify_case, case, meta)) for case in examples]
+        for name, fut in futs:
+            try:
+                fut.result()
+            except Exception as exc:
+                raise AssertionError(name) from exc
     print(f"[PASS] {len(examples)} truth cases including minimal witness replay")
 
 

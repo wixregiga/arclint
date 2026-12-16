@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from functools import lru_cache
 import json
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import views
@@ -28,12 +30,23 @@ BASE_FILES = MODEL + [ENGINE / "engine.lp"]
 AUDIT_FILE = ENGINE / "audit.lp"
 
 
-def clingo_cmd() -> list[str]:
-    """Resolve `clingo` directly if on PATH (e.g. inside `mise exec`), else via `mise exec`."""
-    if shutil.which("clingo"):
-        return ["clingo"]
+@lru_cache(maxsize=1)
+def clingo_cmd() -> tuple[str, ...]:
+    """Resolve `clingo` once per process (avoid repeating `mise exec` overhead)."""
+    direct = shutil.which("clingo")
+    if direct:
+        return (direct,)
     if shutil.which("mise"):
-        return ["mise", "exec", "--", "clingo"]
+        proc = subprocess.run(
+            ["mise", "which", "clingo"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        resolved = proc.stdout.strip()
+        if proc.returncode == 0 and resolved and Path(resolved).is_file():
+            return (resolved,)
+        return ("mise", "exec", "--", "clingo")
     raise RuntimeError("clingo not found on PATH and mise is unavailable")
 
 
@@ -43,7 +56,7 @@ def run_clingo(
     extra_args: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run Clingo with JSON output (`--outf=2`) and return parsed JSON."""
-    cmd = clingo_cmd() + ["-Wno-atom-undefined", "--outf=2"]
+    cmd = [*clingo_cmd(), "-Wno-atom-undefined", "--outf=2"]
     if extra_args:
         cmd.extend(extra_args)
     cmd.extend(str(p) for p in lp_files)
@@ -101,7 +114,7 @@ def extract_optimal_models(clingo_json: dict[str, Any]) -> list[list[str]]:
 
 
 def enumerate_minimal_alternatives(
-    base_prog: str,
+    cand_abduct_prog: str,
     cid: str,
     concept: str,
     direction: str,
@@ -111,13 +124,13 @@ def enumerate_minimal_alternatives(
     """Enumerate all cardinality-minimal witness sets for one (cid, concept, direction),
     sorted by total interview ask cost (lowest effort first)."""
     probe = (
-        base_prog
+        cand_abduct_prog
         + "custom_request.\n"
         + "enumerate_all.\n"
         + f"request({cid},{concept},{direction}).\n"
     )
     sol = run_clingo(
-        BASE_FILES + [ENGINE / "abduction.lp"],
+        MODEL + [ENGINE / "abduction.lp"],
         probe,
         ["--opt-mode=optN", "--project", f"--models={max_models}", "--opt-strategy=usc"],
     )
@@ -274,8 +287,6 @@ class CandidateInput:
     cues: list[tuple[str, str, str, str]] = field(
         default_factory=list
     )  # (pred, yes|no, rule_id, src)
-    policy_status: str | None = None  # proposed | adopted | rejected
-    policy_status_src: str = ""
     candidate_context: str | None = None
 
 
@@ -287,8 +298,6 @@ def validate_batch(candidates, links, meta):
     for c in candidates:
         if not re.fullmatch("[a-z][A-Za-z0-9_]*", c.cid):
             raise ValueError(f"Invalid candidate id {c.cid!r}")
-        if c.policy_status not in (None, "proposed", "adopted", "rejected"):
-            raise ValueError(f"Unknown owner decision {c.policy_status!r}")
         if set(c.focus_concepts) - meta["concepts"].keys():
             raise ValueError(f"Unknown focus concept for {c.cid}")
         for answers in (c.direct_facts, c.cues):
@@ -313,10 +322,6 @@ def candidate_to_lp(cand: CandidateInput, cid_override: str | None = None) -> li
         lines.append(f"direct_fact({cid}, {p}, {v}, {asp_quote(src)}).")
     for p, v, rid, src in cand.cues:
         lines.append(f"cue({cid}, {p}, {v}, {rid}, {asp_quote(src)}).")
-    if cand.policy_status:
-        lines.append(
-            f"policy_status_input({cid}, {cand.policy_status}, {asp_quote(cand.policy_status_src)})."
-        )
     return lines
 
 
@@ -325,7 +330,7 @@ def links_to_lp(links: list[tuple[str, str, str]]) -> list[str]:
 
 
 def trace_graph(atoms):
-    """Project the solver's finite graph, preserving shared and cyclic edges."""
+    """Project the solver's finite graph, preserving shared edges."""
     graph = defaultdict(list)
     for atom in sorted(atoms):
         pred, args = parse_atom(atom)
@@ -344,6 +349,88 @@ def trace_graph(atoms):
             edge["from"] = dict(zip(("candidate", "predicate", "value"), parent))
         graph[cid, key].append(edge)
     return graph
+
+
+def _collect_link_diagnostics(
+    candidates: list[CandidateInput],
+    links: list[tuple[str, str, str]],
+    parsed: dict[str, dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Surface clear explanations when caller-supplied links do not fire."""
+    by_id = {c.cid: c for c in candidates}
+    diags: dict[str, list[str]] = defaultdict(list)
+    homonym_by_target: dict[str, list[str]] = defaultdict(list)
+    root_by_agg: dict[str, list[str]] = defaultdict(list)
+
+    for src, kind, dst in links:
+        if kind == "homonym_splits":
+            homonym_by_target[dst].append(src)
+        elif kind == "root_candidate_of":
+            root_by_agg[dst].append(src)
+
+    for dst, sources in homonym_by_target.items():
+        if parsed[dst]["context_splits"]:
+            continue
+        uniq_sources = sorted(set(sources))
+        setting_sources = [
+            s for s in uniq_sources if parsed[s]["pinned_hard"].get("setting") == "yes"
+        ]
+        reasons = []
+        if len(uniq_sources) < 2:
+            reasons.append("requires >=2 distinct source context candidates linked to target")
+        elif len(setting_sources) < 2:
+            missing = [s for s in uniq_sources if s not in setting_sources]
+            reasons.append(
+                f"source context(s) {', '.join(missing)} lack setting=yes (or model_boundary=yes)"
+            )
+        if parsed[dst]["pinned_hard"].get("shared_vocabulary") != "no":
+            reasons.append("target lacks shared_vocabulary=no")
+        if reasons:
+            diags[dst].append(f"homonym_splits did not fire: {'; '.join(reasons)}")
+
+    for src, kind, dst in links:
+        if kind == "homonym_splits":
+            continue
+        ctx_s = by_id[src].candidate_context
+        ctx_d = by_id[dst].candidate_context
+        if ctx_s and ctx_d and ctx_s != ctx_d:
+            diags[dst].append(
+                f"{kind} ({src} -> {dst}) blocked by different candidate_context ({ctx_s} != {ctx_d})"
+            )
+            continue
+        if kind == "root_candidate_of":
+            derived_on_src = {
+                (d["rule_id"], d["source"]) for d in parsed[src]["derived_facts"]
+            }
+            derived_on_dst = {
+                (d["rule_id"], d["source"]) for d in parsed[dst]["derived_facts"]
+            }
+            if (
+                ("xcand_agg_to_root", dst) not in derived_on_src
+                and ("xcand_root_to_agg", src) not in derived_on_dst
+                and parsed[dst]["pinned_hard"].get("one_root") == "yes"
+                and parsed[src]["pinned_hard"].get("root_entity") != "yes"
+            ):
+                same_ctx_roots = [
+                    r
+                    for r in set(root_by_agg[dst])
+                    if not (
+                        by_id[r].candidate_context
+                        and ctx_d
+                        and by_id[r].candidate_context != ctx_d
+                    )
+                ]
+                if len(same_ctx_roots) > 1:
+                    diags[src].append(
+                        f"root_candidate_of ({src} -> {dst}) did not designate root_entity: "
+                        f"multiple competing root candidates ({', '.join(sorted(same_ctx_roots))})"
+                    )
+                elif "aggregate" not in parsed[dst]["cautious_supported"]:
+                    diags[src].append(
+                        f"root_candidate_of ({src} -> {dst}) did not designate root_entity: "
+                        f"target aggregate {dst} is not fully Supported"
+                    )
+    return diags
 
 
 def evaluate_candidates(
@@ -366,36 +453,46 @@ def evaluate_candidates(
     prog_lines.extend(links_to_lp(links))
     base_prog = "\n".join(prog_lines) + "\n"
 
-    # Pass 1: Strict Cautious (holds in ALL consistent worlds)
-    cautious_json = run_clingo(
-        BASE_FILES + [ENGINE / "trace.lp"],
-        base_prog,
-        ["--enum-mode=cautious", "--quiet=1"],
-    )
+    # Run Passes 1, 2, 3 concurrently (all 3 read the exact same base_prog!)
+    has_any_cues = any(c.cues for c in candidates)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_cautious = pool.submit(
+            run_clingo,
+            BASE_FILES + [ENGINE / "trace.lp"],
+            base_prog,
+            ["--enum-mode=cautious", "--quiet=1"],
+        )
+        f_brave = pool.submit(
+            run_clingo,
+            BASE_FILES,
+            base_prog,
+            ["--enum-mode=brave", "--quiet=1"],
+        )
+        f_cued = (
+            pool.submit(
+                run_clingo,
+                BASE_FILES + [ENGINE / "trace.lp"],
+                base_prog + "use_cues.\n",
+                ["--enum-mode=cautious", "--quiet=1"],
+            )
+            if has_any_cues
+            else None
+        )
+        cautious_json = f_cautious.result()
+        brave_json = f_brave.result()
+        cued_json = f_cued.result() if f_cued is not None else cautious_json
+
     if cautious_json["Result"] != "SATISFIABLE":
         raise RuntimeError(f"Unexpected UNSAT in strict cautious pass: {cautious_json}")
     cautious_atoms = extract_atoms(cautious_json)
 
-    # Pass 2: Strict Brave (holds in AT LEAST ONE consistent world)
-    brave_json = run_clingo(
-        BASE_FILES,
-        stdin_program=base_prog,
-        extra_args=["--enum-mode=brave", "--quiet=1"],
-    )
-    brave_atoms = extract_atoms(brave_json)
-
     if brave_json["Result"] != "SATISFIABLE":
         raise RuntimeError("Brave evaluation failed")
+    brave_atoms = extract_atoms(brave_json)
 
-    # Pass 3: Defeasible Cued Cautious (holds in ALL worlds when non-contradicted cues apply)
-    cued_json = run_clingo(
-        BASE_FILES + [ENGINE / "trace.lp"],
-        stdin_program=base_prog + "use_cues.\n",
-        extra_args=["--enum-mode=cautious", "--quiet=1"],
-    )
     if cued_json["Result"] != "SATISFIABLE":
         raise RuntimeError(f"Unexpected UNSAT in cued cautious pass: {cued_json}")
-    cued_atoms = extract_atoms(cued_json)
+    cued_atoms = extract_atoms(cued_json) if has_any_cues else cautious_atoms
 
     # Parse atoms per candidate
     parsed: dict[str, dict[str, Any]] = {}
@@ -408,11 +505,12 @@ def evaluate_candidates(
             "cautious_contradicted": set(),
             "brave_supported": set(),
             "cued_supported": set(),
+            "concept_conflicts": set(),
+            "pinned_hard": {},
             "hard": set(),
             "checks": defaultdict(list),
             "predicate_conflicts": set(),
             "deferred": {},
-            "adoption_status": "unconfirmed",
             "discuss_review": {},
             "contrary_reasons": {},
             "active_cues": [],
@@ -431,6 +529,10 @@ def evaluate_candidates(
             parsed[args[0]]["cautious_supported"].add(args[1])
         elif pred == "contradicted_in_world" and args[0] in parsed:
             parsed[args[0]]["cautious_contradicted"].add(args[1])
+        elif pred == "concept_conflict" and args[0] in parsed:
+            parsed[args[0]]["concept_conflicts"].add(args[1])
+        elif pred == "pinned_hard" and args[0] in parsed:
+            parsed[args[0]]["pinned_hard"][args[1]] = args[2]
         elif pred == "test_result":
             cid, key, test, role, expected, actual = args
             parsed[cid]["checks"][key].append(
@@ -441,14 +543,12 @@ def evaluate_candidates(
                     "hard_evidence": actual,
                 }
             )
-        elif pred == "ev_hard":
+        elif pred == "ev_hard" and args[0] in parsed:
             parsed[args[0]]["hard"].add(args[1])
         elif pred == "conflict" and args[0] in parsed:
             parsed[args[0]]["predicate_conflicts"].add(args[1])
         elif pred == "deferred" and args[0] in parsed:
             parsed[args[0]]["deferred"][args[1]] = args[2]
-        elif pred == "adoption_status" and args[0] in parsed:
-            parsed[args[0]]["adoption_status"] = args[1]
         elif pred == "discuss_review" and args[0] in parsed:
             parsed[args[0]]["discuss_review"].setdefault(args[1], []).append(args[2])
         elif pred == "contrary_reason" and args[0] in parsed:
@@ -490,11 +590,28 @@ def evaluate_candidates(
         if pred == "supported_in_world" and args[0] in parsed:
             parsed[args[0]]["cued_supported"].add(args[1])
 
+    # Build lightweight abduction facts (pinned_hard + conflict + verdicts) WITHOUT engine.lp's holds/3!
     all_concepts = sorted(meta["concepts"])
-    summaries = [base_prog, "#show verdict/3."]
-    for cid, row in parsed.items():
+    cand_abduct_progs: dict[str, str] = {}
+    summaries = ["#show verdict/3."]
+    for c in candidates:
+        cid = c.cid
+        row = parsed[cid]
+        c_lines = []
+        for p_key, p_val in sorted(row["pinned_hard"].items()):
+            c_lines.append(f"pinned_hard({cid},{p_key},{p_val}).")
+        for p_key in sorted(row["predicate_conflicts"]):
+            c_lines.append(f"conflict({cid},{p_key}).")
+        cand_abduct_progs[cid] = "\n".join(c_lines) + "\n"
+        summaries.extend(c_lines)
+        for k in c.focus_concepts or all_concepts:
+            summaries.append(f"focus_concept({cid},{k}).")
         for k in all_concepts:
             summaries.append(f"reviewing({cid},{k}).")
+        for k in sorted(row["concept_conflicts"]):
+            summaries.append(f"concept_conflict({cid},{k}).")
+        for k, msg in sorted(row["deferred"].items()):
+            summaries.append(f"deferred({cid},{k},{asp_quote(msg)}).")
         for key, predicate in (
             ("cautious_supported", "certain"),
             ("cautious_contradicted", "impossible"),
@@ -502,25 +619,58 @@ def evaluate_candidates(
             ("cued_supported", "with_cues"),
         ):
             summaries.extend(f"{predicate}({cid},{k})." for k in sorted(row[key]))
+
     solution = run_clingo(
-        BASE_FILES + [ENGINE / "abduction.lp"],
-        "\n".join(summaries),
+        MODEL + [ENGINE / "abduction.lp"],
+        "\n".join(summaries) + "\n",
         ["--opt-strategy=usc", "--quiet=1"],
     )
     if solution["Result"] not in ("SATISFIABLE", "OPTIMUM FOUND"):
         raise RuntimeError("No consistent abductive completion")
-    statuses = {}
-    witnesses = defaultdict(lambda: {"prove": [], "refute": []})
+    statuses: dict[tuple[str, str], str] = {}
+    witnesses: dict[tuple[str, str], dict[str, list[dict[str, str]]]] = defaultdict(
+        lambda: {"prove": [], "refute": []}
+    )
     for atom in sorted(extract_atoms(solution)):
         pred, args = parse_atom(atom)
         if pred == "verdict":
             cid, k, status = args
             statuses[cid, k] = status
-        if pred == "witness":
+        elif pred == "witness":
             cid, k, direction, test, value = args
             witnesses[cid, k][direction].append({"predicate": test, "value": value})
+
+    # Enumerate all minimal backfill alternatives concurrently using lightweight abduction-only Clingo calls
+    alt_jobs: list[tuple[str, str, str]] = []
+    for c in candidates:
+        if not c.focus_concepts:
+            continue
+        for k in c.focus_concepts:
+            if statuses[c.cid, k] in ("Open", "Plausible", "Deferred"):
+                alt_jobs.append((c.cid, k, "prove"))
+                alt_jobs.append((c.cid, k, "refute"))
+
+    alt_results: dict[tuple[str, str, str], list[list[dict[str, str]]]] = {}
+    if alt_jobs:
+        with ThreadPoolExecutor(max_workers=min(8, len(alt_jobs))) as pool:
+            futs = {
+                (cid, k, d): pool.submit(
+                    enumerate_minimal_alternatives,
+                    cand_abduct_progs[cid],
+                    cid,
+                    k,
+                    d,
+                    meta,
+                )
+                for cid, k, d in alt_jobs
+            }
+            for job_key, fut in futs.items():
+                alt_results[job_key] = fut.result()
+
     strict_trace = trace_graph(cautious_atoms)
     cue_trace = trace_graph(cued_atoms)
+    link_diags = _collect_link_diagnostics(candidates, links, parsed)
+
     results: dict[str, Any] = {}
     for c in candidates:
         p = parsed[c.cid]
@@ -539,12 +689,8 @@ def evaluate_candidates(
                 if status in ("Open", "Plausible", "Deferred"):
                     bf: dict[str, Any] = dict(witnesses[c.cid, k])
                     if c.focus_concepts:
-                        prove_alts = enumerate_minimal_alternatives(
-                            base_prog, c.cid, k, "prove", meta
-                        )
-                        refute_alts = enumerate_minimal_alternatives(
-                            base_prog, c.cid, k, "refute", meta
-                        )
+                        prove_alts = alt_results.get((c.cid, k, "prove"), [])
+                        refute_alts = alt_results.get((c.cid, k, "refute"), [])
                         if prove_alts:
                             bf["prove"] = prove_alts[0]
                             bf["prove_alternatives"] = prove_alts
@@ -556,15 +702,33 @@ def evaluate_candidates(
                 entry["reason"] = p["deferred"][k]
             elif status == "Contradicted" and k in p["contrary_reasons"]:
                 entry["reasons"] = p["contrary_reasons"][k]
-            elif status == "Supported" and k == "business_rule":
-                entry["adoption_status"] = p["adoption_status"].capitalize()
+            elif status == "Conflict":
+                c_preds = sorted(
+                    {
+                        crit["pred"]
+                        for crit in meta["criteria"].get(k, [])
+                        if crit["role"] in ("test", "any")
+                        and crit["pred"] in p["predicate_conflicts"]
+                    }
+                )
+                m_preds = sorted(
+                    {
+                        crit["pred"]
+                        for crit in meta["criteria"].get(k, [])
+                        if crit["role"] in ("test", "any")
+                        and crit["pred"] not in p["hard"]
+                    }
+                )
+                entry["conflicts"] = c_preds
+                if m_preds:
+                    entry["missing_criteria"] = m_preds
             if k in p["discuss_review"]:
                 entry["discuss_review"] = p["discuss_review"][k]
             verdicts[k] = entry
 
         # Structured role summary for focus concepts (or all non-Open concepts)
         focus = c.focus_concepts if c.focus_concepts else all_concepts
-        realizer_map = {}
+        realizer_map: dict[str, list[str]] = {}
         for r in p["active_realizations"]:
             if (
                 verdicts[r["realizer"]]["status"] == "Supported"
@@ -572,7 +736,7 @@ def evaluate_candidates(
             ):
                 realizer_map.setdefault(r["realizer"], []).append(r["target"])
 
-        spec_map = {}
+        spec_map: dict[str, list[str]] = {}
         for s in p["active_specializations"]:
             if (
                 verdicts[s["sub"]]["status"] == "Supported"
@@ -593,7 +757,6 @@ def evaluate_candidates(
             "focus_concepts": c.focus_concepts,
             "verdicts": {k: verdicts[k] for k in focus},
             "all_verdicts": verdicts,
-            "adoption_status": p["adoption_status"],
             "predicate_conflicts": sorted(p["predicate_conflicts"]),
             "active_cues": p["active_cues"],
             "retracted_cues": p["retracted_cues"],
@@ -602,106 +765,129 @@ def evaluate_candidates(
             "active_realizations": p["active_realizations"],
             "active_specializations": p["active_specializations"],
             "context_splits": p["context_splits"],
+            "link_diagnostics": link_diags.get(c.cid, []),
             "next_questions": [],
         }
 
-    # Dynamic Next-Question Ranking via batched Clingo what-if probes
+    # Dynamic Next-Question Ranking via ONE batched Clingo what-if call across all candidates
     if rank_questions:
+        ranked_map = rank_all_next_questions(candidates, results, meta)
         for c in candidates:
-            res = results[c.cid]
-            ranked = rank_next_questions(c, res, candidates, links, meta)
-            res["next_questions"] = ranked
+            results[c.cid]["next_questions"] = ranked_map.get(c.cid, [])
 
     return results
 
 
-def rank_next_questions(
-    cand: CandidateInput,
-    cand_result: dict[str, Any],
-    all_candidates: list[CandidateInput],
-    links: list[tuple[str, str, str]],
+def rank_all_next_questions(
+    candidates: list[CandidateInput],
+    results: dict[str, dict[str, Any]],
     meta: dict[str, Any],
     top_k: int = 5,
-) -> list[dict[str, Any]]:
-    """Rank highest-leverage next questions using surviving Clingo answer sets.
+) -> dict[str, list[dict[str, Any]]]:
+    """Rank highest-leverage next questions for all candidates in ONE batched Clingo pass."""
+    cand_plans: list[dict[str, Any]] = []
+    prog_lines: list[str] = []
 
-    Uses minimax remaining ambiguity + expected settlement + concept-splitting bonus,
-    weighted by respondent cost (domain expert observable questions strongly preferred first).
-    """
-    focus = (
-        cand.focus_concepts if cand.focus_concepts else sorted(meta["concepts"].keys())
-    )
-    surviving = [
-        k
-        for k in focus
-        if cand_result["all_verdicts"][k]["status"] in ("Open", "Plausible", "Deferred")
-    ]
-    if not surviving:
-        return []
+    for c_idx, cand in enumerate(candidates):
+        cand_result = results[cand.cid]
+        focus = (
+            cand.focus_concepts if cand.focus_concepts else sorted(meta["concepts"].keys())
+        )
+        surviving = [
+            k
+            for k in focus
+            if cand_result["all_verdicts"][k]["status"] in ("Open", "Plausible", "Deferred")
+        ]
+        if not surviving:
+            continue
 
-    # Predicates already hard-pinned on this candidate
-    known_formal = set(cand_result["known_predicates"])
+        known_formal = set(cand_result["known_predicates"])
+        needed_formal: set[str] = set()
+        for k in surviving:
+            for crit in meta["criteria"].get(k, []):
+                if crit["role"] in ("test", "any") and crit["pred"] not in known_formal:
+                    needed_formal.add(crit["pred"])
+        if not needed_formal:
+            continue
 
-    # Find all unpinned test/any predicates needed by surviving concepts
-    needed_formal: set[str] = set()
-    for k in surviving:
-        for crit in meta["criteria"].get(k, []):
-            if crit["role"] in ("test", "any") and crit["pred"] not in known_formal:
-                needed_formal.add(crit["pred"])
+        probes: list[dict[str, Any]] = []
+        for fp in sorted(needed_formal):
+            fq = meta["formal_questions"][fp]
+            probes.append(
+                {
+                    "kind": "formal",
+                    "key": fp,
+                    "prompt": fq["text"],
+                    "respondent": fq["role"],
+                    "cost": fq["cost"],
+                    "targets": [fp],
+                }
+            )
 
-    if not needed_formal:
-        return []
+        base_direct = list(cand.direct_facts)
+        existing_direct_preds = {p for p, _, _ in base_direct}
+        for df in cand_result["derived_facts"]:
+            if df["pred"] not in existing_direct_preds:
+                base_direct.append((df["pred"], df["val"], f"derived:{df['rule_id']}"))
+                existing_direct_preds.add(df["pred"])
 
-    # Rules-only question selection: probe formal rule predicates directly
-    probes: list[dict[str, Any]] = []
-    for fp in sorted(needed_formal):
-        fq = meta["formal_questions"][fp]
-        probes.append(
+        cand_probe_blocks: list[str] = []
+        for p_idx, pr in enumerate(probes):
+            for val in ("yes", "no"):
+                pcid = f"probe_{c_idx}_{p_idx}_{val}"
+                pc = CandidateInput(
+                    cid=pcid,
+                    direct_facts=list(base_direct) + [(pr["key"], val, "probe")],
+                )
+                cand_probe_blocks.append("\n".join(candidate_to_lp(pc)))
+        prog_lines.extend(cand_probe_blocks)
+
+        cand_plans.append(
             {
-                "kind": "formal",
-                "key": fp,
-                "prompt": fq["text"],
-                "respondent": fq["role"],
-                "cost": fq["cost"],
-                "targets": [fp],
+                "c_idx": c_idx,
+                "cid": cand.cid,
+                "cand_result": cand_result,
+                "surviving": surviving,
+                "probes": probes,
             }
         )
 
-    if not probes:
-        return []
+    if not cand_plans:
+        return {}
 
-    # Batch all what-if probes (yes & no) into ONE Clingo cautious call!
-    # Include any already-derived facts on `cand` (e.g. from cross-candidate links) so probes are self-contained.
-    base_direct = list(cand.direct_facts)
-    for df in cand_result["derived_facts"]:
-        if df["pred"] not in {p for p, _, _ in base_direct}:
-            base_direct.append((df["pred"], df["val"], f"derived:{df['rule_id']}"))
-
-    prog_lines: list[str] = []
-    probe_ids: list[tuple[int, str, str]] = []  # (probe_idx, branch_val, probe_cid)
-    for i, pr in enumerate(probes):
-        for val in ("yes", "no"):
-            pcid = f"probe_{i}_{val}"
-            probe_ids.append((i, val, pcid))
-            pc = CandidateInput(
-                cid=pcid,
-                direct_facts=list(base_direct) + [(pr["key"], val, "probe")],
-                policy_status=cand.policy_status,
-                policy_status_src=cand.policy_status_src,
+    # Chunk independent probes into small parallel Clingo calls so cautious SAT stays linear.
+    chunk_size = 16
+    chunks = [
+        "\n".join(prog_lines[i : i + chunk_size]) + "\n"
+        for i in range(0, len(prog_lines), chunk_size)
+    ]
+    if len(chunks) == 1:
+        atoms = extract_atoms(
+            run_clingo(
+                BASE_FILES,
+                stdin_program=chunks[0],
+                extra_args=["--enum-mode=cautious", "--quiet=1"],
             )
-            prog_lines.extend(candidate_to_lp(pc))
-
-    probe_json = run_clingo(
-        BASE_FILES,
-        stdin_program="\n".join(prog_lines) + "\n",
-        extra_args=["--enum-mode=cautious", "--quiet=1"],
-    )
-    atoms = extract_atoms(probe_json)
+        )
+    else:
+        atoms = []
+        with ThreadPoolExecutor(max_workers=min(8, len(chunks))) as pool:
+            futs = [
+                pool.submit(
+                    run_clingo,
+                    BASE_FILES,
+                    chunk,
+                    ["--enum-mode=cautious", "--quiet=1"],
+                )
+                for chunk in chunks
+            ]
+            for fut in futs:
+                atoms.extend(extract_atoms(fut.result()))
 
     settled_sup: dict[str, set[str]] = {}
     settled_con: dict[str, set[str]] = {}
     settled_def: dict[str, set[str]] = {}
-    probe_conflicts: set[str] = set()
+    probe_conflict_preds: dict[str, set[str]] = {}
     for atom in atoms:
         pred, args = parse_atom(atom)
         if pred == "supported_in_world":
@@ -711,125 +897,119 @@ def rank_next_questions(
         elif pred == "deferred":
             settled_def.setdefault(args[0], set()).add(args[1])
         elif pred == "conflict":
-            probe_conflicts.add(args[0])
-
-    surviving_set = set(surviving)
-    n_surv = len(surviving_set)
-    # Check whether ALL surviving concepts are already Deferred
-    all_deferred = all(
-        cand_result["all_verdicts"][k]["status"] == "Deferred" for k in surviving
-    )
-    arch_deferred = all_deferred and all(
-        k in ("aggregate", "aggregate_root") for k in surviving
-    )
-    is_proposed = cand_result.get("adoption_status") == "proposed"
+            probe_conflict_preds.setdefault(args[0], set()).add(args[1])
 
     weights = {key: n / 4 for key, n in meta["weight"].items()}
-    ranked_items: list[dict[str, Any]] = []
-    for i, pr in enumerate(probes):
-        y_id = f"probe_{i}_yes"
-        n_id = f"probe_{i}_no"
+    out: dict[str, list[dict[str, Any]]] = {}
 
-        # Skip incoherent questions where either answer directly contradicts already-known hard facts
-        if y_id in probe_conflicts or n_id in probe_conflicts:
-            continue
-
-        # When all surviving concepts are architecturally deferred (Aggregate / Aggregate Root),
-        # route directly to developer boundary questions rather than re-asking domain expert questions.
-        if arch_deferred and pr["respondent"] == "domain_expert":
-            continue
-
-        y_sup = settled_sup.get(y_id, set()) & surviving_set
-        y_con = settled_con.get(y_id, set()) & surviving_set
-        y_def = settled_def.get(y_id, set()) & surviving_set
-        n_sup = settled_sup.get(n_id, set()) & surviving_set
-        n_con = settled_con.get(n_id, set()) & surviving_set
-        n_def = settled_def.get(n_id, set()) & surviving_set
-
-        # Newly settled counts (if already deferred, only count actual Supported/Contradicted as progress)
-        if all_deferred:
-            y_settled = len(y_sup | y_con)
-            n_settled = len(n_sup | n_con)
-        else:
-            y_settled = len(y_sup | y_con | y_def)
-            n_settled = len(n_sup | n_con | n_def)
-
-        rem_yes = n_surv - y_settled
-        rem_no = n_surv - n_settled
-        minimax_rem = max(rem_yes, rem_no)
-        minimax_gain = n_surv - minimax_rem
-        expected_gain = (y_settled + n_settled) / 2.0
-
-        # Direct split bonus: answering yes contradicts >=1 concept AND answering no contradicts >=1 different concept
-        split_bonus = weights["split"] if (y_con and n_con and y_con != n_con) else 0.0
-        # Ratification priority when policy is explicitly Proposed (e.g., Y10)
-        ratify_bonus = (
-            weights["ratify"]
-            if (is_proposed and "policy_adopted" in pr["targets"])
-            else 0.0
+    for plan in cand_plans:
+        c_idx = plan["c_idx"]
+        cand_result = plan["cand_result"]
+        surviving = plan["surviving"]
+        surviving_set = set(surviving)
+        n_surv = len(surviving_set)
+        existing_conflicts = set(cand_result["predicate_conflicts"])
+        all_deferred = all(
+            cand_result["all_verdicts"][k]["status"] == "Deferred" for k in surviving
         )
-        # Progress floor for multi-test concepts where one answer makes partial progress without yet settling
-        progress_floor = weights["progress"] * len(pr["targets"])
-
-        raw_leverage = (
-            weights["minimax"] * minimax_gain
-            + weights["expected"] * expected_gain
-            + split_bonus
-            + ratify_bonus
-            + progress_floor
-        )
-        # Prefer questions that actually settle >=1 concept on at least one branch over 0-settlement probes
-        settles_any = 0 if (y_settled > 0 or n_settled > 0) else 1
-        # Strongly prefer domain expert-answerable questions whenever any domain expert question settles ambiguity
-        role_tier = meta["turn_order"][pr["respondent"]]
-        weighted_score = round(raw_leverage * (10.0 / pr["cost"]), 3)
-
-        ranked_items.append(
-            {
-                "key": pr["key"],
-                "kind": pr["kind"],
-                "respondent": pr["respondent"],
-                "participant": pr["respondent"],
-                "space": meta["space"][pr["key"]],
-                "cost_provenance": "convention",
-                "cost": pr["cost"],
-                "prompt": pr["prompt"],
-                "targets": pr["targets"],
-                "minimax_remaining": minimax_rem,
-                "minimax_gain": minimax_gain,
-                "expected_settled": round(expected_gain, 2),
-                "split_bonus": split_bonus,
-                "score": weighted_score,
-                "settles_any": settles_any,
-                "role_tier": role_tier,
-                "if_yes": {
-                    "supported": sorted(y_sup),
-                    "contradicted": sorted(y_con),
-                    "deferred": sorted(y_def),
-                },
-                "if_no": {
-                    "supported": sorted(n_sup),
-                    "contradicted": sorted(n_con),
-                    "deferred": sorted(n_def),
-                },
-            }
+        arch_deferred = all_deferred and all(
+            k in ("aggregate", "aggregate_root") for k in surviving
         )
 
-    # Sort: settles >=1 concept first, then domain expert-answerable first (unless architecturally deferred), then highest score
-    ranked_items.sort(
-        key=lambda x: (
-            x["settles_any"],
-            0 if arch_deferred else x["role_tier"],
-            -x["score"],
-            x["minimax_remaining"],
-            x["cost"],
-            x["key"],
+        ranked_items: list[dict[str, Any]] = []
+        for p_idx, pr in enumerate(plan["probes"]):
+            y_id = f"probe_{c_idx}_{p_idx}_yes"
+            n_id = f"probe_{c_idx}_{p_idx}_no"
+
+            # Skip only when a branch introduces a NEW conflict beyond pre-existing conflicts (fixes Bug #2)
+            new_y_conflicts = probe_conflict_preds.get(y_id, set()) - existing_conflicts
+            new_n_conflicts = probe_conflict_preds.get(n_id, set()) - existing_conflicts
+            if new_y_conflicts or new_n_conflicts:
+                continue
+
+            if arch_deferred and pr["respondent"] == "domain_expert":
+                continue
+
+            y_sup = settled_sup.get(y_id, set()) & surviving_set
+            y_con = settled_con.get(y_id, set()) & surviving_set
+            y_def = settled_def.get(y_id, set()) & surviving_set
+            n_sup = settled_sup.get(n_id, set()) & surviving_set
+            n_con = settled_con.get(n_id, set()) & surviving_set
+            n_def = settled_def.get(n_id, set()) & surviving_set
+
+            if all_deferred:
+                y_settled = len(y_sup | y_con)
+                n_settled = len(n_sup | n_con)
+            else:
+                y_settled = len(y_sup | y_con | y_def)
+                n_settled = len(n_sup | n_con | n_def)
+
+            rem_yes = n_surv - y_settled
+            rem_no = n_surv - n_settled
+            minimax_rem = max(rem_yes, rem_no)
+            minimax_gain = n_surv - minimax_rem
+            expected_gain = (y_settled + n_settled) / 2.0
+
+            split_bonus = weights["split"] if (y_con and n_con and y_con != n_con) else 0.0
+            progress_floor = weights["progress"] * len(pr["targets"])
+
+            raw_leverage = (
+                weights["minimax"] * minimax_gain
+                + weights["expected"] * expected_gain
+                + split_bonus
+                + progress_floor
+            )
+            settles_any = 0 if (y_settled > 0 or n_settled > 0) else 1
+            role_tier = meta["turn_order"][pr["respondent"]]
+            weighted_score = round(raw_leverage * (10.0 / pr["cost"]), 3)
+
+            ranked_items.append(
+                {
+                    "key": pr["key"],
+                    "kind": pr["kind"],
+                    "respondent": pr["respondent"],
+                    "participant": pr["respondent"],
+                    "space": meta["space"][pr["key"]],
+                    "cost_provenance": "convention",
+                    "cost": pr["cost"],
+                    "prompt": pr["prompt"],
+                    "targets": pr["targets"],
+                    "minimax_remaining": minimax_rem,
+                    "minimax_gain": minimax_gain,
+                    "expected_settled": round(expected_gain, 2),
+                    "split_bonus": split_bonus,
+                    "score": weighted_score,
+                    "settles_any": settles_any,
+                    "role_tier": role_tier,
+                    "if_yes": {
+                        "supported": sorted(y_sup),
+                        "contradicted": sorted(y_con),
+                        "deferred": sorted(y_def),
+                    },
+                    "if_no": {
+                        "supported": sorted(n_sup),
+                        "contradicted": sorted(n_con),
+                        "deferred": sorted(n_def),
+                    },
+                }
+            )
+
+        ranked_items.sort(
+            key=lambda x: (
+                x["settles_any"],
+                0 if arch_deferred else x["role_tier"],
+                -x["score"],
+                x["minimax_remaining"],
+                x["cost"],
+                x["key"],
+            )
         )
-    )
-    for item in ranked_items:
-        item.pop("role_tier", None)
-        item.pop("settles_any", None)
-    return ranked_items[:top_k]
+        for item in ranked_items:
+            item.pop("role_tier", None)
+            item.pop("settles_any", None)
+        out[plan["cid"]] = ranked_items[:top_k]
+
+    return out
 
 
 def run_self_audit(verbose: bool = True) -> bool:
@@ -839,27 +1019,47 @@ def run_self_audit(verbose: bool = True) -> bool:
     all_passed = True
     checks: list[tuple[str, bool, str]] = []
 
-    # 1. Structural audit (audit.lp)
     paths = "".join(f"canonical_file({asp_quote(str(f))}).\n" for f in CANONICAL)
-    struct_json = run_clingo(MODEL + [ENGINE / "ownership.lp", AUDIT_FILE], paths)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_struct = pool.submit(
+            run_clingo, MODEL + [ENGINE / "ownership.lp", AUDIT_FILE], paths
+        )
+        f_brave = pool.submit(
+            run_clingo, BASE_FILES, "candidate(empty).\n", ["--enum-mode=brave", "--quiet=1"]
+        )
+        f_cautious = pool.submit(
+            run_clingo, BASE_FILES, "candidate(empty).\n", ["--enum-mode=cautious", "--quiet=1"]
+        )
+        f_incompat = pool.submit(
+            run_clingo, BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(incompatibility)."
+        )
+        f_spec = pool.submit(
+            run_clingo, BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(specialization)."
+        )
+        f_contract = pool.submit(
+            run_clingo, BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(contract)."
+        )
+        struct_json = f_struct.result()
+        brave_json = f_brave.result()
+        cautious_json = f_cautious.result()
+        incompat_json = f_incompat.result()
+        spec_json = f_spec.result()
+        contract = f_contract.result()
+
+    # 1. Structural audit (audit.lp)
     struct_atoms = extract_atoms(struct_json)
     ok_struct = struct_json["Result"] == "SATISFIABLE" and not struct_atoms
     checks.append(
         (
-            "Structural & Reachability Audit (predicates, tests, citations, DAG acyclicity, bridges)",
+            "Structural & Canonical Purity Audit (predicates, tests, citations, DAG acyclicity, zero non-canonical gates)",
             ok_struct,
-            "0 issues, 0 uncited canonical items, 0 convention leaks"
+            "0 issues, 0 uncited canonical items, 0 non-canonical criteria or implications"
             if ok_struct
             else f"Issues found: {struct_atoms}",
         )
     )
 
     # 2. Concept Satisfiability (all 38 concepts supported in >=1 conflict-free world)
-    brave_json = run_clingo(
-        BASE_FILES,
-        stdin_program="candidate(empty).\n",
-        extra_args=["--enum-mode=brave", "--quiet=1"],
-    )
     brave_sup = {
         parse_atom(a)[1][1]
         for a in extract_atoms(brave_json)
@@ -878,11 +1078,6 @@ def run_self_audit(verbose: bool = True) -> bool:
     )
 
     # 3. Empty-Evidence Neutrality (0 cautiously Supported, 0 cautiously Contradicted)
-    cautious_json = run_clingo(
-        BASE_FILES,
-        stdin_program="candidate(empty).\n",
-        extra_args=["--enum-mode=cautious", "--quiet=1"],
-    )
     cautious_atoms = extract_atoms(cautious_json)
     forced_sup = [a for a in cautious_atoms if a.startswith("supported_in_world(")]
     forced_con = [a for a in cautious_atoms if a.startswith("contradicted_in_world(")]
@@ -900,9 +1095,6 @@ def run_self_audit(verbose: bool = True) -> bool:
     )
 
     # 4. Incompatibility Soundness (UNSAT proof across all conflict-free worlds)
-    incompat_json = run_clingo(
-        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(incompatibility)."
-    )
     ok_incompat = incompat_json["Result"] == "UNSATISFIABLE"
     checks.append(
         (
@@ -915,9 +1107,6 @@ def run_self_audit(verbose: bool = True) -> bool:
     )
 
     # 5. Specialization Soundness (UNSAT proof across all conflict-free worlds)
-    spec_json = run_clingo(
-        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(specialization)."
-    )
     ok_spec = spec_json["Result"] == "UNSATISFIABLE"
     checks.append(
         (
@@ -929,9 +1118,6 @@ def run_self_audit(verbose: bool = True) -> bool:
         )
     )
 
-    contract = run_clingo(
-        BASE_FILES + [AUDIT_FILE], "candidate(audit). prove(contract)."
-    )
     checks.append(
         (
             "Assertion alternatives and standing Invariant",
@@ -948,6 +1134,7 @@ def run_self_audit(verbose: bool = True) -> bool:
             "value_object",
             "anticorruption_layer",
             "separate_ways",
+            "context_relation",
         ],
         direct_facts=[
             ("identity", "yes", "tracked individually"),
@@ -955,7 +1142,7 @@ def run_self_audit(verbose: bool = True) -> bool:
             ("translation", "yes", "translation layer"),
             ("connected", "no", "separate ways"),
         ],
-        cues=[("continuity", "yes", "cue_test", "engine hours")],
+        cues=[("continuity", "yes", "cue_test", "lifecycle tracking")],
     )
     retract_cand = CandidateInput(
         cid="retract_test",
@@ -975,16 +1162,17 @@ def run_self_audit(verbose: bool = True) -> bool:
         and c_res["verdicts"]["entity"]["status"] == "Conflict"
         and c_res["verdicts"]["value_object"]["status"] == "Conflict"
         and c_res["verdicts"]["separate_ways"]["status"] == "Conflict"
+        and c_res["verdicts"]["context_relation"]["status"] == "Open"
         and any(rc["rule_id"] == "cue_ro" for rc in r_res["retracted_cues"])
         and r_res["verdicts"]["query"]["status"] == "Contradicted"
     )
     checks.append(
         (
-            "Conflict Safety (never UNSAT) & Defeasible Cue Retraction",
+            "Conflict Safety (never UNSAT, no conflicted propagation) & Defeasible Cue Retraction",
             ok_conflict,
-            "Contradictory facts produce explicit conflict/2; contradicted cues retract cleanly"
+            "Contradictory facts produce explicit conflict/2 without one-sided propagation; contradicted cues retract cleanly"
             if ok_conflict
-            else f"Unexpected: conflict={c_res['predicate_conflicts']}, retracted={r_res['retracted_cues']}",
+            else f"Unexpected: conflict={c_res['predicate_conflicts']}, ctx_rel={c_res['verdicts']['context_relation']['status']}, retracted={r_res['retracted_cues']}",
         )
     )
 

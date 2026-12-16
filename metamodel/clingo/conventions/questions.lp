@@ -105,8 +105,6 @@ space(immutable, solution_space).
 % Rules and guarantees
 formal_question(expert_rule, "Does the rule govern the problem domain itself?", domain_expert, 10).
 space(expert_rule, problem_space).
-formal_question(policy_adopted, "Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?", domain_expert, 10).
-space(policy_adopted, problem_space).
 formal_question(observable, "Must the rule hold in every valid state that observers can see?", domain_expert, 10).
 space(observable, problem_space).
 formal_question(explicit_guarantee, "Does this statement explicitly say what must be true after an operation or in every valid state?", developer, 30).
@@ -155,12 +153,8 @@ formal_question(happened, "Does this describe something that has already happene
 space(happened, problem_space).
 formal_question(expert_interest, "Do domain experts care about this occurrence?", domain_expert, 10).
 space(expert_interest, problem_space).
-formal_question(actor_initiated, "Does a particular user or external actor initiate this interaction?", domain_expert, 10).
-space(actor_initiated, problem_space).
 formal_question(user_goal, "Does this describe a particular user's goal and how the system helps achieve it?", domain_expert, 10).
 space(user_goal, problem_space).
-formal_question(goal_outcome, "Does this interaction achieve a concrete business outcome beyond passively viewing a screen?", domain_expert, 10).
-space(goal_outcome, problem_space).
 formal_question(use_case_flow, "Does the operation coordinate work for a particular use case?", developer, 30).
 space(use_case_flow, solution_space).
 formal_question(business_decision, "Does this operation itself decide a business rule?", team, 15).

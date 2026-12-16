@@ -2,11 +2,10 @@
 specializes_tr(A, B) :- specializes(A, B).
 specializes_tr(A, C) :- specializes(A, B), specializes_tr(B, C).
 
-% Preserve ownership of a test inherited through the specialization DAG.
-requirement(K,K,P,R,V) :- criterion(K,P,R,V).
-requirement(K,K,P,R,V) :- interview_criterion(K,P,R,V).
-requirement(K,A,P,test,V) :- specializes_tr(K,A), criterion(A,P,test,V).
-effective_criterion(K,P,R,V) :- requirement(K,_,P,R,V).
+% Preserve ownership of canonical tests inherited through the specialization DAG.
+requirement(K, K, P, R, V) :- criterion(K, P, R, V).
+requirement(K, A, P, test, V) :- specializes_tr(K, A), criterion(A, P, test, V).
+effective_criterion(K, P, R, V) :- requirement(K, _, P, R, V).
 
 incompatible_sym(A, B) :- incompatible(A, B).
 incompatible_sym(B, A) :- incompatible(A, B).

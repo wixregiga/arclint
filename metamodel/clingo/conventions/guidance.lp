@@ -52,9 +52,7 @@ contrary_msg(value_object, value_equality, "Find what distinguishes the instance
 contrary_msg(value_object, characteristic, "Ask what the value describes.").
 contrary_msg(value_object, immutable, "Review mutability separately from identity.").
 contrary_msg(business_rule, expert_rule, "Separate business meaning from the mechanics of the application.").
-contrary_msg(business_rule, policy_adopted, "This rule is currently Proposed / unratified; confirm owner sign-off before enforcing.").
 contrary_msg(invariant, observable, "Check whether the guarantee is limited to an operation or allows temporary violation.").
-contrary_msg(invariant, policy_adopted, "An unratified or rejected proposal cannot be enforced as a standing Invariant.").
 contrary_msg(assertion, explicit_guarantee, "State what must be true and when.").
 contrary_msg(assertion, operation_guarantee, "It may instead state an invariant directly.").
 contrary_msg(specification, predicate, "Identify the candidate and the matching condition.").
@@ -78,9 +76,7 @@ contrary_msg(query, changes_state, "Check whether it also performs a Command.").
 contrary_msg(query, returns_information, "Identify the result the caller receives.").
 contrary_msg(domain_event, happened, "A request or scheduled reminder describes a desired future action, not a past occurrence.").
 contrary_msg(domain_event, expert_interest, "Clarify its business significance.").
-contrary_msg(use_case, actor_initiated, "Automated system-triggered notifications or background jobs are not actor-initiated Use Cases.").
 contrary_msg(use_case, user_goal, "Ask whose goal is served and what success looks like.").
-contrary_msg(use_case, goal_outcome, "A passive display screen or read-only preview alone is a Query/View, not a goal-completing Use Case.").
 contrary_msg(application_service, use_case_flow, "Distinguish the user's goal from the operation carrying it out.").
 contrary_msg(application_service, business_decision, "Consider Domain Service or an operation on an Entity or Value Object.").
 contrary_msg(application_service, delegation, "Find who performs the business work.").

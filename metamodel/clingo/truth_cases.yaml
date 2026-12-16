@@ -4,12 +4,12 @@
       direct_facts: [[explicit_guarantee, "yes", contract], [operation_guarantee, "yes", refund], [observable, "no", "only on return"]]
   expect:
     receipt: {assertion: Supported, invariant: Contradicted}
-- name: An explicit standing credit limit expresses an invariant.
+- name: An explicit standing credit limit expresses a canonical invariant without extra gates.
   candidates:
     - cid: limit
-      direct_facts: [[explicit_guarantee, "yes", contract], [operation_guarantee, "no", standing], [observable, "yes", always], [expert_rule, "yes", finance], [policy_adopted, "yes", signed]]
+      direct_facts: [[explicit_guarantee, "yes", contract], [operation_guarantee, "no", standing], [observable, "yes", always], [expert_rule, "yes", finance]]
   expect:
-    limit: {assertion: Supported, invariant: Supported}
+    limit: {assertion: Supported, invariant: Supported, business_rule: Supported}
   realizes: [limit, assertion, invariant]
 - name: An explicit sentence without either kind of guarantee is insufficient.
   candidates:
@@ -17,31 +17,27 @@
       direct_facts: [[explicit_guarantee, "yes", note], [operation_guarantee, "no", none], [observable, "no", none]]
   expect:
     note: {assertion: Contradicted}
-- name: A proposed credit block is a business rule awaiting a decision (Y10).
+- name: An undecided business rule is a Supported Business Rule and an Open Invariant awaiting observable confirmation (Y10).
   candidates:
     - cid: draft
-      policy_status: proposed
-      policy_status_src: Finance has not decided.
-      direct_facts: [[expert_rule, "yes", "credit block"]]
+      direct_facts: [[expert_rule, "yes", "credit block rule in problem domain"]]
   expect:
-    draft: {business_rule: Supported, invariant: Deferred}
-  adoption: [draft, proposed]
-  next: [draft, policy_adopted]
-- name: An approved prohibition applies in every observable state.
+    draft: {business_rule: Supported, invariant: Open}
+  next: [draft, observable]
+- name: Conflicting observable testimony on a rule puts Invariant in Conflict while Business Rule stays Supported.
   candidates:
-    - cid: approved
-      policy_status: adopted
-      policy_status_src: "approved"
-      direct_facts: [[expert_rule, "yes", "business rule"], [observable, "yes", "no overlaps"]]
+    - cid: conflicted_rule
+      direct_facts:
+        - [expert_rule, "yes", "domain rule"]
+        - [observable, "yes", "code enforces it in every state"]
+        - [observable, "no", "docs mark it undecided pending review"]
   expect:
-    approved: {invariant: Supported, business_rule: Supported}
-  adoption: [approved, adopted]
-- name: A signed prohibition and exclusivity defer boundary and linked root design within one context.
+    conflicted_rule: {business_rule: Supported, invariant: Conflict}
+  conflicts: [conflicted_rule, invariant, [observable]]
+- name: A canonical invariant and immediate exclusivity defer boundary and linked root design within one context.
   candidates:
     - cid: rule
       candidate_context: rentals
-      policy_status: adopted
-      policy_status_src: signed
       direct_facts: [[expert_rule, "yes", "business rule"], [observable, "yes", "no double booking"], [immediate_exclusivity_required, "yes", immediately]]
     - {cid: booking, candidate_context: rentals}
     - {cid: machine, candidate_context: rentals}
@@ -57,8 +53,6 @@
   candidates:
     - cid: source
       candidate_context: rental
-      policy_status: adopted
-      policy_status_src: signed
       direct_facts: [[root_entity, "yes", designation], [expert_rule, "yes", "business rule"], [observable, "yes", rule], [immediate_exclusivity_required, "yes", immediately]]
     - cid: foreign
       candidate_context: billing
@@ -68,17 +62,171 @@
     source: {aggregate_root: Open}
     foreign: {aggregate: Contradicted}
   no_transfer: [source, foreign]
-- name: A missing context keeps root links working in both directions.
+  link_diag: [foreign, different candidate_context]
+- name: Root candidate link does not mark Aggregate Root Supported when linked Aggregate is Open (Sumi Bug 3a).
   candidates:
-    - {cid: root, direct_facts: [[root_entity, "yes", designation]]}
-    - {cid: group, candidate_context: rental}
-    - {cid: other}
-  links: [[root, root_candidate_of, group], [other, root_candidate_of, group]]
+    - cid: agg_open
+      direct_facts:
+        - [cluster, "yes", "grouped"]
+        - [invariant_boundary, "yes", "cross-object invariant"]
+        - [atomic_change, "yes", "same tx"]
+        - [one_root, "yes", "single external entry"]
+    - cid: root_ent
+      direct_facts:
+        - [identity, "yes", "tracked by id"]
+        - [continuity, "yes", "persists over lifecycle"]
+  links: [[root_ent, root_candidate_of, agg_open]]
   expect:
-    root: {aggregate_root: Open}
-    group: {aggregate: Open}
-    other: {aggregate_root: Open}
-  trace: [other, aggregate_root, xcand_agg_to_root, xcand_root_to_agg, designation]
+    agg_open: {aggregate: Open}
+    root_ent: {aggregate_root: Open}
+  must_not:
+    root_ent:
+      aggregate_root: [Supported]
+  link_diag: [root_ent, not fully Supported]
+- name: Root candidate link does not mark Aggregate Root Supported when linked Aggregate is in Conflict (Sumi Bug 3b).
+  candidates:
+    - cid: agg_conflict
+      direct_facts:
+        - [cluster, "yes", "recorded as cluster"]
+        - [cluster, "no", "split across stores"]
+        - [invariant_boundary, "yes", "invariant"]
+        - [immediate_exclusivity_required, "yes", "immediate"]
+        - [atomic_change, "yes", "same tx"]
+        - [one_root, "yes", "single external entry"]
+    - cid: root_ent
+      direct_facts:
+        - [identity, "yes", "tracked by id"]
+        - [continuity, "yes", "persists over lifecycle"]
+  links: [[root_ent, root_candidate_of, agg_conflict]]
+  expect:
+    agg_conflict: {aggregate: Conflict}
+    root_ent: {aggregate_root: Open}
+  must_not:
+    root_ent:
+      aggregate_root: [Supported]
+- name: Competing root candidates do not receive bounced root_entity from Aggregate (Evans p. 16, Sumi Bug 3c).
+  candidates:
+    - cid: root_a
+      direct_facts:
+        - [identity, "yes", "id a"]
+        - [continuity, "yes", "lifecycle a"]
+        - [root_entity, "yes", "designated root"]
+    - cid: root_b
+      direct_facts:
+        - [identity, "yes", "id b"]
+        - [continuity, "yes", "lifecycle b"]
+    - cid: agg
+      direct_facts:
+        - [cluster, "yes", "unit of change"]
+        - [invariant_boundary, "yes", "invariant"]
+        - [immediate_exclusivity_required, "yes", "immediate"]
+        - [atomic_change, "yes", "same tx"]
+  links: [[root_a, root_candidate_of, agg], [root_b, root_candidate_of, agg]]
+  expect:
+    root_a: {aggregate_root: Supported}
+    agg: {aggregate: Supported}
+    root_b: {aggregate_root: Open}
+  must_not:
+    root_b:
+      aggregate_root: [Supported]
+  link_diag: [root_b, multiple competing root candidates]
+- name: Sole root candidate receives root_entity from a fully proven conflict-free Aggregate with acyclic trace.
+  candidates:
+    - cid: rule
+      direct_facts:
+        - [expert_rule, "yes", "domain rule"]
+        - [observable, "yes", "must hold always"]
+        - [immediate_exclusivity_required, "yes", "must prevent conflict immediately"]
+    - cid: agg
+      direct_facts:
+        - [cluster, "yes", "treated as one unit"]
+        - [atomic_change, "yes", "same tx"]
+        - [one_root, "yes", "single external root"]
+    - cid: root_sole
+      direct_facts:
+        - [identity, "yes", "unique id"]
+        - [continuity, "yes", "persists through change"]
+  links: [[rule, governs_boundary, agg], [rule, exclusivity_for, agg], [root_sole, root_candidate_of, agg]]
+  expect:
+    rule: {invariant: Supported}
+    agg: {aggregate: Supported}
+    root_sole: {aggregate_root: Supported}
+  trace: [root_sole, aggregate_root, xcand_agg_to_root, xcand_invariant_boundary, "must hold always"]
+  acyclic: [root_sole, aggregate_root]
+- name: One entity lacking root_entity does not prove its Aggregate lacks a root, while one_root=no refutes root_entity.
+  candidates:
+    - cid: member
+      direct_facts: [[root_entity, "no", "internal entity"]]
+    - cid: agg_open
+    - cid: agg_no_root
+      direct_facts: [[one_root, "no", "no single entry point"]]
+    - cid: cand_root
+  links: [[member, root_candidate_of, agg_open], [cand_root, root_candidate_of, agg_no_root]]
+  expect:
+    agg_open: {aggregate: Open}
+    agg_no_root: {aggregate: Contradicted}
+    cand_root: {aggregate_root: Contradicted}
+  no_transfer: [agg_open]
+- name: A discuss-role predicate conflict does not suppress next_questions for unrelated Open test predicates (Sumi Bug 2).
+  candidates:
+    - cid: agg_song
+      direct_facts:
+        - [cluster, "yes", "cluster of parts"]
+        - [invariant_boundary, "yes", "cross-object invariant"]
+        - [atomic_change, "yes", "atomic change"]
+        - [one_root, "yes", "single root"]
+        - [enforcement, "yes", "root enforces invariant"]
+        - [enforcement, "no", "application layer also enforces invariant"]
+  expect:
+    agg_song: {aggregate: Open}
+  review: [agg_song, aggregate, [enforcement]]
+  next: [agg_song, immediate_exclusivity_required]
+- name: A Conflict verdict surfaces its conflicting predicate and orthogonal missing criteria (Sumi Bugs 5 and 7).
+  candidates:
+    - cid: agg_sketch
+      direct_facts:
+        - [cluster, "yes", "docs treat as cluster"]
+        - [cluster, "no", "code stores separately"]
+        - [invariant_boundary, "yes", "invariant"]
+        - [atomic_change, "yes", "same tx"]
+        - [one_root, "yes", "single root"]
+  expect:
+    agg_sketch: {aggregate: Conflict}
+  conflicts: [agg_sketch, aggregate, [cluster]]
+  missing_criteria: [agg_sketch, aggregate, [immediate_exclusivity_required]]
+- name: A conflicted predicate never propagates one-sided hard implications to other concepts (Sumi Bug 6).
+  candidates:
+    - cid: svc_explorer
+      direct_facts:
+        - [standalone, "yes", "recorded as standalone domain operation"]
+        - [standalone, "no", "actually only evaluates static data"]
+        - [natural_owner, "no", "no single owner"]
+  expect:
+    svc_explorer: {domain_service: Conflict, application_service: Open}
+  conflicts: [svc_explorer, domain_service, [standalone]]
+  must_not:
+    svc_explorer:
+      application_service: [Contradicted, Conflict]
+- name: Homonym splits fire with two contexts (setting or model_boundary) and shared_vocabulary=no, and diagnose missing preconditions (Sumi Bug 4).
+  candidates:
+    - cid: ctx_a
+      direct_facts: [[model_boundary, "yes", "context A boundary"]]
+    - cid: ctx_b
+      direct_facts: [[setting, "yes", "context B setting"]]
+    - cid: ul_shared
+      direct_facts: [[model_language, "yes", "term"], [shared_vocabulary, "no", "different meanings"]]
+    - cid: ul_incomplete
+      direct_facts: [[model_language, "yes", "term"]]
+  links:
+    - [ctx_a, homonym_splits, ul_shared]
+    - [ctx_b, homonym_splits, ul_shared]
+    - [ctx_a, homonym_splits, ul_incomplete]
+    - [ctx_b, homonym_splits, ul_incomplete]
+  expect:
+    ul_shared: {ubiquitous_language: Contradicted}
+    ul_incomplete: {ubiquitous_language: Open}
+  splits: [ul_shared, ctx_a, ctx_b]
+  link_diag: [ul_incomplete, shared_vocabulary=no]
 - name: Outbound translation protects our own model (Matrix!R27).
   candidates:
     - cid: netsuite
@@ -86,12 +234,13 @@
   expect:
     netsuite: {anticorruption_layer: Supported, conformist: Contradicted, separate_ways: Contradicted}
   trace: [netsuite, anticorruption_layer, direct, "isolates our own domain model"]
-- name: A passive dashboard is a pure read and never combines a change with a result (Matrix!F70).
+- name: A read-only dashboard query can realize a canonical Use Case without violating command-query separation (Matrix!F70).
   candidates:
     - cid: dashboard
-      direct_facts: [[changes_state, "no", dashboard], [returns_information, "yes", dashboard], [goal_outcome, "no", dashboard]]
+      direct_facts: [[changes_state, "no", dashboard], [returns_information, "yes", dashboard], [user_goal, "yes", "manager checks today's board"]]
   expect:
-    dashboard: {query: Supported, command: Contradicted, use_case: Contradicted}
+    dashboard: {query: Supported, command: Contradicted, use_case: Supported}
+  realizes: [dashboard, query, use_case]
   reason: [dashboard, command, Pure read]
 - name: A result with unknown state change cannot establish a mixed operation (Matrix!F70).
   candidates:
@@ -107,10 +256,10 @@
   expect:
     mixed: {command: Contradicted, query: Contradicted}
   reason: [mixed, command, combines a change and a result]
-- name: An automated outbound SMS alone cannot establish an actor-initiated Use Case.
+- name: An automated alert with no user goal is not a Use Case.
   candidates:
     - cid: sms
-      direct_facts: [[actor_initiated, "no", scheduled]]
+      direct_facts: [[user_goal, "no", "automated outbound reminder"]]
   expect:
     sms: {use_case: Contradicted}
 - name: Conflicting testimony stays visible while unrelated concepts can still be judged.
@@ -160,35 +309,7 @@
   expect:
     separate: {anticorruption_layer: Contradicted}
   trace: [separate, anticorruption_layer, implication, "no integration"]
-- name: A recorded owner decision supplies sign-off and preserves its source.
-  candidates:
-    - cid: signed
-      policy_status: adopted
-      policy_status_src: "approved on Friday"
-      direct_facts:
-        - [expert_rule, "yes", "domain business rule"]
-        - [observable, "yes", prohibition]
-    - cid: refused
-      policy_status: rejected
-      direct_facts:
-        - [expert_rule, "yes", "domain business rule"]
-        - [observable, "yes", prohibition]
-  expect:
-    signed: {invariant: Supported}
-    refused: {invariant: Contradicted}
-  trace: [signed, invariant, owner, "approved on Friday"]
-- name: Bidirectional root synchronization traces forward without cycle edges.
-  candidates:
-    - cid: boundary
-      direct_facts:
-        - [identity, "yes", "tracked by asset tag"]
-        - [continuity, "yes", "keeps identity over engine hours"]
-        - [one_root, "yes", "single root entry point"]
-  expect:
-    boundary: {aggregate_root: Supported}
-  trace: [boundary, aggregate_root, implication, "single root entry point"]
-  acyclic: [boundary, aggregate_root]
-- name: Deferred aggregate enumerates both minimal proof alternatives and all four single-answer refutations.
+- name: Deferred aggregate enumerates its canonical minimal proof set and all three remaining single-answer refutations.
   candidates:
     - cid: boundary
       direct_facts:
@@ -197,7 +318,7 @@
   expect:
     boundary: {aggregate: Deferred}
   minimal: [boundary, aggregate, 3, 1]
-  alternatives: [boundary, aggregate, 2, 4]
+  alternatives: [boundary, aggregate, 1, 3]
 - name: Explicit guarantee enumerates both single-answer proof paths for Assertion.
   candidates:
     - cid: guarantee
@@ -209,8 +330,6 @@
 - name: A programming guard that is not a domain problem rule cannot become an Invariant (D4).
   candidates:
     - cid: guard
-      policy_status: adopted
-      policy_status_src: "always validate non-null id"
       direct_facts:
         - [expert_rule, "no", "null pointer guard is code plumbing"]
         - [observable, "yes", "must never pass null id"]
@@ -221,31 +340,6 @@
     guard:
       business_rule: [Supported, Deferred, Plausible]
       invariant: [Supported, Deferred, Plausible]
-- name: A proposed rule stays Deferred rather than Contradicted until the owner adopts or rejects it.
-  candidates:
-    - cid: unratified
-      policy_status: proposed
-      policy_status_src: "still awaiting sign-off"
-      direct_facts:
-        - [expert_rule, "yes", "domain rule"]
-        - [observable, "yes", "standing rule"]
-  expect:
-    unratified: {business_rule: Supported, invariant: Deferred}
-  adoption: [unratified, proposed]
-  must_not:
-    unratified:
-      invariant: [Supported, Contradicted]
-- name: Conflicted policy_adopted surfaces adoption_status conflicted and discuss_review on Business Rule.
-  candidates:
-    - cid: conflicted_rule
-      direct_facts:
-        - [expert_rule, "yes", "domain rule"]
-        - [policy_adopted, "yes", "code enforces it"]
-        - [policy_adopted, "no", "docs mark it rejected"]
-  expect:
-    conflicted_rule: {business_rule: Supported, invariant: Conflict}
-  adoption: [conflicted_rule, conflicted]
-  review: [conflicted_rule, business_rule, [policy_adopted]]
 - name: Value Object cannot co-occur with Aggregate because an Aggregate root carries identity (D2).
   candidates:
     - cid: cordspec
@@ -287,7 +381,7 @@
   candidates:
     - cid: nightly_export
       direct_facts:
-        - [actor_initiated, "no", "automated nightly export job"]
+        - [user_goal, "no", "automated nightly export job"]
   expect:
     nightly_export: {command: Open, query: Open, use_case: Contradicted}
   must_not:

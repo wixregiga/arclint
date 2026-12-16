@@ -12,7 +12,7 @@ def signatures(path):
             self.visit_children(atom)
             return atom
         def visit_SymbolicTerm(self, term):
-            if str(term) in ("convention", "policy_adopted", "actor_initiated", "goal_outcome"):
+            if str(term) in ("convention", "interview_criterion", "interview_implication"):
                 found.add((str(term), 0))
             return term
     clingo.ast.parse_files([path.string], References().visit)

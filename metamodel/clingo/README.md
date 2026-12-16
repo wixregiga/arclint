@@ -16,8 +16,8 @@ mise exec -- python3 metamodel/clingo/classifier.py export-catalog --format yaml
 ```
 
 Verification runs the formal audit, compares the checked-in YAML byte for
-byte, compares JSON and YAML views, rejects deliberately misplaced and
-uncited items, replays proof and refutation witnesses, checks
+byte, compares JSON and YAML views, rejects deliberately misplaced, uncited,
+or non-canonical items, replays proof and refutation witnesses, checks
 [plain-language examples](truth_cases.yaml) and runs the [benchmark](BENCHMARK.md).
 The last step needs the trusted read-only corpus in `/tmp/classifier-eval/`
 with `cases.py` and `results.json`. Run `mise run clingo-audit` and
@@ -46,11 +46,10 @@ hypothetical answers; they never enter the evidence automatically.
 
 Use JSON input with distinct lower-case-initial ASP identifiers for candidate
 and cue IDs. Run `classifier.py schema` for the complete input contract,
-concept keys, and formal rule predicates. Supply `direct_facts` as triples of
-predicate, `"yes"` or `"no"`, and source. Defeasible `cues` add a rule ID
-before the source. A decision uses `policy_status` (`proposed`, `adopted` or
-`rejected`) and `policy_status_src`. Optional top-level `links` are triples of
-source ID, link kind and target ID.
+concept keys, link preconditions, and canonical rule predicates. Supply
+`direct_facts` as triples of predicate, `"yes"` or `"no"`, and source.
+Defeasible `cues` add a rule ID before the source. Optional top-level `links`
+are triples of source ID, link kind and target ID.
 
 `classify` accepts `--format md|json|yaml`, `--out`, and `-` for stdin. Omit
 `focus_concepts` to explain all 38 concepts. Use `--no-rank` to skip the
@@ -58,58 +57,37 @@ what-if ranking pass.
 
 ## Where decisions live
 
-* **Canonical.** Edit concept descriptions and tests in
-  [metamodel.lp](canonical/metamodel.lp), the five directed or symmetric
-  fields in [relations.lp](canonical/relations.lp), and their explicit
-  [provenance](canonical/provenance.lp) and [sources](canonical/sources.lp).
-  Specialization inherits required tests. Specialization and containment
-  are acyclic. Incompatibility is symmetric. Possible causation can form
-  feedback loops. Realization does not force either role to be supported.
-* **Interview.** [Questions](conventions/questions.lp) distinguish design
-  space from participant. A quoted participant basis identifies the
-  source passage behind the routing decision. The other assignments are
-  interpretations. The material contains no author-prescribed routing table.
-  [Bridges](conventions/bridges.lp) transfer cross-candidate evidence.
-  [Policy](conventions/policy.lp) owns extra gates, deferral,
-  cues and explanations. [Interview parameters](conventions/interview.lp)
-  give costs, ordering and scoring weights. The Python ranker applies them
-  to both possible answers simulated in Clingo.
+* **Canonical.** Every concept criterion and predicate implication lives
+  exclusively in [metamodel.lp](canonical/metamodel.lp),
+  [relations.lp](canonical/relations.lp), [provenance.lp](canonical/provenance.lp),
+  and [sources.lp](canonical/sources.lp). Every criterion carries verbatim
+  Tier 1, Tier 2, or Primary `read` citations; non-canonical criteria and
+  non-canonical implications are forbidden by [audit.lp](engine/audit.lp).
+  Specialization inherits required tests. Specialization and containment are
+  acyclic. Incompatibility is symmetric. Possible causation can form feedback
+  loops. Realization does not force either role to be supported.
+* **Interview mechanics.** [Questions](conventions/questions.lp) map each
+  canonical predicate to its rule question, design space, participant, and ask
+  cost. A quoted participant basis identifies the source passage behind the
+  routing decision; other assignments are interpretations.
+  [Bridges](conventions/bridges.lp) transfer canonical cross-candidate evidence
+  (respecting context boundaries and Evans p. 16 sole-root rules).
+  [Policy](conventions/policy.lp) owns developer-routing deferral for proven
+  aggregate invariants, contextual contrary explanations, and defeasible cues;
+  it never adds criteria or alters canonical Supported or Contradicted verdicts.
+  [Interview parameters](conventions/interview.lp) give costs, ordering, and
+  scoring weights for next-question ranking.
 * **Reasoning.** [Requirements](engine/reasoning.lp) feed both the catalog
   and [world evaluation](engine/engine.lp). Cautious support holds across
-  all consistent worlds. Brave support needs one. Conflicting evidence
-  stays visible. A [Plausible verdict](conventions/verdicts.lp) requires
-  brave support and cautious support with surviving cues.
+  all consistent worlds. Brave support needs one. Conflicting evidence stays
+  visible without propagating one-sided hard facts. A [Plausible verdict](conventions/verdicts.lp)
+  requires brave support and cautious support with surviving cues.
   [Trace edges](engine/trace.lp) connect criteria to evidence across
-  implications and candidates. Traces are strictly acyclic.
-  [Abduction](engine/abduction.lp) finds all minimal sets of missing formal
-  test answers per direction, breaking ties by ask cost. It uses hard
-  evidence and implications, without guessing new links or contexts.
+  implications and candidates without cycles.
+  [Abduction](engine/abduction.lp) finds all minimal sets of missing canonical
+  test answers per direction, breaking ties by ask cost.
 
-## Design review and limits
-
-* **Assertion and Invariant conform.** Evans 2015, pp. 16 and 22 (tier 1,
-  read) distinguishes a post-condition from a standing consistency
-  requirement. Requiring both would reject a guarantee scoped to a single
-  operation. An explicit standing rule may realize an Invariant. Owner
-  ratification is a separate interview gate. Classification makes no
-  claim about which code operation enforces a contract.
-* **Interview separation conforms.** Evans 2015, pp. 2 and 4 (tier 1, read)
-  grounds model boundaries and shared language. A universal transfer across
-  contexts would discard those boundaries. The fallback for an unspecified
-  context and the decision to defer are ArcLint conventions. Vernon 2013,
-  chapter 2 (tier 1, carried) supplies the two design spaces.
-* **Solver ownership conforms to the experiment.** A hand-edited catalog
-  would be easier to change without ASP knowledge. It would require a
-  second representation of inheritance, alternatives and optimization.
-  The owner chose native ASP and a generated reader view. Edit the solver
-  and regenerate the catalog in the same change.
-
-[Audit rules](engine/audit.lp) check references to tier 1 or 2 works,
-including the sources of both endpoints of inferred relationships.
-[Ownership checks](engine/ownership.lp) inspect canonical predicate use
-even in inactive rules. The proofs apply to the encoded model. A citation
-check cannot determine whether an interpretation is persuasive or verify
-a passage against a book. The bibliography preserves source verification
-status. Carried summaries are labeled as paraphrases. The benchmark
-measures the encoded interview on the supplied cases, with evidence
-enrichments visible in [benchmark.py](benchmark.py).
+[Audit rules](engine/audit.lp) reject uncited canonical items, paraphrase-only
+or carried-only criteria, unused questions, and any non-canonical criteria or
+implications. [Ownership checks](engine/ownership.lp) inspect canonical
+predicate use even in inactive rules.

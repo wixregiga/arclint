@@ -8,10 +8,11 @@ typed relationships, and ranked next questions against the Excel workbook result
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
+from pathlib import Path
 import runpy
 import sys
-from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -60,77 +61,29 @@ def load_eval_corpus(eval_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 def build_clingo_corpus(
     raw_cases: dict[str, Any],
 ) -> tuple[dict[str, list[CandidateInput]], dict[str, list[tuple[str, str, str]]]]:
-    """Build authentic, quote-verified Clingo inputs per project from the 52 PM cases."""
+    """Build authentic, quote-verified canonical Clingo inputs per project from the 52 PM cases."""
     by_project: dict[str, list[CandidateInput]] = {}
 
     def verify_quote(cid: str, text: str, quote: str) -> str:
         assert quote in text, f"Quote not found in brief text for {cid}: {quote!r}"
         return quote
 
-    # Authentic, brief-grounded enrichments (every single quote is asserted against the candidate's brief text!)
-    # 1. Adopted business rules vs proposed (Y10)
-    adopted_rule_quotes: dict[str, str] = {
-        "Y06": "A specific serialized machine must never be promised to two overlapping rentals",
-        "Y08": 'a machine flagged "Out of Service" after a safety inspection cannot be dispatched until a mechanic signs off that it\'s repaired.',
-        "Y09": "Repeat commercial contractors have a monthly credit cap (e.g., $25,000); walk-in customers leave a refundable card hold based on the equipment tier.",
-        "C06": "commercial use voids standard residential warranty",
-        "C07": "Deciding whether a claim is covered depends on multiple factors",
-        "C11": "Claims under $250 pay out automatically once the shop uploads proof of repair.",
-        "C12": "Claims from $250 to $1,500 require a regional adjuster's sign-off.",
-        "C13": "Claims over $1,500 require a senior adjuster sign-off plus a fraud review before money goes out.",
-        "S03": "nobody can work overlapping shifts",
-        "S04": "employees under 18 cannot work past 10:00 PM or take bartending shifts",
-        "S05": "nobody can pick up a shift that pushes them over 40 hours for the week without General Manager approval",
-        "S08": "servers 55%, bar 25%, support/bussers 20%, prorated by minutes worked, rounded to cents with any leftover pennies going to the longest-worked support staff member",
-    }
-
-    # 2. Additional formal rule facts directly stated in the brief text
+    # Canonical quote-verified facts directly stated in the brief text
     extra_direct_facts: dict[str, list[tuple[str, str, str]]] = {
-        # Active actor-initiated Use Cases with concrete outcomes
-        "Y04": [
-            ("actor_initiated", "yes", "Contractors reserve equipment for a start and end date range."),
-            ("goal_outcome", "yes", "Contractors reserve equipment for a start and end date range."),
-        ],
-        "Y14": [
-            ("actor_initiated", "yes", "the yard lead snaps photos and adds repair line items to the rental bill"),
-            ("goal_outcome", "yes", "adds repair line items to the rental bill"),
-        ],
-        "C02": [
-            ("actor_initiated", "yes", "A homeowner or dealer submits a claim"),
-            ("goal_outcome", "yes", "submits a claim"),
-        ],
-        "S01": [
-            ("actor_initiated", "yes", "An hourly employee puts an upcoming shift up for grabs, a coworker volunteers to take it, and a shift manager approves or denies it."),
-            ("goal_outcome", "yes", "a shift manager approves or denies it"),
-        ],
-        "S13": [
-            ("actor_initiated", "yes", "the closing lead ticks boxes, adds optional notes, and attaches a photo of the clean kitchen with a timestamp"),
-            ("goal_outcome", "yes", "ticks boxes, adds optional notes, and attaches a photo"),
-        ],
-        # Passive displays / read-only preview (NOT goal-completing Use Cases!)
-        "Y16": [
-            ("actor_initiated", "yes", 'Branch managers want a "Morning Yard Board" screen'),
-            ("goal_outcome", "no", "screen showing today's pickups and returns"),
-        ],
-        "S11": [
-            ("actor_initiated", "yes", "Managers need to preview the split before locking the night."),
-            ("goal_outcome", "no", "preview the split before locking"),
-        ],
-        "S17": [
-            ("actor_initiated", "yes", 'managers want a simple "Reliability" screen'),
-            ("goal_outcome", "no", "showing how many shifts each person covered this month"),
-        ],
-        # Automated outbound SMS (NOT actor-initiated Use Case!)
-        "Y17": [
-            ("actor_initiated", "no", "contractors should get an automated SMS 2 hours before delivery"),
-            ("goal_outcome", "no", "automated SMS 2 hours before delivery"),
-        ],
-        # Simultaneous double-booking / overlap prohibitions -> immediate_exclusivity_required=yes
+        # Simultaneous double-booking / overlap prohibitions -> canonical Vernon immediate_exclusivity_required=yes
         "Y06": [
-            ("immediate_exclusivity_required", "yes", "A specific serialized machine must never be promised to two overlapping rentals"),
+            (
+                "immediate_exclusivity_required",
+                "yes",
+                "A specific serialized machine must never be promised to two overlapping rentals",
+            ),
         ],
         "S03": [
-            ("immediate_exclusivity_required", "yes", "nobody can work overlapping shifts"),
+            (
+                "immediate_exclusivity_required",
+                "yes",
+                "nobody can work overlapping shifts",
+            ),
         ],
         # Outbound NetSuite ACL (fixes Matrix!R27!)
         "Y15": [
@@ -147,17 +100,40 @@ def build_clingo_corpus(
         ],
     }
 
-    # 3. Defeasible textual cues (retractable if contradicted by explicit evidence)
+    # Defeasible textual cues (retractable if contradicted by explicit evidence)
     extra_cues: dict[str, list[tuple[str, str, str, str]]] = {
-        "Y02": [("continuity", "yes", "cue_lifecycle_log", "engine hours, maintenance log")],
-        "Y16": [("changes_state", "no", "cue_readonly_display", "screen showing today's pickups and returns")],
-        "S11": [("changes_state", "no", "cue_preview_before_lock", "preview the split before locking")],
-        "S17": [("changes_state", "no", "cue_readonly_display", "showing how many shifts each person covered this month")],
-    }
-
-    # 4. Explicitly proposed (unratified) policy status
-    proposed_policies: dict[str, str] = {
-        "Y10": "I think we should block the reservation, or maybe let branch managers override it—Finance hasn't given a final call yet.",
+        "Y02": [
+            (
+                "continuity",
+                "yes",
+                "cue_lifecycle_log",
+                "engine hours, maintenance log",
+            )
+        ],
+        "Y16": [
+            (
+                "changes_state",
+                "no",
+                "cue_readonly_display",
+                "screen showing today's pickups and returns",
+            )
+        ],
+        "S11": [
+            (
+                "changes_state",
+                "no",
+                "cue_preview_before_lock",
+                "preview the split before locking",
+            )
+        ],
+        "S17": [
+            (
+                "changes_state",
+                "no",
+                "cue_readonly_display",
+                "showing how many shifts each person covered this month",
+            )
+        ],
     }
 
     for idx, (project, label, text, roles, note, answers) in raw_cases.items():
@@ -165,8 +141,7 @@ def build_clingo_corpus(
         direct_facts: list[tuple[str, str, str]] = []
         seen_preds: set[str] = set()
         for k, (polarity, excerpt) in answers.items():
-            # For Y07 and S06, let cross-candidate links feed invariant_boundary from Y06/S03/S05
-            # so we directly test cross-candidate propagation! (C14 also gets fed from C13!)
+            # For Y07, C14, and S06, let cross-candidate links feed invariant_boundary from Y06/C13/S03/S05
             if idx in ("Y07", "C14", "S06") and k == "invariant_boundary":
                 continue
             direct_facts.append((k, polarity.lower(), verify_quote(idx, text, excerpt)))
@@ -181,23 +156,12 @@ def build_clingo_corpus(
         for fp, val, rid, q in extra_cues.get(idx, []):
             cues.append((fp, val, rid, verify_quote(idx, text, q)))
 
-        pol_status = None
-        pol_src = ""
-        if idx in adopted_rule_quotes:
-            pol_status = "adopted"
-            pol_src = verify_quote(idx, text, adopted_rule_quotes[idx])
-        elif idx in proposed_policies:
-            pol_status = "proposed"
-            pol_src = verify_quote(idx, text, proposed_policies[idx])
-
         cand = CandidateInput(
             cid=cid,
             label=label,
             focus_concepts=list(roles),
             direct_facts=direct_facts,
             cues=cues,
-            policy_status=pol_status,
-            policy_status_src=pol_src,
         )
         by_project.setdefault(project, []).append(cand)
 
@@ -227,8 +191,6 @@ def build_clingo_corpus(
 def format_clingo_verdict(v: dict[str, Any]) -> str:
     st = v["status"]
     extra: list[str] = []
-    if v.get("adoption_status") and v["adoption_status"] != "Unconfirmed":
-        extra.append(v["adoption_status"])
     if v.get("realizes"):
         extra.append("realizes " + ",".join(v["realizes"]))
     if v.get("specializes"):
@@ -244,11 +206,19 @@ def run_benchmark(eval_dir: Path, markdown_out: Path | None = None) -> dict[str,
     by_project, links_by_project = build_clingo_corpus(raw_cases)
 
     all_clingo: dict[str, Any] = {}
-    for proj, cands in by_project.items():
-        res = evaluate_candidates(
-            cands, links=links_by_project.get(proj, []), meta=meta, rank_questions=True
-        )
-        all_clingo.update(res)
+    with ThreadPoolExecutor(max_workers=len(by_project)) as pool:
+        futs = [
+            pool.submit(
+                evaluate_candidates,
+                cands,
+                links_by_project.get(proj, []),
+                meta,
+                True,
+            )
+            for proj, cands in by_project.items()
+        ]
+        for fut in futs:
+            all_clingo.update(fut.result())
 
     # Aggregate statistics (focus candidate-concept pairs, matching Excel's 108 assessments)
     excel_counts = {"Supported": 0, "Contradicted": 0, "Open": 0}
@@ -312,7 +282,7 @@ def run_benchmark(eval_dir: Path, markdown_out: Path | None = None) -> dict[str,
                         "clingo_reason": c_reason,
                         "clingo_extra": {
                             k: c_v[k]
-                            for k in ("adoption_status", "realizes", "specializes")
+                            for k in ("realizes", "specializes")
                             if k in c_v
                         },
                     }
@@ -324,7 +294,13 @@ def run_benchmark(eval_dir: Path, markdown_out: Path | None = None) -> dict[str,
         cid = idx.lower()
         cv = all_clingo[cid]["all_verdicts"]["command"]
         if cv["status"] == "Contradicted":
-            direct_map = {p: v for p, v, _ in sum([c.direct_facts for c in by_project[raw_cases[idx][0]] if c.cid == cid], [])}
+            direct_map = {
+                p: v
+                for p, v, _ in sum(
+                    [c.direct_facts for c in by_project[raw_cases[idx][0]] if c.cid == cid],
+                    [],
+                )
+            }
             if direct_map.get("changes_state") != "yes":
                 for r in cv.get("reasons", []):
                     if "combines a change and a result" in r["message"]:
@@ -368,7 +344,12 @@ def run_benchmark(eval_dir: Path, markdown_out: Path | None = None) -> dict[str,
         if c_res["derived_facts"]:
             xc = [df for df in c_res["derived_facts"] if df["rule_id"].startswith("xcand_")]
             if xc:
-                print("  X-Cand: " + ", ".join(f"{d['pred']}={d['val']} <- {d['source']} ({d['rule_id']})" for d in xc))
+                print(
+                    "  X-Cand: "
+                    + ", ".join(
+                        f"{d['pred']}={d['val']} <- {d['source']} ({d['rule_id']})" for d in xc
+                    )
+                )
         if c_res["context_splits"]:
             print(f"  Split : {c_res['context_splits']}")
         for r in roles:

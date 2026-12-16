@@ -119,6 +119,7 @@ provenance(criterion(specification,separate_criterion,test,yes),inferred,passage
 provenance(concept(aggregate),inferred,passage(aggregate,cluster)).
 provenance(criterion(aggregate,cluster,test,yes),inferred,passage(aggregate,cluster)).
 provenance(criterion(aggregate,invariant_boundary,test,yes),inferred,passage(aggregate,invariant_boundary)).
+provenance(criterion(aggregate,immediate_exclusivity_required,test,yes),inferred,passage(aggregate,immediate_exclusivity_required)).
 provenance(criterion(aggregate,atomic_change,test,yes),inferred,passage(aggregate,atomic_change)).
 provenance(criterion(aggregate,one_root,test,yes),inferred,passage(aggregate,one_root)).
 provenance(criterion(aggregate,enforcement,discuss,yes),inferred,passage(aggregate,enforcement)).

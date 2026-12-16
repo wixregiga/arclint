@@ -44,6 +44,15 @@ concepts:
         section: Aggregates
         page: '16'
         excerpt: the root or some designated framework mechanism
+    - predicate: immediate_exclusivity_required
+      role: test
+      expected: 'yes'
+      provenance: inferred
+      citations:
+      - work: vernon-part2
+        section: Use Eventual Consistency Outside the Boundary
+        page: PDF 3
+        excerpt: Ask the domain experts if they could tolerate some time delay
     - predicate: invariant_boundary
       role: test
       expected: 'yes'
@@ -88,12 +97,6 @@ concepts:
         basis: Both concept definitions
       can_cause: []
     interview:
-      additional_criteria:
-      - predicate: immediate_exclusivity_required
-        role: test
-        expected: 'yes'
-        provenance: convention
-        basis: boundary
       questions:
       - key: atomic_change
         prompt: Does that rule require consistency inside this boundary in the same transaction?
@@ -267,7 +270,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: root_entity
         prompt: Is this the one entity through which external objects keep references to the aggregate?
@@ -387,7 +389,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: protects_model
         prompt: Does this translation layer isolate a context's own domain model from a foreign model
@@ -496,7 +497,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: business_decision
         prompt: Does this operation itself decide a business rule?
@@ -600,7 +600,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: explicit_guarantee
         prompt: Does this statement explicitly say what must be true after an operation or in every valid
@@ -685,7 +684,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: containment
         prompt: Has the team drawn a boundary around the mixed area?
@@ -795,7 +793,6 @@ concepts:
         basis: Both concept definitions
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: consistent_terms
         prompt: Do concepts and terms retain consistent meanings inside it?
@@ -871,12 +868,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria:
-      - predicate: policy_adopted
-        role: discuss
-        expected: 'yes'
-        provenance: convention
-        basis: ratification
       questions:
       - key: expert_rule
         prompt: Does the rule govern the problem domain itself?
@@ -897,21 +888,6 @@ concepts:
           provenance: convention
           basis: ranking
         review: Separate business meaning from the mechanics of the application.
-      - key: policy_adopted
-        prompt: Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?
-        participant: domain_expert
-        participant_basis:
-          provenance: inferred
-          basis: Evans, Hands-on Modelers and Ubiquitous Language
-        space: problem_space
-        space_basis:
-          provenance: inferred
-          basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-        ask_cost: 10
-        cost_basis:
-          provenance: convention
-          basis: ranking
-        review: This rule is currently Proposed / unratified; confirm owner sign-off before enforcing.
   command:
     key: command
     title: Command
@@ -977,7 +953,6 @@ concepts:
         provenance: inferred
         basis: Both concept definitions
     interview:
-      additional_criteria: []
       questions:
       - key: changes_state
         prompt: Does the operation change observable state?
@@ -1065,7 +1040,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: adopts_model
         prompt: Does the downstream team follow the upstream model as given?
@@ -1141,7 +1115,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: setting
         prompt: Does this setting determine what a word or statement means?
@@ -1211,7 +1184,6 @@ concepts:
         basis: Both concept definitions
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: current_terrain
         prompt: Does it describe today's relationships?
@@ -1287,7 +1259,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -1361,7 +1332,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: business_asset
         prompt: Does this capture the distinctive business value of the model?
@@ -1462,7 +1432,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -1550,7 +1519,6 @@ concepts:
         basis: Both concept definitions
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: subject_area
         prompt: Is this the field of activity the software serves?
@@ -1636,7 +1604,6 @@ concepts:
         provenance: inferred
         basis: Both concept definitions
     interview:
-      additional_criteria: []
       questions:
       - key: expert_interest
         prompt: Do domain experts care about this occurrence?
@@ -1701,7 +1668,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: outside_dependency
         prompt: Does the model depend on infrastructure, UI or application logic unrelated to the business?
@@ -1772,7 +1738,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: business_decision
         prompt: Does this operation itself decide a business rule?
@@ -1860,7 +1825,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: continuity
         prompt: Does its identity persist through time, lifecycle, or different representations (whether
@@ -1934,7 +1898,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: creation_encapsulated
         prompt: Does this encapsulate construction of a complex object or aggregate?
@@ -2023,7 +1986,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: subject_area
         prompt: Is this the field of activity the software serves?
@@ -2122,12 +2084,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria:
-      - predicate: policy_adopted
-        role: test
-        expected: 'yes'
-        provenance: convention
-        basis: ratification
       questions:
       - key: expert_rule
         prompt: Does the rule govern the problem domain itself?
@@ -2163,21 +2119,6 @@ concepts:
           provenance: convention
           basis: ranking
         review: Check whether the guarantee is limited to an operation or allows temporary violation.
-      - key: policy_adopted
-        prompt: Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?
-        participant: domain_expert
-        participant_basis:
-          provenance: inferred
-          basis: Evans, Hands-on Modelers and Ubiquitous Language
-        space: problem_space
-        space_basis:
-          provenance: inferred
-          basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-        ask_cost: 10
-        cost_basis:
-          provenance: convention
-          basis: ranking
-        review: An unratified or rejected proposal cannot be enforced as a standing Invariant.
   layered_architecture:
     key: layered_architecture
     title: Layered Architecture
@@ -2232,7 +2173,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: cohesive
         prompt: Is the design inside each layer cohesive?
@@ -2317,7 +2257,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: abstraction
         prompt: Does this represent selected aspects of the domain through abstractions?
@@ -2396,7 +2335,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: concept_group
         prompt: Does this grouping bring together a cohesive set of domain concepts?
@@ -2488,7 +2426,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -2575,7 +2512,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -2676,7 +2612,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -2770,7 +2705,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: changes_state
         prompt: Does the operation change observable state?
@@ -2852,7 +2786,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: collection
         prompt: Does it offer collection-like access to those roots?
@@ -2962,7 +2895,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -3048,7 +2980,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -3142,7 +3073,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: predicate
         prompt: Can the condition determine whether a candidate matches?
@@ -3243,7 +3173,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: subject_area
         prompt: Is this the field of activity the software serves?
@@ -3352,7 +3281,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: model_language
         prompt: Do these terms and relationships express the model?
@@ -3448,50 +3376,7 @@ concepts:
         provenance: inferred
         basis: Both concept definitions
     interview:
-      additional_criteria:
-      - predicate: actor_initiated
-        role: test
-        expected: 'yes'
-        provenance: convention
-        basis: workflow
-      - predicate: goal_outcome
-        role: test
-        expected: 'yes'
-        provenance: convention
-        basis: workflow
       questions:
-      - key: actor_initiated
-        prompt: Does a particular user or external actor initiate this interaction?
-        participant: domain_expert
-        participant_basis:
-          provenance: inferred
-          basis: Evans, Hands-on Modelers and Ubiquitous Language
-        space: problem_space
-        space_basis:
-          provenance: inferred
-          basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-        ask_cost: 10
-        cost_basis:
-          provenance: convention
-          basis: ranking
-        review: Automated system-triggered notifications or background jobs are not actor-initiated Use
-          Cases.
-      - key: goal_outcome
-        prompt: Does this interaction achieve a concrete business outcome beyond passively viewing a screen?
-        participant: domain_expert
-        participant_basis:
-          provenance: inferred
-          basis: Evans, Hands-on Modelers and Ubiquitous Language
-        space: problem_space
-        space_basis:
-          provenance: inferred
-          basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-        ask_cost: 10
-        cost_basis:
-          provenance: convention
-          basis: ranking
-        review: A passive display screen or read-only preview alone is a Query/View, not a goal-completing
-          Use Case.
       - key: user_goal
         prompt: Does this describe a particular user's goal and how the system helps achieve it?
         participant: domain_expert
@@ -3569,7 +3454,6 @@ concepts:
       can_contain: []
       can_cause: []
     interview:
-      additional_criteria: []
       questions:
       - key: characteristic
         prompt: Does it describe or compute a characteristic of a thing?
@@ -3914,16 +3798,16 @@ conventions:
   policies:
     boundary:
       kind: status
-      description: Defer Aggregate and root design when the invariant and immediate exclusivity are established
-        and only design questions remain.
+      description: Defer Aggregate and root design when the canonical invariant and immediate exclusivity
+        are established and only developer design questions remain.
     command_result:
       kind: explanation
       description: Report a mixed change and result only when both are confirmed. A pure read points to
         Query.
     context:
       kind: propagation
-      description: Transfer boundary, exclusivity and root evidence unless both contexts are known and
-        differ. Homonym reports compare contexts.
+      description: Transfer canonical boundary, exclusivity, and sole-root evidence unless both contexts
+        are known and differ. Homonym reports compare distinct contexts.
     cues:
       kind: evidence
       description: A defeasible cue can make an open role Plausible until stronger evidence retracts it.
@@ -3931,18 +3815,6 @@ conventions:
       kind: ordering
       description: Prefer questions that settle a role, then participant order and cost-adjusted gain.
         Route deferred boundary design to developers.
-    ratification:
-      kind: status
-      description: A proposal can be a Business Rule. An Invariant requires owner adoption. A proposal
-        with an established business rule is Deferred.
-    root_sync:
-      kind: propagation
-      description: Synchronize root designation and single-root evidence for a candidate or a linked root
-        and boundary.
-    workflow:
-      kind: test
-      description: Require a person initiating a use case and a completed business outcome. A passive
-        screen or an automatic alert alone fails.
   transfers:
   - link: exclusivity_for
     direction: forward
@@ -3958,7 +3830,6 @@ conventions:
     requires:
       expert_rule: 'yes'
       observable: 'yes'
-      policy_adopted: 'yes'
     concludes:
       invariant_boundary: 'yes'
     rule: xcand_invariant_boundary
@@ -3967,15 +3838,6 @@ conventions:
   - link: root_candidate_of
     direction: forward
     requires:
-      root_entity: 'no'
-    concludes:
-      one_root: 'no'
-    rule: xcand_root_to_agg
-    provenance: convention
-    basis: context
-  - link: root_candidate_of
-    direction: forward
-    requires:
       root_entity: 'yes'
     concludes:
       one_root: 'yes'
@@ -3994,25 +3856,16 @@ conventions:
   - link: root_candidate_of
     direction: reverse
     requires:
+      atomic_change: 'yes'
+      cluster: 'yes'
+      immediate_exclusivity_required: 'yes'
+      invariant_boundary: 'yes'
       one_root: 'yes'
     concludes:
       root_entity: 'yes'
     rule: xcand_agg_to_root
     provenance: convention
     basis: context
-  implications:
-  - if:
-      one_root: 'yes'
-    then:
-      root_entity: 'yes'
-    provenance: convention
-    basis: root_sync
-  - if:
-      root_entity: 'yes'
-    then:
-      one_root: 'yes'
-    provenance: convention
-    basis: root_sync
   turn_order:
     developer: 2
     domain_expert: 0
@@ -4021,7 +3874,6 @@ conventions:
     expected: 4
     minimax: 8
     progress: 1
-    ratify: 6
     split: 6
 sources:
   evans-fowler-1997:
