@@ -201,15 +201,13 @@ def parse_atom(atom: str) -> tuple[str, list[str]]:
 
 
 def load_metamodel_metadata() -> dict[str, Any]:
-    """Query Clingo directly for concept metadata, criteria, questions, bridges, and citations."""
+    """Query Clingo directly for concept metadata, criteria, questions, and citations."""
     data = run_clingo(MODEL + [ENGINE / "projection.lp"])
     atoms = extract_atoms(data)
     meta: dict[str, Any] = {
         "concepts": {},
         "criteria": {},
         "formal_questions": {},
-        "obs_questions": {},
-        "obs_bridges": [],
         "citations": {},
         "relations": {
             "specializes": [],
@@ -245,25 +243,6 @@ def load_metamodel_metadata() -> dict[str, Any]:
                 "role": role,
                 "cost": int(cost),
             }
-        elif pred == "obs_question":
-            p, text, role, cost = args
-            meta["obs_questions"][p] = {
-                "pred": p,
-                "text": text,
-                "role": role,
-                "cost": int(cost),
-            }
-        elif pred == "obs_bridge":
-            op, ov, fp, fv, rid = args
-            meta["obs_bridges"].append(
-                {
-                    "obs_pred": op,
-                    "obs_val": ov,
-                    "formal_pred": fp,
-                    "formal_val": fv,
-                    "rule_id": rid,
-                }
-            )
         elif pred == "citation":
             ck, pk, work, sec, pg, ex = args
             meta["citations"].setdefault(ck, []).append(
@@ -292,16 +271,10 @@ class CandidateInput:
     direct_facts: list[tuple[str, str, str]] = field(
         default_factory=list
     )  # (pred, yes|no, src)
-    obs_facts: list[tuple[str, str, str]] = field(
-        default_factory=list
-    )  # (obs_pred, yes|no, src)
     cues: list[tuple[str, str, str, str]] = field(
         default_factory=list
     )  # (pred, yes|no, rule_id, src)
-    obs_cues: list[tuple[str, str, str]] = field(
-        default_factory=list
-    )  # (obs_pred, yes|no, src)
-    policy_status: str | None = None  # e.g. "proposed"
+    policy_status: str | None = None  # proposed | adopted | rejected
     policy_status_src: str = ""
     candidate_context: str | None = None
 
@@ -318,14 +291,9 @@ def validate_batch(candidates, links, meta):
             raise ValueError(f"Unknown owner decision {c.policy_status!r}")
         if set(c.focus_concepts) - meta["concepts"].keys():
             raise ValueError(f"Unknown focus concept for {c.cid}")
-        for answers, questions in (
-            (c.direct_facts, "formal_questions"),
-            (c.cues, "formal_questions"),
-            (c.obs_facts, "obs_questions"),
-            (c.obs_cues, "obs_questions"),
-        ):
+        for answers in (c.direct_facts, c.cues):
             for p, v, *_ in answers:
-                if p not in meta[questions] or v not in ("yes", "no"):
+                if p not in meta["formal_questions"] or v not in ("yes", "no"):
                     raise ValueError(f"Unknown answer {p}={v} for {c.cid}")
         for _, _, rid, _ in c.cues:
             if not re.fullmatch("[a-z][A-Za-z0-9_]*", rid):
@@ -343,12 +311,8 @@ def candidate_to_lp(cand: CandidateInput, cid_override: str | None = None) -> li
         lines.append(f"candidate_context({cid}, {asp_quote(cand.candidate_context)}).")
     for p, v, src in cand.direct_facts:
         lines.append(f"direct_fact({cid}, {p}, {v}, {asp_quote(src)}).")
-    for op, v, src in cand.obs_facts:
-        lines.append(f"obs_fact({cid}, {op}, {v}, {asp_quote(src)}).")
     for p, v, rid, src in cand.cues:
         lines.append(f"cue({cid}, {p}, {v}, {rid}, {asp_quote(src)}).")
-    for op, v, src in cand.obs_cues:
-        lines.append(f"obs_cue({cid}, {op}, {v}, {asp_quote(src)}).")
     if cand.policy_status:
         lines.append(
             f"policy_status_input({cid}, {cand.policy_status}, {asp_quote(cand.policy_status_src)})."
@@ -677,9 +641,8 @@ def rank_next_questions(
 
     # Predicates already hard-pinned on this candidate
     known_formal = set(cand_result["known_predicates"])
-    known_obs = {op for op, _, _ in cand.obs_facts}
 
-    # Find all unpinned test predicates needed by surviving concepts
+    # Find all unpinned test/any predicates needed by surviving concepts
     needed_formal: set[str] = set()
     for k in surviving:
         for crit in meta["criteria"].get(k, []):
@@ -689,37 +652,10 @@ def rank_next_questions(
     if not needed_formal:
         return []
 
-    # Candidate questions to probe:
-    # 1. Observable domain expert questions whose bridge touches at least one needed_formal predicate
-    obs_to_formal: dict[str, set[str]] = {}
-    for b in meta["obs_bridges"]:
-        if b["formal_pred"] in needed_formal and b["obs_pred"] not in known_obs:
-            obs_to_formal.setdefault(b["obs_pred"], set()).add(b["formal_pred"])
-
+    # Rules-only question selection: probe formal rule predicates directly
     probes: list[dict[str, Any]] = []
-    covered_by_observation: set[str] = set()
-    for op in sorted(obs_to_formal.keys()):
-        oq = meta["obs_questions"][op]
-        probes.append(
-            {
-                "kind": "observable",
-                "key": op,
-                "prompt": oq["text"],
-                "respondent": oq["role"],
-                "cost": oq["cost"],
-                "targets": sorted(obs_to_formal[op]),
-            }
-        )
-        if oq["role"] == "domain_expert":
-            covered_by_observation.update(obs_to_formal[op])
-
-    # 2. Formal questions for needed predicates (especially those not already covered by a domain expert observable question,
-    #    or developer questions for deferred boundaries)
     for fp in sorted(needed_formal):
         fq = meta["formal_questions"][fp]
-        # Skip raw formal domain expert jargon if a humanized observable domain expert question already covers it cleanly
-        if fq["role"] == "domain_expert" and fp in covered_by_observation:
-            continue
         probes.append(
             {
                 "kind": "formal",
@@ -749,15 +685,10 @@ def rank_next_questions(
             probe_ids.append((i, val, pcid))
             pc = CandidateInput(
                 cid=pcid,
-                direct_facts=list(base_direct),
-                obs_facts=list(cand.obs_facts),
+                direct_facts=list(base_direct) + [(pr["key"], val, "probe")],
                 policy_status=cand.policy_status,
                 policy_status_src=cand.policy_status_src,
             )
-            if pr["kind"] == "observable":
-                pc.obs_facts.append((pr["key"], val, "probe"))
-            else:
-                pc.direct_facts.append((pr["key"], val, "probe"))
             prog_lines.extend(candidate_to_lp(pc))
 
     probe_json = run_clingo(
@@ -1066,18 +997,37 @@ def run_self_audit(verbose: bool = True) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="ArcLint Clingo DDD Classifier")
+    parser = argparse.ArgumentParser(
+        description="ArcLint Clingo DDD Classifier",
+        epilog=(
+            "Black-box usage: run `classifier.py schema` for the input JSON contract, "
+            "concept keys, and formal rule predicates; run `classifier.py classify "
+            "input.json --format md` for a compact report. Do not read solver source files."
+        ),
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("audit", help="Run automated Clingo metamodel self-audit")
 
-    classify = sub.add_parser("classify", help="Classify a JSON candidate batch")
-    classify.add_argument("input_json", type=Path)
+    schema_cmd = sub.add_parser(
+        "schema", help="Print the black-box input JSON contract and formal rule predicates"
+    )
+    schema_cmd.add_argument("--format", choices=["md", "json"], default="md")
+    schema_cmd.add_argument("--out", type=Path)
+
+    classify = sub.add_parser(
+        "classify",
+        help="Classify a JSON candidate batch (pass `-` for stdin; use `--format md` for compact output)",
+    )
+    classify.add_argument("input_json", help="Path to JSON input file, or `-` for stdin")
     classify.add_argument("--no-rank", action="store_true")
+    classify.add_argument("--out", type=Path)
+    classify.add_argument("--format", choices=["json", "yaml", "md"], default="json")
+
     export = sub.add_parser("export-catalog", help="Project the Clingo model")
-    for command in (classify, export):
-        command.add_argument("--out", type=Path)
-        command.add_argument("--format", choices=["json", "yaml"], default="json")
+    export.add_argument("--out", type=Path)
+    export.add_argument("--format", choices=["json", "yaml"], default="json")
+
     inspect = sub.add_parser("inspect", help="Read a concept card")
     inspect.add_argument("concept")
     args = parser.parse_args()
@@ -1085,6 +1035,17 @@ def main() -> int:
         return 0 if run_self_audit() else 1
 
     meta = load_metamodel_metadata()
+    if args.cmd == "schema":
+        output = (
+            views.schema_markdown(meta)
+            if args.format == "md"
+            else views.render(views.schema_data(meta), "json")
+        )
+        if args.out:
+            args.out.write_text(output)
+        else:
+            sys.stdout.write(output)
+        return 0
     if args.cmd == "inspect":
         if args.concept not in meta["concepts"]:
             parser.error(f"Unknown concept {args.concept}")
@@ -1092,8 +1053,14 @@ def main() -> int:
         return 0
     if args.cmd == "export-catalog":
         data = views.catalog(meta)
+        output = views.render(data, args.format)
     else:
-        raw = json.loads(args.input_json.read_text())
+        raw_text = (
+            sys.stdin.read()
+            if args.input_json == "-"
+            else Path(args.input_json).read_text()
+        )
+        raw = json.loads(raw_text)
         candidates = [CandidateInput(**c) for c in raw["candidates"]]
         try:
             data = evaluate_candidates(
@@ -1101,7 +1068,11 @@ def main() -> int:
             )
         except ValueError as exc:
             parser.error(str(exc))
-    output = views.render(data, args.format)
+        output = (
+            views.classify_markdown(data)
+            if args.format == "md"
+            else views.render(data, args.format)
+        )
     if args.out:
         args.out.write_text(output)
     else:

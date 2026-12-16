@@ -93,7 +93,7 @@ space(independent_reasoning, solution_space).
 % Identity and values
 formal_question(identity, "Must two instances with the same attributes still be distinguished by identity?", domain_expert, 10).
 space(identity, problem_space).
-formal_question(continuity, "Does it remain the same thing through changes in its attributes?", domain_expert, 10).
+formal_question(continuity, "Does its identity persist through time, lifecycle, or different representations (whether its attributes change or stay fixed)?", domain_expert, 10).
 space(continuity, problem_space).
 formal_question(value_equality, "Do two instances with the same attribute values count as equal?", domain_expert, 10).
 space(value_equality, problem_space).
@@ -172,90 +172,7 @@ space(standalone, solution_space).
 formal_question(natural_owner, "Is the operation a natural responsibility of an entity or value object?", developer, 30).
 space(natural_owner, solution_space).
 
-% =============================================================================
-% Layer 1: Humanized Observable domain expert Questions (never expose DDD/transaction jargon!)
-% obs_question(ObsPred, HumanPrompt, Respondent, AskCost).
-% =============================================================================
-
-obs_question(obs_simultaneous_conflict_blocked,
-    "If two people act on this at the exact same moment (e.g., booking the same machine or grabbing overlapping shifts), must the system block the second action immediately, or is fixing conflicts afterward acceptable?",
-    domain_expert, 8).
-
-obs_question(obs_same_step_vs_batch,
-    "Must these two steps (e.g., approval and payout) happen together in one indivisible step, or can the second step run later in a separate batch?",
-    domain_expert, 8).
-
-obs_question(obs_tracked_individually,
-    "Does the business track each item individually (by serial number, asset tag, claim ID, or case number) so two items with identical details are still different records?",
-    domain_expert, 8).
-
-obs_question(obs_same_thing_after_edits,
-    "When details on this record change over time (like engine hours, status, maintenance history, or assigned shop), is it still considered the exact same item?",
-    domain_expert, 8).
-
-obs_question(obs_interchangeable_by_specs,
-    "If two of these have the exact same attributes (such as spec, date, or dollar amount), are they completely interchangeable to the business?",
-    domain_expert, 8).
-
-obs_question(obs_duplicate_identity_policy,
-    "If two uploads or records arrive with the exact same date and dollar amount, should the business treat them as duplicates of the same value or as distinct tracked records?",
-    domain_expert, 9).
-
-obs_question(obs_changes_business_records,
-    "Does performing this action create, update, approve, cancel, or lock business records that people will see afterward?",
-    domain_expert, 8).
-
-obs_question(obs_readonly_screen_or_preview,
-    "Is this purely a screen, dashboard, report, or preview for viewing information without modifying any business records?",
-    domain_expert, 8).
-
-obs_question(obs_human_triggers_interaction,
-    "Does a person actively initiate this action to accomplish a task, or does the system send/trigger it automatically on a schedule or event?",
-    domain_expert, 8).
-
-obs_question(obs_completes_business_outcome,
-    "Does this interaction complete a concrete business transaction or state change for the user (rather than only displaying read-only information)?",
-    domain_expert, 8).
-
-obs_question(obs_domain_problem_rule,
-    "Would a domain expert state this rule as part of the business problem even if no software existed?",
-    domain_expert, 8).
-
-obs_question(obs_hard_never_allow_rule,
-    "Must this condition hold in every valid state that observers can see, even when no operation is running?",
-    domain_expert, 8).
-
-obs_question(obs_owner_signed_off_policy,
-    "Has the business owner finalized and approved this rule, or is it still an open proposal awaiting a decision?",
-    domain_expert, 8).
-
-obs_question(obs_eligibility_matching_rule,
-    "Is this a named set of business criteria used to check whether a claim, machine, shift, or customer qualifies?",
-    domain_expert, 8).
-
-obs_question(obs_external_schema_translation,
-    "Does integrating with this external system require translating between different models to keep your own model's terms isolated from the external model (inbound, outbound, or bidirectional)?",
-    domain_expert, 8).
-
-obs_question(obs_teams_use_word_differently,
-    "Do different teams use the exact same word to mean different things and talk past each other when sharing one tool?",
-    domain_expert, 8).
-
-obs_question(obs_past_business_fact,
-    "Does this describe a business event that has already happened and that other teams or systems need to know about?",
-    domain_expert, 8).
-
-obs_question(obs_competitive_differentiator,
-    "Is this capability a core competitive differentiator and a primary reason for building custom software?",
-    domain_expert, 8).
-
-obs_question(obs_off_the_shelf_commodity,
-    "Could a generic off-the-shelf product handle this area without encoding your company's special business rules?",
-    domain_expert, 8).
-
-space(P,problem_space) :- obs_question(P,_,_,_).
 participant(P,A) :- formal_question(P,_,A,_).
-participant(P,A) :- obs_question(P,_,A,_).
 provenance(space(P),inferred,"Vernon 2013, chapter 2, Problem Space and Solution Space") :- space(P,_).
 participant_basis(expert_interest,passage(domain_event,expert_interest)).
 participant_basis(immediate_exclusivity_required,passage(aggregate,immediate_exclusivity_required)).
@@ -263,4 +180,3 @@ participant_basis(expert_rule,passage(business_rule,expert_rule)).
 provenance(participant(P),quoted,B) :- participant_basis(P,B).
 provenance(participant(P),inferred,"Evans, Hands-on Modelers and Ubiquitous Language") :-
     formal_question(P,_,_,_), not participant_basis(P,_).
-provenance(participant(P),convention,observable) :- obs_question(P,_,_,_).

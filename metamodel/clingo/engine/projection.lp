@@ -14,8 +14,6 @@
 #show transfer_rule/4.
 #show effective_criterion/4.
 #show formal_question/4.
-#show obs_question/4.
-#show obs_bridge/5.
 #show citation/6.
 #show specializes/2.
 #show incompatible/2.

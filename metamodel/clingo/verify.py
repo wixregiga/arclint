@@ -163,13 +163,29 @@ def verify():
         "Can be expressed by Assertion",
         "[verbatim]",
         "inherited from Business Rule",
-        "fed by observable",
         "Neighbor contrasts",
         "Deferred gate",
+        "Interview questions & canonical tags:",
     ):
         assert expected_snippet in inv_card, (expected_snippet, inv_card)
     assert "\u2014" not in inv_card, "Em dash found in inspect output"
     assert "[paraphrase" not in inv_card, "Invariant must be 100% verbatim-sourced"
+    assert "fed by observable" not in inv_card, "Inspect card must stay rules-only"
+    schema_md = cli("schema")
+    schema_js = json.loads(cli("schema", "--format", "json"))
+    assert len(schema_js["concepts"]) == 38
+    assert "Formal Rule Predicates" in schema_md
+    assert "governs_boundary" in schema_md
+    questions_text = (HERE / "conventions" / "questions.lp").read_text()
+    for leaked in (
+        "engine hours",
+        "dollar amount",
+        "overlapping shifts",
+        "booking the same machine",
+        "approval and payout",
+    ):
+        assert leaked not in schema_md, leaked
+        assert leaked not in questions_text, leaked
     for entry in catalog["concepts"].values():
         assert set(entry["relations"]) == {
             "specializes",
@@ -204,6 +220,11 @@ def verify():
             cli("classify", path, "--format", fmt, "--out", out)
             outputs.append(yaml.safe_load(out.read_text()))
         assert outputs[0] == outputs[1] and outputs[0]["asset"]["next_questions"]
+        assert all(
+            q["kind"] == "formal" for q in outputs[0]["asset"]["next_questions"]
+        ), outputs[0]["asset"]["next_questions"]
+        md_report = cli("classify", path, "--format", "md")
+        assert "## `asset`" in md_report and "**Next rule questions:**" in md_report
         path = Path(tmp) / "bad.lp"
         path.write_text('convention(rogue,test,"misplaced") :- absent.\n')
         probe = f'canonical_file("{path}"). can_cause(domain,entity).'

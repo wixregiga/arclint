@@ -158,23 +158,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_same_step_vs_batch
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_batch_eventual
-        - ask: obs_same_step_vs_batch
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_batch_atomic
-        - ask: obs_simultaneous_conflict_blocked
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_excl_no
-        - ask: obs_simultaneous_conflict_blocked
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_excl_yes
         review: If delayed reconciliation or batching is acceptable, model separate aggregates with eventual
           consistency.
       - key: invariant_boundary
@@ -317,7 +300,8 @@ concepts:
           basis: ranking
         review: Investigate retained references to members.
       - key: continuity
-        prompt: Does it remain the same thing through changes in its attributes?
+        prompt: Does its identity persist through time, lifecycle, or different representations (whether
+          its attributes change or stay fixed)?
         participant: domain_expert
         participant_basis:
           provenance: inferred
@@ -330,15 +314,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_same_thing_after_edits
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_cont_no
-        - ask: obs_same_thing_after_edits
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_cont_yes
         review: Identify what persists over time.
       - key: identity
         prompt: Must two instances with the same attributes still be distinguished by identity?
@@ -354,31 +329,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_duplicate_identity_policy
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_dup_distinct_id
-        - ask: obs_duplicate_identity_policy
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_dup_same_val
-        - ask: obs_interchangeable_by_specs
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_non_interchange_id
-        - ask: obs_interchangeable_by_specs
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_interchange_no_id
-        - ask: obs_tracked_individually
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_id_not_tracked
-        - ask: obs_tracked_individually
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_id_tracked
         review: Consider Value Object if matching attributes make instances equal.
   anticorruption_layer:
     key: anticorruption_layer
@@ -454,11 +404,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_protects
         review: Check whether the translation isolates a context's own domain model (inbound, outbound,
           or bidirectional).
       - key: translation
@@ -475,15 +420,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_no_translation
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_translation
         review: If both sides share the upstream model directly, consider Conformist.
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -499,11 +435,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
   application_service:
     key: application_service
@@ -701,15 +632,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_hard_never_allow_rule
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_not_prohib
-        - ask: obs_hard_never_allow_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_prohib_inv
       - key: operation_guarantee
         prompt: Does the statement specify the contract of a service or a change to an entity?
         participant: developer
@@ -974,15 +896,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_domain_problem_rule
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_domain_rule_no
-        - ask: obs_domain_problem_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_domain_rule_yes
         review: Separate business meaning from the mechanics of the application.
       - key: policy_adopted
         prompt: Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?
@@ -998,15 +911,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_owner_signed_off_policy
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_policy_rejected
-        - ask: obs_owner_signed_off_policy
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_policy_adopted
         review: This rule is currently Proposed / unratified; confirm owner sign-off before enforcing.
   command:
     key: command
@@ -1089,19 +993,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_changes_business_records
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_state_no
-        - ask: obs_changes_business_records
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_state_yes
-        - ask: obs_readonly_screen_or_preview
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_ro_no_state
         review: Consider Query if it returns information without changing state.
       - key: returns_information
         prompt: Does the operation return a result to the caller?
@@ -1117,11 +1008,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_readonly_screen_or_preview
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_ro_returns
   conformist:
     key: conformist
     title: Conformist
@@ -1210,15 +1096,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_no_translation
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_translation
         review: Investigate an Anticorruption Layer.
       - key: one_relationship
         prompt: Does this describe the relationship between particular bounded contexts?
@@ -1234,11 +1111,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
   context:
     key: context
@@ -1431,11 +1303,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
   core_domain:
     key: core_domain
@@ -1510,15 +1377,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_competitive_differentiator
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_non_core_asset
-        - ask: obs_competitive_differentiator
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_core_asset
         review: Investigate whether this is a Supporting or Generic Subdomain.
       - key: distilled
         prompt: Can the team distinguish it from supporting concepts?
@@ -1620,11 +1478,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: customer_role
         prompt: Is the downstream team a customer of the upstream team?
@@ -1803,11 +1656,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_past_business_fact
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_event_interest
         review: Clarify its business significance.
       - key: happened
         prompt: Does this describe something that has already happened?
@@ -1823,15 +1671,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_past_business_fact
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_event_not_past
-        - ask: obs_past_business_fact
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_event_happened
         review: A request or scheduled reminder describes a desired future action, not a past occurrence.
   domain_isolation:
     key: domain_isolation
@@ -2024,7 +1863,8 @@ concepts:
       additional_criteria: []
       questions:
       - key: continuity
-        prompt: Does it remain the same thing through changes in its attributes?
+        prompt: Does its identity persist through time, lifecycle, or different representations (whether
+          its attributes change or stay fixed)?
         participant: domain_expert
         participant_basis:
           provenance: inferred
@@ -2037,15 +1877,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_same_thing_after_edits
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_cont_no
-        - ask: obs_same_thing_after_edits
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_cont_yes
         review: Identify what persists over time.
       - key: identity
         prompt: Must two instances with the same attributes still be distinguished by identity?
@@ -2061,31 +1892,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_duplicate_identity_policy
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_dup_distinct_id
-        - ask: obs_duplicate_identity_policy
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_dup_same_val
-        - ask: obs_interchangeable_by_specs
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_non_interchange_id
-        - ask: obs_interchangeable_by_specs
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_interchange_no_id
-        - ask: obs_tracked_individually
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_id_not_tracked
-        - ask: obs_tracked_individually
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_id_tracked
         review: Consider Value Object if matching attributes make instances equal.
   factory:
     key: factory
@@ -2248,15 +2054,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_off_the_shelf_commodity
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_generic_no
-        - ask: obs_off_the_shelf_commodity
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_generic_yes
         review: Project-specific knowledge indicates a Supporting Subdomain or Core Domain.
       - key: project_motivation
         prompt: Is this subdomain itself the primary motivation for the project?
@@ -2272,15 +2069,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_competitive_differentiator
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_non_core_motiv
-        - ask: obs_competitive_differentiator
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_core_motiv
         review: Consider Core Domain.
   invariant:
     key: invariant
@@ -2359,15 +2147,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_domain_problem_rule
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_domain_rule_no
-        - ask: obs_domain_problem_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_domain_rule_yes
         review: Separate business meaning from the mechanics of the application.
       - key: observable
         prompt: Must the rule hold in every valid state that observers can see?
@@ -2383,15 +2162,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_hard_never_allow_rule
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_not_prohib
-        - ask: obs_hard_never_allow_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_prohib_inv
         review: Check whether the guarantee is limited to an operation or allows temporary violation.
       - key: policy_adopted
         prompt: Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?
@@ -2407,15 +2177,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_owner_signed_off_policy
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_policy_rejected
-        - ask: obs_owner_signed_off_policy
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_policy_adopted
         review: An unratified or rejected proposal cannot be enforced as a standing Invariant.
   layered_architecture:
     key: layered_architecture
@@ -2743,11 +2504,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: open_protocol
         prompt: Can clients integrate through a common service protocol the provider makes available to
@@ -2835,11 +2591,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: joint_planning
         prompt: Do both teams plan their integration together?
@@ -2941,11 +2692,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: exchange
         prompt: Do participants translate into or out of this language where necessary?
@@ -3040,19 +2786,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_changes_business_records
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_state_no
-        - ask: obs_changes_business_records
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_state_yes
-        - ask: obs_readonly_screen_or_preview
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_ro_no_state
         review: Check whether it also performs a Command.
       - key: returns_information
         prompt: Does the operation return a result to the caller?
@@ -3068,11 +2801,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_readonly_screen_or_preview
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_ro_returns
         review: Identify the result the caller receives.
   repository:
     key: repository
@@ -3250,11 +2978,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: connected
         prompt: Have the contexts chosen to integrate with each other?
@@ -3270,11 +2993,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_connected
         review: Identify the chosen integration pattern.
   shared_kernel:
     key: shared_kernel
@@ -3346,11 +3064,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_external_schema_translation
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_acl_rel
         review: A whole landscape may be a context map.
       - key: consultation
         prompt: Are changes discussed with the other team first?
@@ -3445,15 +3158,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_eligibility_matching_rule
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_elig_no
-        - ask: obs_eligibility_matching_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_elig_pred
         review: Identify the candidate and the matching condition.
       - key: separate_criterion
         prompt: Can the condition be described separately from the candidate it tests?
@@ -3469,11 +3173,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_eligibility_matching_rule
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_elig_sep
         review: Decide whether the criterion stands on its own.
   supporting_subdomain:
     key: supporting_subdomain
@@ -3575,15 +3274,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_off_the_shelf_commodity
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_generic_no
-        - ask: obs_off_the_shelf_commodity
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_generic_yes
         review: A generic off-the-shelf model indicates a Generic Subdomain.
       - key: project_motivation
         prompt: Is this subdomain itself the primary motivation for the project?
@@ -3599,15 +3289,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_competitive_differentiator
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_non_core_motiv
-        - ask: obs_competitive_differentiator
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_core_motiv
         review: Consider Core Domain.
       - key: supports_core
         prompt: Does this subdomain exist specifically to support the Core Domain?
@@ -3702,15 +3383,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_teams_use_word_differently
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_shared_vocab
-        - ask: obs_teams_use_word_differently
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_homonym_no_ul
         review: A private vocabulary establishes only one group's usage; investigate separate Bounded
           Contexts.
       - key: speech_and_code
@@ -3802,15 +3474,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_human_triggers_interaction
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_actor_no
-        - ask: obs_human_triggers_interaction
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_actor_yes
         review: Automated system-triggered notifications or background jobs are not actor-initiated Use
           Cases.
       - key: goal_outcome
@@ -3827,19 +3490,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_completes_business_outcome
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_outcome_no
-        - ask: obs_completes_business_outcome
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_outcome_yes
-        - ask: obs_readonly_screen_or_preview
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_ro_not_uc_outcome
         review: A passive display screen or read-only preview alone is a Query/View, not a goal-completing
           Use Case.
       - key: user_goal
@@ -3950,31 +3600,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_duplicate_identity_policy
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_dup_distinct_id
-        - ask: obs_duplicate_identity_policy
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_dup_same_val
-        - ask: obs_interchangeable_by_specs
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_non_interchange_id
-        - ask: obs_interchangeable_by_specs
-          answer: 'yes'
-          implies: 'no'
-          rule: bridge_interchange_no_id
-        - ask: obs_tracked_individually
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_id_not_tracked
-        - ask: obs_tracked_individually
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_id_tracked
         review: Consider Entity if identity matters.
       - key: immutable
         prompt: Do changes replace the value instead of modifying it in place?
@@ -4005,19 +3630,6 @@ concepts:
         cost_basis:
           provenance: convention
           basis: ranking
-        observations:
-        - ask: obs_duplicate_identity_policy
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_dup_val_eq
-        - ask: obs_interchangeable_by_specs
-          answer: 'no'
-          implies: 'no'
-          rule: bridge_non_interchange_neq
-        - ask: obs_interchangeable_by_specs
-          answer: 'yes'
-          implies: 'yes'
-          rule: bridge_interchange_eq
         review: Find what distinguishes the instances.
 implications:
 - if:
@@ -4312,10 +3924,9 @@ conventions:
       kind: propagation
       description: Transfer boundary, exclusivity and root evidence unless both contexts are known and
         differ. Homonym reports compare contexts.
-    observable:
+    cues:
       kind: evidence
-      description: Translate observations through the listed bridges. A cue can make an open role Plausible
-        until stronger evidence retracts it.
+      description: A defeasible cue can make an open role Plausible until stronger evidence retracts it.
     ranking:
       kind: ordering
       description: Prefer questions that settle a role, then participant order and cost-adjusted gain.
@@ -4412,312 +4023,6 @@ conventions:
     progress: 1
     ratify: 6
     split: 6
-  observations:
-    obs_changes_business_records:
-      key: obs_changes_business_records
-      prompt: Does performing this action create, update, approve, cancel, or lock business records that
-        people will see afterward?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_competitive_differentiator:
-      key: obs_competitive_differentiator
-      prompt: Is this capability a core competitive differentiator and a primary reason for building custom
-        software?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_completes_business_outcome:
-      key: obs_completes_business_outcome
-      prompt: Does this interaction complete a concrete business transaction or state change for the user
-        (rather than only displaying read-only information)?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_domain_problem_rule:
-      key: obs_domain_problem_rule
-      prompt: Would a domain expert state this rule as part of the business problem even if no software
-        existed?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_duplicate_identity_policy:
-      key: obs_duplicate_identity_policy
-      prompt: If two uploads or records arrive with the exact same date and dollar amount, should the
-        business treat them as duplicates of the same value or as distinct tracked records?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 9
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_eligibility_matching_rule:
-      key: obs_eligibility_matching_rule
-      prompt: Is this a named set of business criteria used to check whether a claim, machine, shift,
-        or customer qualifies?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_external_schema_translation:
-      key: obs_external_schema_translation
-      prompt: Does integrating with this external system require translating between different models
-        to keep your own model's terms isolated from the external model (inbound, outbound, or bidirectional)?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_hard_never_allow_rule:
-      key: obs_hard_never_allow_rule
-      prompt: Must this condition hold in every valid state that observers can see, even when no operation
-        is running?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_human_triggers_interaction:
-      key: obs_human_triggers_interaction
-      prompt: Does a person actively initiate this action to accomplish a task, or does the system send/trigger
-        it automatically on a schedule or event?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_interchangeable_by_specs:
-      key: obs_interchangeable_by_specs
-      prompt: If two of these have the exact same attributes (such as spec, date, or dollar amount), are
-        they completely interchangeable to the business?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_off_the_shelf_commodity:
-      key: obs_off_the_shelf_commodity
-      prompt: Could a generic off-the-shelf product handle this area without encoding your company's special
-        business rules?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_owner_signed_off_policy:
-      key: obs_owner_signed_off_policy
-      prompt: Has the business owner finalized and approved this rule, or is it still an open proposal
-        awaiting a decision?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_past_business_fact:
-      key: obs_past_business_fact
-      prompt: Does this describe a business event that has already happened and that other teams or systems
-        need to know about?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_readonly_screen_or_preview:
-      key: obs_readonly_screen_or_preview
-      prompt: Is this purely a screen, dashboard, report, or preview for viewing information without modifying
-        any business records?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_same_step_vs_batch:
-      key: obs_same_step_vs_batch
-      prompt: Must these two steps (e.g., approval and payout) happen together in one indivisible step,
-        or can the second step run later in a separate batch?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_same_thing_after_edits:
-      key: obs_same_thing_after_edits
-      prompt: When details on this record change over time (like engine hours, status, maintenance history,
-        or assigned shop), is it still considered the exact same item?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_simultaneous_conflict_blocked:
-      key: obs_simultaneous_conflict_blocked
-      prompt: If two people act on this at the exact same moment (e.g., booking the same machine or grabbing
-        overlapping shifts), must the system block the second action immediately, or is fixing conflicts
-        afterward acceptable?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_teams_use_word_differently:
-      key: obs_teams_use_word_differently
-      prompt: Do different teams use the exact same word to mean different things and talk past each other
-        when sharing one tool?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
-    obs_tracked_individually:
-      key: obs_tracked_individually
-      prompt: Does the business track each item individually (by serial number, asset tag, claim ID, or
-        case number) so two items with identical details are still different records?
-      participant: domain_expert
-      participant_basis:
-        provenance: convention
-        basis: observable
-      space: problem_space
-      space_basis:
-        provenance: inferred
-        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
-      ask_cost: 8
-      cost_basis:
-        provenance: convention
-        basis: ranking
 sources:
   evans-fowler-1997:
     author: Eric Evans, Martin Fowler

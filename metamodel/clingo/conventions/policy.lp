@@ -21,13 +21,15 @@ adoption_status(C, proposed) :-
     policy_status_input(C, proposed, _),
     not pinned_hard(C, policy_adopted, yes),
     not pinned_hard(C, policy_adopted, no).
-adoption_status(C, adopted)  :- candidate(C), pinned_hard(C, policy_adopted, yes).
-adoption_status(C, rejected) :- candidate(C), pinned_hard(C, policy_adopted, no).
+adoption_status(C, adopted)    :- candidate(C), pinned_hard(C, policy_adopted, yes).
+adoption_status(C, rejected)   :- candidate(C), pinned_hard(C, policy_adopted, no).
+adoption_status(C, conflicted) :- candidate(C), conflict(C, policy_adopted).
 adoption_status(C, unconfirmed) :-
     candidate(C),
     not adoption_status(C, proposed),
     not adoption_status(C, adopted),
-    not adoption_status(C, rejected).
+    not adoption_status(C, rejected),
+    not adoption_status(C, conflicted).
 
 % =============================================================================
 % 7. Deferred Status (business requirement proven, design/ratification open)
@@ -98,6 +100,14 @@ contrary_reason(C, K, P, Msg) :-
     pinned_hard(C, P, Actual),
     Actual != Exp,
     contrary_msg(K, P, Msg),
+    (K, P) != (command, returns_information).
+contrary_reason(C, K, P, Msg) :-
+    candidate(C),
+    requirement(K, Owner, P, test, Exp),
+    pinned_hard(C, P, Actual),
+    Actual != Exp,
+    contrary_msg(Owner, P, Msg),
+    not contrary_msg(K, P, _),
     (K, P) != (command, returns_information).
 
 % 3. Defeasible cues (retracted cleanly if contradicted by hard evidence or cues)

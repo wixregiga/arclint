@@ -55,10 +55,7 @@ def catalog(meta):
             "cost_basis": provenance(f"ask_cost({key})"),
         }
 
-    questions = {
-        p: question(q)
-        for p, q in {**meta["formal_questions"], **meta["obs_questions"]}.items()
-    }
+    questions = {p: question(q) for p, q in meta["formal_questions"].items()}
     guidance = {(k, p): msg for k, p, msg in facts["contrary_msg"]}
     concepts = {}
     for k, definition in sorted(meta["concepts"].items()):
@@ -75,19 +72,7 @@ def catalog(meta):
             if owner != k:
                 rule["inherited_from"] = owner
             (gates if rule["provenance"] == "convention" else rules).append(rule)
-            bridges = [
-                {
-                    "ask": b["obs_pred"],
-                    "answer": b["obs_val"],
-                    "implies": b["formal_val"],
-                    "rule": b["rule_id"],
-                }
-                for b in meta["obs_bridges"]
-                if b["formal_pred"] == p
-            ]
             prompt = dict(questions[p])
-            if bridges:
-                prompt["observations"] = bridges
             if (owner, p) in guidance:
                 prompt["review"] = guidance[owner, p]
             prompts.append(prompt)
@@ -151,7 +136,6 @@ def catalog(meta):
             "implications": heuristics,
             "turn_order": meta["turn_order"],
             "weights_quarter_points": meta["weight"],
-            "observations": {key: questions[key] for key in meta["obs_questions"]},
         },
         "sources": sources,
     }
@@ -168,7 +152,6 @@ def card(data, key):
         "Canonical criteria",
     ]
     questions = {q["key"]: q for q in concept["interview"]["questions"]}
-    obs_prompts = data["conventions"]["observations"]
     roles = {"test": "Require", "any": "One of", "discuss": "Discuss"}
 
     def format_source(source):
@@ -184,18 +167,6 @@ def card(data, key):
             f"[verbatim]: “{source['excerpt']}”"
         )
 
-    def append_observations(pred_key):
-        q = questions.get(pred_key)
-        if not q:
-            return
-        for obs in q.get("observations", []):
-            obs_prompt = obs_prompts.get(obs["ask"], {}).get("prompt", "")
-            lines.append(
-                f"    fed by observable {obs['ask']} = {obs['answer']} -> {pred_key} = {obs['implies']} ({obs['rule']})"
-            )
-            if obs_prompt:
-                lines.append(f'      prompt: "{obs_prompt}"')
-
     for rule in concept["criteria"]:
         p = rule["predicate"]
         inherited = ""
@@ -207,7 +178,6 @@ def card(data, key):
         )
         for source in rule["citations"]:
             lines.append(format_source(source))
-        append_observations(p)
         q = questions.get(p)
         if q and q.get("review"):
             lines.append(f"    if it fails: {q['review']}")
@@ -266,7 +236,6 @@ def card(data, key):
         lines.append(
             "    " + data["conventions"]["policies"][gate["basis"]]["description"]
         )
-        append_observations(p)
 
     # Deferred gates applicable to this concept
     defer_map = {
@@ -286,3 +255,190 @@ def card(data, key):
         )
         lines.append(f"      {q['prompt']}")
     return "\n".join(lines) + "\n"
+
+
+def schema_data(meta):
+    predicates = {}
+    for p in sorted(meta["formal_questions"]):
+        fq = meta["formal_questions"][p]
+        predicates[p] = {
+            "prompt": fq["text"],
+            "participant": fq["role"],
+            "space": meta["space"][p],
+            "cost": fq["cost"],
+        }
+    return {
+        "usage": {
+            "classify_file": "classifier.py classify input.json --format md",
+            "classify_stdin": "classifier.py classify - --format md < input.json",
+            "inspect_concept": "classifier.py inspect <concept>",
+        },
+        "input_schema": {
+            "candidates": [
+                {
+                    "cid": "snake_case identifier (required)",
+                    "label": "human-readable name (optional)",
+                    "candidate_context": "bounded context id for link scoping (optional)",
+                    "focus_concepts": ["concept keys to inspect; omit for all 38"],
+                    "direct_facts": [["<predicate>", "yes|no", "evidence quote or file:line"]],
+                    "cues": [["<predicate>", "yes|no", "cue_rule_id", "evidence quote"]],
+                    "policy_status": "proposed | adopted | rejected (optional)",
+                    "policy_status_src": "evidence quote for policy_status (optional)",
+                }
+            ],
+            "links": [
+                ["<source_cid>", "<link_kind>", "<target_cid>"]
+            ],
+        },
+        "link_kinds": {
+            "governs_boundary": "Source cross-object invariant governs Target aggregate consistency boundary (do not use for single-field scalar checks).",
+            "exclusivity_for": "Source immediate-exclusivity rule proves immediate_exclusivity_required for Target aggregate boundary.",
+            "root_candidate_of": "Source entity candidate is the candidate root of Target aggregate boundary (syncs root_entity <-> one_root).",
+            "homonym_splits": "Two contexts using the same term differently undermine Target cross-team ubiquitous_language.",
+        },
+        "concepts": sorted(meta["concepts"].keys()),
+        "predicates": predicates,
+        "output_fields": {
+            "verdicts.<concept>.status": "Supported | Plausible | Deferred | Open | Contradicted | Conflict",
+            "verdicts.<concept>.reason": "Deferred explanation (present when status == Deferred)",
+            "verdicts.<concept>.reasons": "List of {pred, message} contradiction reasons (present when status == Contradicted)",
+            "verdicts.<concept>.backfill": "Minimal {prove, refute, prove_alternatives, refute_alternatives} sets",
+            "verdicts.<concept>.discuss_review": "Advisory discuss predicates that failed or conflicted",
+            "next_questions": "Ranked formal rule predicates [{key, participant, space, score, prompt, if_yes, if_no}]",
+        },
+    }
+
+
+def schema_markdown(meta):
+    doc = schema_data(meta)
+    lines = [
+        "# ArcLint Clingo DDD Classifier: Black-Box CLI Contract",
+        "",
+        "Do not read solver `.py` or `.lp` internals. Supply only directly observed evidence as `direct_facts` (hard) or `cues` (defeasible); leave anything unknown omitted so Clingo ranks the highest-leverage next rule questions.",
+        "",
+        "## Commands",
+        "- `classifier.py schema [--format md|json]`",
+        "- `classifier.py classify <input.json|-> [--format md|json|yaml] [--out path] [--no-rank]`",
+        "- `classifier.py inspect <concept>`",
+        "",
+        "## Input JSON Example",
+        "```json",
+        json.dumps(
+            {
+                "candidates": [
+                    {
+                        "cid": "example_item",
+                        "label": "Example candidate",
+                        "candidate_context": "billing",
+                        "focus_concepts": ["entity", "value_object"],
+                        "direct_facts": [
+                            ["identity", "yes", "tracked by invoice_id in src/invoice.ts:12"]
+                        ],
+                        "cues": [
+                            ["continuity", "yes", "cue_lifecycle", "status transitions over time"]
+                        ],
+                    }
+                ],
+                "links": [],
+            },
+            indent=2,
+        ),
+        "```",
+        "",
+        "Optional candidate fields: `policy_status` (`proposed` | `adopted` | `rejected`), `policy_status_src`.",
+        "",
+        "## Link Kinds (`links: [[src_cid, kind, dst_cid]]`)",
+    ]
+    for kind, desc in doc["link_kinds"].items():
+        lines.append(f"- `{kind}`: {desc}")
+    lines.extend(
+        [
+            "",
+            f"## Concepts ({len(doc['concepts'])})",
+            ", ".join(f"`{k}`" for k in doc["concepts"]),
+            "",
+            f"## Formal Rule Predicates ({len(doc['predicates'])})",
+            "| Predicate | Participant | Space | Rule Question |",
+            "|---|---|---|---|",
+        ]
+    )
+    for p, info in doc["predicates"].items():
+        lines.append(
+            f"| `{p}` | `{info['participant']}` | `{info['space']}` | {info['prompt']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def classify_markdown(results):
+    lines = ["# Clingo DDD Classification Report", ""]
+    for cid, res in results.items():
+        header = f"## `{cid}`"
+        if res.get("label"):
+            header += f": {res['label']}"
+        if res.get("candidate_context"):
+            header += f" (context: `{res['candidate_context']}`)"
+        lines.append(header)
+        if res.get("adoption_status") and res["adoption_status"] != "unconfirmed":
+            lines.append(f"- **Policy status:** `{res['adoption_status']}`")
+        if res.get("predicate_conflicts"):
+            lines.append(
+                "- **Predicate conflicts:** "
+                + ", ".join(f"`{p}`" for p in res["predicate_conflicts"])
+            )
+        if res.get("derived_facts"):
+            transfers = [
+                f"`{d['pred']}={d['val']}` via `{d['rule_id']}`"
+                for d in res["derived_facts"]
+            ]
+            lines.append("- **Derived facts:** " + "; ".join(transfers))
+        if res.get("context_splits"):
+            splits = [
+                f"`{s['context_a']}` vs `{s['context_b']}`"
+                for s in res["context_splits"]
+            ]
+            lines.append("- **Context splits:** " + ", ".join(splits))
+        lines.extend(
+            [
+                "",
+                "| Concept | Verdict | Details / Minimal Backfill |",
+                "|---|---|---|",
+            ]
+        )
+        for key, v in res["verdicts"].items():
+            notes = []
+            if v.get("adoption_status") and v["adoption_status"] != "Unconfirmed":
+                notes.append(f"adoption={v['adoption_status']}")
+            if v.get("specializes"):
+                notes.append("specializes " + ", ".join(v["specializes"]))
+            if v.get("realizes"):
+                notes.append("realizes " + ", ".join(v["realizes"]))
+            if v.get("reason"):
+                notes.append(v["reason"])
+            if v.get("reasons"):
+                notes.append(
+                    "; ".join(f"{r['pred']}: {r['message']}" for r in v["reasons"])
+                )
+            if v.get("discuss_review"):
+                notes.append("review: " + ", ".join(v["discuss_review"]))
+            bf = v.get("backfill")
+            if bf:
+                prove = ", ".join(
+                    f"`{a['predicate']}={a['value']}`" for a in bf.get("prove", [])
+                )
+                refute = ", ".join(
+                    f"`{a['predicate']}={a['value']}`" for a in bf.get("refute", [])
+                )
+                if prove:
+                    notes.append(f"prove: {prove}")
+                if refute:
+                    notes.append(f"refute: {refute}")
+            lines.append(f"| `{key}` | **{v['status']}** | {' ; '.join(notes) or '-'} |")
+        qs = res.get("next_questions", [])
+        if qs:
+            lines.extend(["", "**Next rule questions:**"])
+            for q in qs[:3]:
+                lines.append(
+                    f"1. `{q['key']}` `[{q['participant']}/{q['space']}]` (score `{q['score']}`): {q['prompt']}"
+                )
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"

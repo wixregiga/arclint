@@ -12,7 +12,6 @@
 % Structural audit checks (evaluated on metamodel facts directly)
 used_pred(P) :- effective_criterion(_, P, _, _).
 reachable_pred(P) :- formal_question(P, _, _, _).
-reachable_pred(P) :- obs_bridge(_, _, P, _, _).
 unreachable_pred(P) :- used_pred(P), not reachable_pred(P).
 
 concept_missing_test(K) :-
@@ -29,21 +28,11 @@ criterion_missing_citation(K, P) :-
 
 specializes_cycle(K) :- specializes_tr(K, K).
 
-obs_bridge_missing_question(ObsP) :-
-    obs_bridge(ObsP, _, _, _, _),
-    not obs_question(ObsP, _, _, _).
-
-obs_bridge_unknown_formal(P) :-
-    obs_bridge(_, _, P, _, _),
-    not formal_question(P, _, _, _).
-
 #show unreachable_pred/1.
 #show concept_missing_test/1.
 #show concept_missing_citation/1.
 #show criterion_missing_citation/2.
 #show specializes_cycle/1.
-#show obs_bridge_missing_question/1.
-#show obs_bridge_unknown_formal/1.
 
 % @audit Canonical module vocabulary is closed. Interview gates never belong here.
 allowed(("concept",5);("criterion",4);("citation",6);("paraphrase",6);("work",6);("provenance",3)).
@@ -96,7 +85,6 @@ issue(bad_cost(P)) :- ask_cost(P,N), N <= 0.
 issue(unpriced(P)) :- ask_cost(P,_), not provenance(ask_cost(P),convention,ranking).
 issue(bad_weight(K)) :- weight(K,_), not provenance(weight(K),convention,ranking).
 issue(bad_turn(A)) :- turn_order(A,_), not provenance(turn_order(A),convention,ranking).
-issue(ambiguous_bridge(Id)) :- obs_bridge(O,V,P,W,Id), obs_bridge(A,B,C,D,Id), (O,V,P,W) != (A,B,C,D).
 #show issue/1.
 
 % Search for counterexamples only in proof mode. A missing counterexample
@@ -114,7 +102,6 @@ issue(invalid_value(K,P,V)) :- effective_criterion(K,P,_,V), not opp(V,_).
 issue(ambiguous_origin(I)) :- provenance(I,T,B), provenance(I,U,C), (T,B) != (U,C).
 issue(bad_concept_basis(K)) :- canonical(concept(K)), not provenance(concept(K),_,passage(K,_)).
 issue(missing_prompt(P)) :- used_pred(P), not formal_question(P,_,_,_).
-issue(missing_bridge(O)) :- obs_question(O,_,_,_), not obs_bridge(O,_,_,_,_).
 issue(missing_speaker(P)) :- ask_cost(P,_), participant(P,A), A != team, A != developer, A != domain_expert.
 issue(missing_dimension(P)) :- ask_cost(P,_), not provenance(space(P),_,_).
 issue(duplicate_cost(P)) :- ask_cost(P,N), ask_cost(P,M), N != M.

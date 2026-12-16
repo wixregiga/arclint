@@ -84,58 +84,63 @@ def build_clingo_corpus(
         "S08": "servers 55%, bar 25%, support/bussers 20%, prorated by minutes worked, rounded to cents with any leftover pennies going to the longest-worked support staff member",
     }
 
-    # 2. Observable PM facts directly stated in the brief text
-    extra_obs_facts: dict[str, list[tuple[str, str, str]]] = {
+    # 2. Additional formal rule facts directly stated in the brief text
+    extra_direct_facts: dict[str, list[tuple[str, str, str]]] = {
         # Active actor-initiated Use Cases with concrete outcomes
         "Y04": [
-            ("obs_human_triggers_interaction", "yes", "Contractors reserve equipment for a start and end date range."),
-            ("obs_completes_business_outcome", "yes", "Contractors reserve equipment for a start and end date range."),
+            ("actor_initiated", "yes", "Contractors reserve equipment for a start and end date range."),
+            ("goal_outcome", "yes", "Contractors reserve equipment for a start and end date range."),
         ],
         "Y14": [
-            ("obs_human_triggers_interaction", "yes", "the yard lead snaps photos and adds repair line items to the rental bill"),
-            ("obs_completes_business_outcome", "yes", "adds repair line items to the rental bill"),
+            ("actor_initiated", "yes", "the yard lead snaps photos and adds repair line items to the rental bill"),
+            ("goal_outcome", "yes", "adds repair line items to the rental bill"),
         ],
         "C02": [
-            ("obs_human_triggers_interaction", "yes", "A homeowner or dealer submits a claim"),
-            ("obs_completes_business_outcome", "yes", "submits a claim"),
+            ("actor_initiated", "yes", "A homeowner or dealer submits a claim"),
+            ("goal_outcome", "yes", "submits a claim"),
         ],
         "S01": [
-            ("obs_human_triggers_interaction", "yes", "An hourly employee puts an upcoming shift up for grabs, a coworker volunteers to take it, and a shift manager approves or denies it."),
-            ("obs_completes_business_outcome", "yes", "a shift manager approves or denies it"),
+            ("actor_initiated", "yes", "An hourly employee puts an upcoming shift up for grabs, a coworker volunteers to take it, and a shift manager approves or denies it."),
+            ("goal_outcome", "yes", "a shift manager approves or denies it"),
         ],
         "S13": [
-            ("obs_human_triggers_interaction", "yes", "the closing lead ticks boxes, adds optional notes, and attaches a photo of the clean kitchen with a timestamp"),
-            ("obs_completes_business_outcome", "yes", "ticks boxes, adds optional notes, and attaches a photo"),
+            ("actor_initiated", "yes", "the closing lead ticks boxes, adds optional notes, and attaches a photo of the clean kitchen with a timestamp"),
+            ("goal_outcome", "yes", "ticks boxes, adds optional notes, and attaches a photo"),
         ],
         # Passive displays / read-only preview (NOT goal-completing Use Cases!)
         "Y16": [
-            ("obs_human_triggers_interaction", "yes", 'Branch managers want a "Morning Yard Board" screen'),
-            ("obs_completes_business_outcome", "no", "screen showing today's pickups and returns"),
+            ("actor_initiated", "yes", 'Branch managers want a "Morning Yard Board" screen'),
+            ("goal_outcome", "no", "screen showing today's pickups and returns"),
         ],
         "S11": [
-            ("obs_human_triggers_interaction", "yes", "Managers need to preview the split before locking the night."),
-            ("obs_completes_business_outcome", "no", "preview the split before locking"),
+            ("actor_initiated", "yes", "Managers need to preview the split before locking the night."),
+            ("goal_outcome", "no", "preview the split before locking"),
         ],
         "S17": [
-            ("obs_human_triggers_interaction", "yes", 'managers want a simple "Reliability" screen'),
-            ("obs_completes_business_outcome", "no", "showing how many shifts each person covered this month"),
+            ("actor_initiated", "yes", 'managers want a simple "Reliability" screen'),
+            ("goal_outcome", "no", "showing how many shifts each person covered this month"),
         ],
         # Automated outbound SMS (NOT actor-initiated Use Case!)
         "Y17": [
-            ("obs_human_triggers_interaction", "no", "contractors should get an automated SMS 2 hours before delivery"),
-            ("obs_completes_business_outcome", "no", "automated SMS 2 hours before delivery"),
+            ("actor_initiated", "no", "contractors should get an automated SMS 2 hours before delivery"),
+            ("goal_outcome", "no", "automated SMS 2 hours before delivery"),
         ],
         # Simultaneous double-booking / overlap prohibitions -> immediate_exclusivity_required=yes
         "Y06": [
-            ("obs_simultaneous_conflict_blocked", "yes", "A specific serialized machine must never be promised to two overlapping rentals"),
+            ("immediate_exclusivity_required", "yes", "A specific serialized machine must never be promised to two overlapping rentals"),
         ],
         "S03": [
-            ("obs_simultaneous_conflict_blocked", "yes", "nobody can work overlapping shifts"),
+            ("immediate_exclusivity_required", "yes", "nobody can work overlapping shifts"),
         ],
-        # Outbound NetSuite ACL -> obs_external_schema_translation=yes (fixes Matrix!R27!)
+        # Outbound NetSuite ACL (fixes Matrix!R27!)
         "Y15": [
             (
-                "obs_external_schema_translation",
+                "translation",
+                "yes",
+                "NetSuite uses completely different customer IDs, GL account codes, and tax structures than YardDesk, so we need a clean translation layer.",
+            ),
+            (
+                "protects_model",
                 "yes",
                 "NetSuite uses completely different customer IDs, GL account codes, and tax structures than YardDesk, so we need a clean translation layer.",
             ),
@@ -158,24 +163,19 @@ def build_clingo_corpus(
     for idx, (project, label, text, roles, note, answers) in raw_cases.items():
         cid = idx.lower()
         direct_facts: list[tuple[str, str, str]] = []
+        seen_preds: set[str] = set()
         for k, (polarity, excerpt) in answers.items():
             # For Y07 and S06, let cross-candidate links feed invariant_boundary from Y06/S03/S05
             # so we directly test cross-candidate propagation! (C14 also gets fed from C13!)
             if idx in ("Y07", "C14", "S06") and k == "invariant_boundary":
                 continue
             direct_facts.append((k, polarity.lower(), verify_quote(idx, text, excerpt)))
+            seen_preds.add(k)
 
-        obs_facts: list[tuple[str, str, str]] = []
-        if idx in adopted_rule_quotes:
-            obs_facts.append(
-                (
-                    "obs_owner_signed_off_policy",
-                    "yes",
-                    verify_quote(idx, text, adopted_rule_quotes[idx]),
-                )
-            )
-        for op, val, q in extra_obs_facts.get(idx, []):
-            obs_facts.append((op, val, verify_quote(idx, text, q)))
+        for fp, val, q in extra_direct_facts.get(idx, []):
+            if fp not in seen_preds:
+                direct_facts.append((fp, val, verify_quote(idx, text, q)))
+                seen_preds.add(fp)
 
         cues: list[tuple[str, str, str, str]] = []
         for fp, val, rid, q in extra_cues.get(idx, []):
@@ -183,7 +183,10 @@ def build_clingo_corpus(
 
         pol_status = None
         pol_src = ""
-        if idx in proposed_policies:
+        if idx in adopted_rule_quotes:
+            pol_status = "adopted"
+            pol_src = verify_quote(idx, text, adopted_rule_quotes[idx])
+        elif idx in proposed_policies:
             pol_status = "proposed"
             pol_src = verify_quote(idx, text, proposed_policies[idx])
 
@@ -192,7 +195,6 @@ def build_clingo_corpus(
             label=label,
             focus_concepts=list(roles),
             direct_facts=direct_facts,
-            obs_facts=obs_facts,
             cues=cues,
             policy_status=pol_status,
             policy_status_src=pol_src,

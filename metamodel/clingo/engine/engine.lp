@@ -5,18 +5,14 @@
 % Optional inputs (supplied by caller/case file):
 %   candidate(C).
 %   direct_fact(C, Pred, yes|no, Source).
-%   obs_fact(C, ObsPred, yes|no, Source).
 %   cue(C, Pred, yes|no, RuleId, Source).
-%   obs_cue(C, ObsPred, yes|no, RuleId, Source).
-%   policy_status_input(C, proposed, Source).
+%   policy_status_input(C, proposed|adopted|rejected, Source).
 %   candidate_link(SourceCand, LinkKind, TargetCand).
 %   use_cues.
 
 % Silence Clingo warnings when optional input predicates are absent in a case
 #defined direct_fact/4.
-#defined obs_fact/4.
 #defined cue/5.
-#defined obs_cue/4.
 #defined policy_status_input/3.
 #defined candidate_link/3.
 #defined use_cues/0.
@@ -89,12 +85,16 @@ supported_in_world(C, K) :-
     not test_failed(C, K, _),
     not concept_conflict(C, K).
 
-% Advisory Discuss flags (never contradict a concept)
+% Advisory Discuss flags (never contradict a concept, but surface conflicts too)
 discuss_review(C, K, P) :-
     candidate(C),
     effective_criterion(K, P, discuss, Exp),
     pinned_hard(C, P, Actual),
     Actual != Exp.
+discuss_review(C, K, P) :-
+    candidate(C),
+    effective_criterion(K, P, discuss, _),
+    conflict(C, P).
 
 % =============================================================================
 % Typed DAG role annotations on simultaneously supported concepts

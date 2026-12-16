@@ -10,9 +10,9 @@ and Clingo AST. No separate Python Clingo wheel is required.
 
 ```sh
 mise run clingo-verify
+mise exec -- python3 metamodel/clingo/classifier.py schema
 mise exec -- python3 metamodel/clingo/classifier.py inspect invariant
 mise exec -- python3 metamodel/clingo/classifier.py export-catalog --format yaml --out metamodel/clingo/CATALOG.yaml
-mise exec -- python3 metamodel/clingo/classifier.py export-catalog --format json --out /tmp/catalog.json
 ```
 
 Verification runs the formal audit, compares the checked-in YAML byte for
@@ -26,37 +26,35 @@ with `cases.py` and `results.json`. Run `mise run clingo-audit` and
 ## Follow one answer
 
 ```sh
-mise exec -- python3 metamodel/clingo/classifier.py classify /dev/stdin --format yaml --out /tmp/result.yaml <<'JSON'
+mise exec -- python3 metamodel/clingo/classifier.py classify - --format md <<'JSON'
 {
   "candidates": [{
     "cid": "machine",
     "candidate_context": "rentals",
     "focus_concepts": ["entity"],
-    "obs_facts": [["obs_tracked_individually", "yes", "serial 42"]]
+    "direct_facts": [["identity", "yes", "serial 42"]]
   }]
 }
 JSON
 ```
 
-In `machine.verdicts.entity`, the observation from “serial 42” passes through
-`bridge_id_tracked` to establish identity. Continuity is unknown, so Entity
-remains Open. Its minimum proof adds `continuity=yes` and its minimum
-refutation adds `continuity=no`. The first question asks whether the item
-is still the same after edits. These are hypothetical answers. They never
-enter the evidence automatically.
+In `machine.verdicts.entity`, `identity=yes` comes directly from “serial 42”.
+Continuity is unknown, so Entity remains Open. Its minimum proof adds
+`continuity=yes` and its minimum refutation adds `continuity=no`. The top
+question asks the formal rule predicate `continuity` directly. These are
+hypothetical answers; they never enter the evidence automatically.
 
 Use JSON input with distinct lower-case-initial ASP identifiers for candidate
-and cue IDs. Supply `direct_facts`, `obs_facts` and `obs_cues` as triples
-of predicate, "yes" or "no", and source. Formal `cues` add a rule ID before
-the source. A decision uses `policy_status` (proposed, adopted or rejected)
-and `policy_status_src`. Optional top-level `links` are triples of source ID,
-link kind and target ID. The catalog describes each transfer. Missing
-contexts preserve legacy links. Reports of homonyms can span contexts.
+and cue IDs. Run `classifier.py schema` for the complete input contract,
+concept keys, and formal rule predicates. Supply `direct_facts` as triples of
+predicate, `"yes"` or `"no"`, and source. Defeasible `cues` add a rule ID
+before the source. A decision uses `policy_status` (`proposed`, `adopted` or
+`rejected`) and `policy_status_src`. Optional top-level `links` are triples of
+source ID, link kind and target ID.
 
-Both output commands accept `--format json|yaml` and `--out`. Defaults are
-JSON and standard output. Omit `focus_concepts` to explain all 38 concepts.
-The `all_verdicts` index preserves the full set even with narrower focus.
-Use `--no-rank` to skip the what-if ranking pass.
+`classify` accepts `--format md|json|yaml`, `--out`, and `-` for stdin. Omit
+`focus_concepts` to explain all 38 concepts. Use `--no-rank` to skip the
+what-if ranking pass.
 
 ## Where decisions live
 
@@ -71,8 +69,8 @@ Use `--no-rank` to skip the what-if ranking pass.
   space from participant. A quoted participant basis identifies the
   source passage behind the routing decision. The other assignments are
   interpretations. The material contains no author-prescribed routing table.
-  [Bridges](conventions/bridges.lp) translate observations and transfer
-  evidence. [Policy](conventions/policy.lp) owns extra gates, deferral,
+  [Bridges](conventions/bridges.lp) transfer cross-candidate evidence.
+  [Policy](conventions/policy.lp) owns extra gates, deferral,
   cues and explanations. [Interview parameters](conventions/interview.lp)
   give costs, ordering and scoring weights. The Python ranker applies them
   to both possible answers simulated in Clingo.
@@ -82,11 +80,10 @@ Use `--no-rank` to skip the what-if ranking pass.
   stays visible. A [Plausible verdict](conventions/verdicts.lp) requires
   brave support and cautious support with surviving cues.
   [Trace edges](engine/trace.lp) connect criteria to evidence across
-  implications, bridges and candidates. A graph can contain cycles.
-  [Abduction](engine/abduction.lp) finds one smallest set of missing formal
-  test answers per direction, breaking ties by ask cost. Equally optimal
-  sets may exist. It uses hard evidence and implications, without guessing
-  new links, contexts or observations.
+  implications and candidates. Traces are strictly acyclic.
+  [Abduction](engine/abduction.lp) finds all minimal sets of missing formal
+  test answers per direction, breaking ties by ask cost. It uses hard
+  evidence and implications, without guessing new links or contexts.
 
 ## Design review and limits
 

@@ -26,11 +26,13 @@
   expect:
     draft: {business_rule: Supported, invariant: Deferred}
   adoption: [draft, proposed]
-  next: [draft, obs_owner_signed_off_policy]
+  next: [draft, policy_adopted]
 - name: An approved prohibition applies in every observable state.
   candidates:
     - cid: approved
-      obs_facts: [[obs_owner_signed_off_policy, "yes", "approved"], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", "no overlaps"]]
+      policy_status: adopted
+      policy_status_src: "approved"
+      direct_facts: [[expert_rule, "yes", "business rule"], [observable, "yes", "no overlaps"]]
   expect:
     approved: {invariant: Supported, business_rule: Supported}
   adoption: [approved, adopted]
@@ -38,7 +40,9 @@
   candidates:
     - cid: rule
       candidate_context: rentals
-      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", "no double booking"], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+      policy_status: adopted
+      policy_status_src: signed
+      direct_facts: [[expert_rule, "yes", "business rule"], [observable, "yes", "no double booking"], [immediate_exclusivity_required, "yes", immediately]]
     - {cid: booking, candidate_context: rentals}
     - {cid: machine, candidate_context: rentals}
     - {cid: invoice, candidate_context: billing}
@@ -48,13 +52,14 @@
     booking: {aggregate: Deferred}
     machine: {aggregate_root: Deferred}
     invoice: {aggregate_root: Open}
-  trace: [booking, aggregate, xcand_invariant_boundary, bridge_prohib_inv, "no double booking"]
+  trace: [booking, aggregate, xcand_invariant_boundary, direct, "no double booking"]
 - name: Different contexts block invariant, exclusivity and both directions of root transfer.
   candidates:
     - cid: source
       candidate_context: rental
-      direct_facts: [[root_entity, "yes", designation]]
-      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", rule], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+      policy_status: adopted
+      policy_status_src: signed
+      direct_facts: [[root_entity, "yes", designation], [expert_rule, "yes", "business rule"], [observable, "yes", rule], [immediate_exclusivity_required, "yes", immediately]]
     - cid: foreign
       candidate_context: billing
       direct_facts: [[one_root, "no", undecided]]
@@ -63,7 +68,7 @@
     source: {aggregate_root: Open}
     foreign: {aggregate: Contradicted}
   no_transfer: [source, foreign]
-- name: A missing context keeps legacy root links working in both directions.
+- name: A missing context keeps root links working in both directions.
   candidates:
     - {cid: root, direct_facts: [[root_entity, "yes", designation]]}
     - {cid: group, candidate_context: rental}
@@ -77,14 +82,14 @@
 - name: Outbound translation protects our own model (Matrix!R27).
   candidates:
     - cid: netsuite
-      obs_facts: [[obs_external_schema_translation, "yes", "export foreign account codes"]]
+      direct_facts: [[translation, "yes", "export foreign account codes"], [protects_model, "yes", "isolates our own domain model"]]
   expect:
     netsuite: {anticorruption_layer: Supported, conformist: Contradicted, separate_ways: Contradicted}
-  trace: [netsuite, anticorruption_layer, bridge_acl_protects, "export foreign account codes"]
+  trace: [netsuite, anticorruption_layer, direct, "isolates our own domain model"]
 - name: A passive dashboard is a pure read and never combines a change with a result (Matrix!F70).
   candidates:
     - cid: dashboard
-      obs_facts: [[obs_readonly_screen_or_preview, "yes", dashboard]]
+      direct_facts: [[changes_state, "no", dashboard], [returns_information, "yes", dashboard], [goal_outcome, "no", dashboard]]
   expect:
     dashboard: {query: Supported, command: Contradicted, use_case: Contradicted}
   reason: [dashboard, command, Pure read]
@@ -105,7 +110,7 @@
 - name: An automated outbound SMS alone cannot establish an actor-initiated Use Case.
   candidates:
     - cid: sms
-      obs_facts: [[obs_human_triggers_interaction, "no", scheduled]]
+      direct_facts: [[actor_initiated, "no", scheduled]]
   expect:
     sms: {use_case: Contradicted}
 - name: Conflicting testimony stays visible while unrelated concepts can still be judged.
@@ -160,14 +165,14 @@
     - cid: signed
       policy_status: adopted
       policy_status_src: "approved on Friday"
-      obs_facts:
-        - [obs_domain_problem_rule, "yes", "domain business rule"]
-        - [obs_hard_never_allow_rule, "yes", prohibition]
+      direct_facts:
+        - [expert_rule, "yes", "domain business rule"]
+        - [observable, "yes", prohibition]
     - cid: refused
       policy_status: rejected
-      obs_facts:
-        - [obs_domain_problem_rule, "yes", "domain business rule"]
-        - [obs_hard_never_allow_rule, "yes", prohibition]
+      direct_facts:
+        - [expert_rule, "yes", "domain business rule"]
+        - [observable, "yes", prohibition]
   expect:
     signed: {invariant: Supported}
     refused: {invariant: Contradicted}
@@ -206,21 +211,47 @@
     - cid: guard
       policy_status: adopted
       policy_status_src: "always validate non-null id"
-      obs_facts:
-        - [obs_domain_problem_rule, "no", "null pointer guard is code plumbing"]
-        - [obs_hard_never_allow_rule, "yes", "must never pass null id"]
+      direct_facts:
+        - [expert_rule, "no", "null pointer guard is code plumbing"]
+        - [observable, "yes", "must never pass null id"]
   expect:
     guard: {business_rule: Contradicted, invariant: Contradicted}
+  reason: [guard, invariant, Separate business meaning]
   must_not:
     guard:
       business_rule: [Supported, Deferred, Plausible]
       invariant: [Supported, Deferred, Plausible]
+- name: A proposed rule stays Deferred rather than Contradicted until the owner adopts or rejects it.
+  candidates:
+    - cid: unratified
+      policy_status: proposed
+      policy_status_src: "still awaiting sign-off"
+      direct_facts:
+        - [expert_rule, "yes", "domain rule"]
+        - [observable, "yes", "standing rule"]
+  expect:
+    unratified: {business_rule: Supported, invariant: Deferred}
+  adoption: [unratified, proposed]
+  must_not:
+    unratified:
+      invariant: [Supported, Contradicted]
+- name: Conflicted policy_adopted surfaces adoption_status conflicted and discuss_review on Business Rule.
+  candidates:
+    - cid: conflicted_rule
+      direct_facts:
+        - [expert_rule, "yes", "domain rule"]
+        - [policy_adopted, "yes", "code enforces it"]
+        - [policy_adopted, "no", "docs mark it rejected"]
+  expect:
+    conflicted_rule: {business_rule: Supported, invariant: Conflict}
+  adoption: [conflicted_rule, conflicted]
+  review: [conflicted_rule, business_rule, [policy_adopted]]
 - name: Value Object cannot co-occur with Aggregate because an Aggregate root carries identity (D2).
   candidates:
     - cid: cordspec
-      obs_facts:
-        - [obs_interchangeable_by_specs, "yes", "interchangeable by spec"]
       direct_facts:
+        - [identity, "no", "no conceptual identity"]
+        - [value_equality, "yes", "equal by attribute values"]
         - [cluster, "yes", "grouped"]
         - [invariant_boundary, "yes", "rule"]
         - [immediate_exclusivity_required, "yes", "immediate"]
@@ -234,8 +265,9 @@
 - name: A past Domain Event cannot also be a Query, Use Case, or Service (D1).
   candidates:
     - cid: paid_event
-      obs_facts:
-        - [obs_past_business_fact, "yes", "when a claim is paid"]
+      direct_facts:
+        - [happened, "yes", "when a claim is paid"]
+        - [expert_interest, "yes", "domain experts care about payment"]
   expect:
     paid_event:
       domain_event: Supported
@@ -251,13 +283,13 @@
       use_case: [Supported, Open]
       application_service: [Supported, Open]
       domain_service: [Supported, Open]
-- name: Answering no to read-only screen does not force changes_state=yes (D24).
+- name: Unknown state change and unknown result keep Command and Query Open without forcing either.
   candidates:
     - cid: nightly_export
-      obs_facts:
-        - [obs_readonly_screen_or_preview, "no", "automated nightly export job"]
+      direct_facts:
+        - [actor_initiated, "no", "automated nightly export job"]
   expect:
-    nightly_export: {command: Open, query: Open}
+    nightly_export: {command: Open, query: Open, use_case: Contradicted}
   must_not:
     nightly_export:
       command: [Supported, Contradicted]
