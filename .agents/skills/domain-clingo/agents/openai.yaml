@@ -1,0 +1,5 @@
+interface:
+  display_name: "Domain Clingo"
+  short_description: "Deterministic DDD discovery, owner grilling, and test-first recording via arclint MCP or CLI."
+policy:
+  allow_implicit_invocation: true
