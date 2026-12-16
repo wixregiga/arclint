@@ -44,39 +44,70 @@ type truthCase struct {
 	Alternatives    []any                          `yaml:"alternatives"`
 }
 
-func TestTruthCasesNativeAndProcessParity(t *testing.T) {
+func TestTruthCasesNative(t *testing.T) {
 	t.Parallel()
 	cases := loadTruthCases(t)
 	native := NewClassifier()
-	if err := native.ensureInit(); err != nil || native.lib == nil {
-		t.Fatalf("expected native libclingo backend, got err=%v lib=%v", err, native.lib)
+	if _, err := native.loadMeta(); err != nil || native.lib == nil {
+		t.Fatalf("expected native libclingo 5.8.3 backend, got err=%v lib=%v", err, native.lib)
 	}
-	proc := &Classifier{forceProc: true}
-
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			batch := truthCaseToBatch(tc)
-			natRep, err := native.Classify(batch)
+			batch.ShowAll = true
+			rep, err := native.Classify(batch)
 			if err != nil {
 				t.Fatalf("native classify: %v", err)
 			}
-			assertTruthCase(t, tc, natRep)
-
-			procRep, err := proc.Classify(batch)
-			if err != nil {
-				t.Fatalf("process classify: %v", err)
-			}
-			assertTruthCase(t, tc, procRep)
-			assertReportsEqual(t, natRep, procRep)
+			assertTruthCase(t, tc, rep)
 		})
+	}
+}
+
+// P0 #1 regression: colliding unescaped evidence strings must never copy Supported onto an Open item.
+func TestAdversarialEvidenceCollisionNoFalseAuthorization(t *testing.T) {
+	t.Parallel()
+	c := NewClassifier()
+	batch := application.ClassificationBatch{
+		Rank: true,
+		Items: []application.CandidateInput{
+			{
+				ID:    "real_event",
+				Check: []string{"domain_event"},
+				Facts: []application.Evidence{
+					{Predicate: "expert_interest", Value: true, Source: "A"},
+					{Predicate: "happened", Value: true, Source: "B"},
+				},
+			},
+			{
+				ID:    "colliding_open",
+				Check: []string{"domain_event"},
+				Facts: []application.Evidence{
+					{Predicate: "expert_interest", Value: true, Source: "A;happened=true:B"},
+				},
+			},
+		},
+	}
+	rep, err := c.Classify(batch)
+	if err != nil {
+		t.Fatalf("classify collision batch: %v", err)
+	}
+	vReal, _ := rep.Items[0].Verdict("domain_event")
+	vFake, _ := rep.Items[1].Verdict("domain_event")
+	if vReal.Status != vocab.VerdictSupported {
+		t.Fatalf("real_event domain_event = %s, want Supported", vReal.Status)
+	}
+	if vFake.Status != vocab.VerdictOpen {
+		t.Fatalf("colliding_open domain_event = %s, want Open (must not copy Supported)", vFake.Status)
 	}
 }
 
 type pyOracleOutput struct {
 	TruthCases map[string]map[string]pyCandidate `json:"truth_cases"`
 	Benchmark  []pyBenchItem                     `json:"benchmark"`
+	Multi5     map[string]pyCandidate            `json:"multi5"`
 }
 
 type pyBenchItem struct {
@@ -85,14 +116,23 @@ type pyBenchItem struct {
 	Out   pyCandidate `json:"out"`
 }
 
+type pyTraceEdge struct {
+	Candidate string            `json:"candidate"`
+	Predicate string            `json:"predicate"`
+	Value     string            `json:"value"`
+	Rule      string            `json:"rule"`
+	Source    string            `json:"source"`
+	From      map[string]string `json:"from"`
+}
+
 type pyCandidate struct {
 	AllVerdicts        map[string]pyVerdict `json:"all_verdicts"`
 	PredicateConflicts []string             `json:"predicate_conflicts"`
 	DerivedFacts       []struct {
-		Predicate string `json:"predicate"`
-		Value     string `json:"value"`
-		RuleID    string `json:"rule_id"`
-		Source    string `json:"source"`
+		Pred   string `json:"pred"`
+		Val    string `json:"val"`
+		RuleID string `json:"rule_id"`
+		Source string `json:"source"`
 	} `json:"derived_facts"`
 	NextQuestions []struct {
 		Key         string              `json:"key"`
@@ -105,9 +145,10 @@ type pyCandidate struct {
 }
 
 type pyVerdict struct {
-	Status          string   `json:"status"`
-	Conflicts       []string `json:"conflicts"`
-	MissingCriteria []string `json:"missing_criteria"`
+	Status          string        `json:"status"`
+	Conflicts       []string      `json:"conflicts"`
+	MissingCriteria []string      `json:"missing_criteria"`
+	Justification   []pyTraceEdge `json:"justification"`
 	Backfill        struct {
 		Prove              []application.PredVal   `json:"prove"`
 		Refute             []application.PredVal   `json:"refute"`
@@ -116,6 +157,8 @@ type pyVerdict struct {
 	} `json:"backfill"`
 }
 
+// P0 #5 strengthened differential parity: exact unfocused & focused witnesses, alternatives,
+// derived facts, traces, next questions, 5-item unfocused batch, AND cold-vs-warm parity.
 func TestPythonOracleParityTruthAndBenchmark(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
@@ -157,6 +200,15 @@ def run_truth(tc):
 with ThreadPoolExecutor(max_workers=16) as ex:
     truth_out = dict(ex.map(run_truth, truth))
 
+multi5_cands = [
+    classifier.CandidateInput(cid="u0", direct_facts=[("identity", "yes", "s0")]),
+    classifier.CandidateInput(cid="u1", direct_facts=[("value_equality", "yes", "s1"), ("immutable", "yes", "s1")]),
+    classifier.CandidateInput(cid="u2", direct_facts=[("expert_rule", "yes", "s2")]),
+    classifier.CandidateInput(cid="u3", direct_facts=[("happened", "yes", "s3")]),
+    classifier.CandidateInput(cid="u4", direct_facts=[]),
+]
+multi5_out = classifier.evaluate_candidates(multi5_cands, meta=meta, rank_questions=True)
+
 bench_out = []
 if len(sys.argv) > 2 and sys.argv[2]:
     sys.path.insert(0, sys.argv[2])
@@ -170,11 +222,11 @@ if len(sys.argv) > 2 and sys.argv[2]:
             direct_facts=[(f[0], f[1], f[2]) for f in facts],
         )
         rep = classifier.evaluate_candidates([cand], meta=meta, rank_questions=True)[cid.lower()]
-        return {"id": cid, "facts": facts, "out": rep}
+        return {"id": cid.lower(), "facts": facts, "out": rep}
     with ThreadPoolExecutor(max_workers=16) as ex:
         bench_out = list(ex.map(run_bench, sorted(eval_cases.cases.items())))
 
-json.dump({"truth_cases": truth_out, "benchmark": bench_out}, sys.stdout)
+json.dump({"truth_cases": truth_out, "benchmark": bench_out, "multi5": multi5_out}, sys.stdout)
 `
 	args := []string{"-c", script, clingoDir}
 	if hasEval {
@@ -195,47 +247,84 @@ json.dump({"truth_cases": truth_out, "benchmark": bench_out}, sys.stdout)
 	truthCases := loadTruthCases(t)
 	for _, tc := range truthCases {
 		batch := truthCaseToBatch(tc)
-		batch.Rank = true
+		batch.Rank, batch.ShowAll = true, true
 		goRep, err := native.Classify(batch)
 		if err != nil {
 			t.Fatalf("truth %s classify: %v", tc.Name, err)
 		}
 		pyCase := oracle.TruthCases[tc.Name]
-		for _, item := range goRep.Items {
-			assertItemMatchesPython(t, "truth/"+tc.Name+"/"+item.ID, item, pyCase[item.ID])
+		for i, item := range goRep.Items {
+			assertItemMatchesPython(t, "truth/"+tc.Name+"/"+item.ID, item, batch.Items[i].Check, pyCase[item.ID])
 		}
+	}
+
+	// Multi-candidate (5 unfocused items) exact witness, trace, and next-question parity.
+	multi5Batch := application.ClassificationBatch{
+		Rank: true, ShowAll: true,
+		Items: []application.CandidateInput{
+			{ID: "u0", Facts: []application.Evidence{{Predicate: "identity", Value: true, Source: "s0"}}},
+			{ID: "u1", Facts: []application.Evidence{{Predicate: "value_equality", Value: true, Source: "s1"}, {Predicate: "immutable", Value: true, Source: "s1"}}},
+			{ID: "u2", Facts: []application.Evidence{{Predicate: "expert_rule", Value: true, Source: "s2"}}},
+			{ID: "u3", Facts: []application.Evidence{{Predicate: "happened", Value: true, Source: "s3"}}},
+			{ID: "u4"},
+		},
+	}
+	m5Rep, err := native.Classify(multi5Batch)
+	if err != nil {
+		t.Fatalf("multi5 classify: %v", err)
+	}
+	for _, item := range m5Rep.Items {
+		assertItemMatchesPython(t, "multi5/"+item.ID, item, nil, oracle.Multi5[item.ID])
+	}
+
+	// Cold vs warm session exact JSON parity on focused AND unfocused single items.
+	sess, err := native.NewSession()
+	if err != nil {
+		t.Fatalf("new warm session: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+	for _, b := range []application.ClassificationBatch{
+		{Rank: true, ShowAll: true, Items: []application.CandidateInput{multi5Batch.Items[1]}},
+		{Rank: true, ShowAll: true, Items: []application.CandidateInput{{ID: "u1", Check: []string{"value_object", "entity"}, Facts: multi5Batch.Items[1].Facts}}},
+	} {
+		coldRep, err := native.Classify(b)
+		if err != nil {
+			t.Fatalf("cold classify: %v", err)
+		}
+		warmRep, err := sess.Classify(b)
+		if err != nil {
+			t.Fatalf("warm classify: %v", err)
+		}
+		assertExactJSONEqual(t, "cold-vs-warm", coldRep, warmRep)
 	}
 
 	if hasEval {
 		if len(oracle.Benchmark) != 52 {
 			t.Fatalf("expected 52 benchmark candidates, got %d", len(oracle.Benchmark))
 		}
-		batch := application.ClassificationBatch{Rank: true}
 		for _, b := range oracle.Benchmark {
 			it := application.CandidateInput{ID: b.ID}
 			for _, f := range b.Facts {
 				it.Facts = append(it.Facts, application.Evidence{
-					Predicate: f[0].(string),
-					Value:     f[1].(string) == "yes",
-					Source:    f[2].(string),
+					Predicate: f[0].(string), Value: f[1].(string) == "yes", Source: f[2].(string),
 				})
 			}
-			batch.Items = append(batch.Items, it)
-		}
-		goRep, err := native.Classify(batch)
-		if err != nil {
-			t.Fatalf("benchmark classify: %v", err)
-		}
-		for i, item := range goRep.Items {
-			assertItemMatchesPython(t, "bench/"+item.ID, item, oracle.Benchmark[i].Out)
+			goRep, err := native.Classify(application.ClassificationBatch{Rank: true, ShowAll: true, Items: []application.CandidateInput{it}})
+			if err != nil {
+				t.Fatalf("benchmark %s classify: %v", b.ID, err)
+			}
+			assertItemMatchesPython(t, "bench/"+b.ID, goRep.Items[0], nil, b.Out)
 		}
 	}
 }
 
-func assertItemMatchesPython(t *testing.T, label string, got application.ItemReport, want pyCandidate) {
+func assertItemMatchesPython(t *testing.T, label string, got application.ItemReport, check []string, want pyCandidate) {
 	t.Helper()
 	for k, wv := range want.AllVerdicts {
-		gv := got.AllVerdicts[k]
+		gv, ok := got.Verdict(k)
+		if !ok {
+			t.Fatalf("%s.%s missing from Verdicts", label, k)
+		}
 		if string(gv.Status) != wv.Status {
 			t.Fatalf("%s.%s status: go=%s py=%s", label, k, gv.Status, wv.Status)
 		}
@@ -251,14 +340,21 @@ func assertItemMatchesPython(t *testing.T, label string, got application.ItemRep
 		if !slices.Equal(gm, wm) {
 			t.Fatalf("%s.%s missing: go=%v py=%v", label, k, gm, wm)
 		}
-		if slices.Contains(got.Check, k) {
-			if !slices.Equal(gv.ToProve, wv.Backfill.Prove) || !slices.Equal(gv.ToRefute, wv.Backfill.Refute) ||
-				len(gv.ProveAlternatives) != len(wv.Backfill.ProveAlternatives) ||
-				len(gv.RefuteAlternatives) != len(wv.Backfill.RefuteAlternatives) {
-				t.Fatalf("%s.%s focused backfill mismatch: go=(%v/%v) py=(%v/%v)", label, k, gv.ToProve, gv.ToRefute, wv.Backfill.Prove, wv.Backfill.Refute)
-			}
-		} else if len(gv.ToProve) != len(wv.Backfill.Prove) || len(gv.ToRefute) != len(wv.Backfill.Refute) {
-			t.Fatalf("%s.%s witness len mismatch: go=(%d/%d) py=(%d/%d)", label, k, len(gv.ToProve), len(gv.ToRefute), len(wv.Backfill.Prove), len(wv.Backfill.Refute))
+		// Exact witness equality (both focused and unfocused: exact predicates, values, and order).
+		if !slices.Equal(gv.ToProve, wv.Backfill.Prove) {
+			t.Fatalf("%s.%s to_prove mismatch:\ngo=%v\npy=%v", label, k, gv.ToProve, wv.Backfill.Prove)
+		}
+		if !slices.Equal(gv.ToRefute, wv.Backfill.Refute) {
+			t.Fatalf("%s.%s to_refute mismatch:\ngo=%v\npy=%v", label, k, gv.ToRefute, wv.Backfill.Refute)
+		}
+		// Exact focused alternative set contents!
+		if slices.Contains(check, k) {
+			assertAltSetsEqual(t, label+"."+k+".prove_alts", gv.ProveAlternatives, wv.Backfill.ProveAlternatives)
+			assertAltSetsEqual(t, label+"."+k+".refute_alts", gv.RefuteAlternatives, wv.Backfill.RefuteAlternatives)
+		}
+		// Exact trace edges!
+		if len(check) == 0 || slices.Contains(check, k) {
+			assertTraceMatchesPython(t, label+"."+k+".trace", gv.Why, wv.Justification)
 		}
 	}
 	var gotPredConf []string
@@ -271,8 +367,15 @@ func assertItemMatchesPython(t *testing.T, label string, got application.ItemRep
 	if !slices.Equal(gotPredConf, wantPredConf) {
 		t.Fatalf("%s predicate conflicts: go=%v py=%v", label, gotPredConf, wantPredConf)
 	}
+	// Exact derived facts (content + order)!
 	if len(got.DerivedFacts) != len(want.DerivedFacts) {
 		t.Fatalf("%s derived facts len: go=%d py=%d", label, len(got.DerivedFacts), len(want.DerivedFacts))
+	}
+	for i := range got.DerivedFacts {
+		gd, wd := got.DerivedFacts[i], want.DerivedFacts[i]
+		if gd.Predicate != wd.Pred || gd.Value != wd.Val || gd.RuleID != wd.RuleID || gd.Source != wd.Source {
+			t.Fatalf("%s derived[%d]: go=%+v py=%+v", label, i, gd, wd)
+		}
 	}
 	if len(got.NextQuestions) != len(want.NextQuestions) {
 		t.Fatalf("%s next questions len: go=%d py=%d", label, len(got.NextQuestions), len(want.NextQuestions))
@@ -290,7 +393,38 @@ func assertItemMatchesPython(t *testing.T, label string, got application.ItemRep
 	}
 }
 
-func TestWarmStreamABAReset(t *testing.T) {
+func assertAltSetsEqual(t *testing.T, label string, got, want [][]application.PredVal) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s len: go=%d py=%d\ngo=%v\npy=%v", label, len(got), len(want), got, want)
+	}
+	for i := range got {
+		if !slices.Equal(got[i], want[i]) {
+			t.Fatalf("%s[%d]: go=%v py=%v", label, i, got[i], want[i])
+		}
+	}
+}
+
+func assertTraceMatchesPython(t *testing.T, label string, got []application.TraceEdge, want []pyTraceEdge) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s len: go=%d py=%d\ngo=%+v\npy=%+v", label, len(got), len(want), got, want)
+	}
+	for i := range got {
+		g, w := got[i], want[i]
+		if g.Candidate != w.Candidate || g.Predicate != w.Predicate || g.Value != w.Value || g.Rule != w.Rule || g.Source != w.Source {
+			t.Fatalf("%s[%d]: go=%+v py=%+v", label, i, g, w)
+		}
+		if (g.From == nil) != (len(w.From) == 0) {
+			t.Fatalf("%s[%d] from presence mismatch: go=%+v py=%+v", label, i, g.From, w.From)
+		}
+		if g.From != nil && (g.From[0] != w.From["candidate"] || g.From[1] != w.From["predicate"] || g.From[2] != w.From["value"]) {
+			t.Fatalf("%s[%d] from mismatch: go=%+v py=%+v", label, i, g.From, w.From)
+		}
+	}
+}
+
+func TestWarmStreamABAResetAndConcurrentClose(t *testing.T) {
 	t.Parallel()
 	c := NewClassifier()
 	sess, err := c.NewSession()
@@ -302,8 +436,7 @@ func TestWarmStreamABAReset(t *testing.T) {
 	batchA := application.ClassificationBatch{
 		Rank: true,
 		Items: []application.CandidateInput{{
-			ID:    "item-a",
-			Check: []string{"entity", "value_object"},
+			ID: "item-a", Check: []string{"entity", "value_object"},
 			Facts: []application.Evidence{
 				{Predicate: "identity", Value: true, Source: "id-quote"},
 				{Predicate: "continuity", Value: true, Source: "cont-quote"},
@@ -313,8 +446,7 @@ func TestWarmStreamABAReset(t *testing.T) {
 	batchB := application.ClassificationBatch{
 		Rank: true,
 		Items: []application.CandidateInput{{
-			ID:    "item-b",
-			Check: []string{"entity", "value_object"},
+			ID: "item-b", Check: []string{"entity", "value_object"},
 			Facts: []application.Evidence{
 				{Predicate: "identity", Value: true, Source: "src-1"},
 				{Predicate: "identity", Value: false, Source: "src-2"},
@@ -334,13 +466,35 @@ func TestWarmStreamABAReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("warm A2: %v", err)
 	}
-	if repB.Items[0].AllVerdicts["entity"].Status != vocab.VerdictConflict {
-		t.Fatalf("expected Conflict on B, got %s", repB.Items[0].AllVerdicts["entity"].Status)
+	vb, _ := repB.Items[0].Verdict("entity")
+	if vb.Status != vocab.VerdictConflict {
+		t.Fatalf("expected Conflict on B, got %s", vb.Status)
 	}
-	if repA2.Items[0].AllVerdicts["entity"].Status != vocab.VerdictSupported || len(repA2.Items[0].Conflicts) != 0 {
+	va2, _ := repA2.Items[0].Verdict("entity")
+	if va2.Status != vocab.VerdictSupported || len(repA2.Items[0].Conflicts) != 0 {
 		t.Fatalf("external state leaked into A2: %+v", repA2.Items[0])
 	}
-	assertReportsEqual(t, repA1, repA2)
+	assertExactJSONEqual(t, "A1-vs-A2", repA1, repA2)
+
+	// Concurrent Close() safety under -race.
+	sess2, err := c.NewSession()
+	if err != nil {
+		t.Fatalf("new session2: %v", err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = sess2.Classify(batchA)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = sess2.Close()
+	}()
+	wg.Wait()
 }
 
 func TestConcurrentIndependentControls(t *testing.T) {
@@ -361,9 +515,9 @@ func TestConcurrentIndependentControls(t *testing.T) {
 				t.Errorf("concurrent classify %d: %v", idx, err)
 				return
 			}
-			want := b.Items[0].Check[0]
-			if rep.Items[0].AllVerdicts[want].Status != vocab.VerdictSupported {
-				t.Errorf("concurrent %d: got %s, want Supported", idx, rep.Items[0].AllVerdicts[want].Status)
+			v, _ := rep.Items[0].Verdict(b.Items[0].Check[0])
+			if v.Status != vocab.VerdictSupported {
+				t.Errorf("concurrent %d: got %s, want Supported", idx, v.Status)
 			}
 		}(i)
 	}
@@ -432,22 +586,25 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 	for _, it := range rep.Items {
 		byID[it.ID] = it
 	}
+	verdictOf := func(cid, k string) application.ConceptVerdict {
+		v, _ := byID[cid].Verdict(k)
+		return v
+	}
 	for cid, exp := range tc.Expect {
 		for k, st := range exp {
-			if got := byID[cid].AllVerdicts[k].Status; got != vocab.VerdictStatus(st) {
+			if got := verdictOf(cid, k).Status; got != vocab.VerdictStatus(st) {
 				t.Fatalf("%s.%s = %s, want %s", cid, k, got, st)
 			}
 		}
 	}
 	for cid, bad := range tc.MustNot {
 		for k, statuses := range bad {
-			got := string(byID[cid].AllVerdicts[k].Status)
-			if slices.Contains(statuses, got) {
+			if got := string(verdictOf(cid, k).Status); slices.Contains(statuses, got) {
 				t.Fatalf("%s.%s = %s, forbidden %v", cid, k, got, statuses)
 			}
 		}
 	}
-	if len(tc.Realizes) == 3 && !slices.Contains(byID[tc.Realizes[0]].AllVerdicts[tc.Realizes[1]].Realizes, tc.Realizes[2]) {
+	if len(tc.Realizes) == 3 && !slices.Contains(verdictOf(tc.Realizes[0], tc.Realizes[1]).Realizes, tc.Realizes[2]) {
 		t.Fatalf("missing realizes %v", tc.Realizes)
 	}
 	if len(tc.Next) == 2 {
@@ -457,7 +614,7 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 		}
 	}
 	if len(tc.Review) == 3 {
-		got, want := slices.Clone(byID[tc.Review[0].(string)].AllVerdicts[tc.Review[1].(string)].Review), anyStrings(tc.Review[2])
+		got, want := slices.Clone(verdictOf(tc.Review[0].(string), tc.Review[1].(string)).Review), anyStrings(tc.Review[2])
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -465,7 +622,7 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 		}
 	}
 	if len(tc.Conflicts) == 3 {
-		got, want := slices.Clone(byID[tc.Conflicts[0].(string)].AllVerdicts[tc.Conflicts[1].(string)].Conflicts), anyStrings(tc.Conflicts[2])
+		got, want := slices.Clone(verdictOf(tc.Conflicts[0].(string), tc.Conflicts[1].(string)).Conflicts), anyStrings(tc.Conflicts[2])
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -473,7 +630,7 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 		}
 	}
 	if len(tc.MissingCriteria) == 3 {
-		got, want := slices.Clone(byID[tc.MissingCriteria[0].(string)].AllVerdicts[tc.MissingCriteria[1].(string)].Missing), anyStrings(tc.MissingCriteria[2])
+		got, want := slices.Clone(verdictOf(tc.MissingCriteria[0].(string), tc.MissingCriteria[1].(string)).Missing), anyStrings(tc.MissingCriteria[2])
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -486,11 +643,11 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 	if len(tc.LinkDiag) == 2 && !slices.ContainsFunc(byID[tc.LinkDiag[0]].LinkWarnings, func(d string) bool { return strings.Contains(d, tc.LinkDiag[1]) }) {
 		t.Fatalf("link_warnings = %v, want %q", byID[tc.LinkDiag[0]].LinkWarnings, tc.LinkDiag[1])
 	}
-	if len(tc.Reason) == 3 && !slices.ContainsFunc(byID[tc.Reason[0]].AllVerdicts[tc.Reason[1]].Reasons, func(r application.ContraryReason) bool { return strings.Contains(r.Message, tc.Reason[2]) }) {
-		t.Fatalf("reasons = %+v, want %q", byID[tc.Reason[0]].AllVerdicts[tc.Reason[1]].Reasons, tc.Reason[2])
+	if len(tc.Reason) == 3 && !slices.ContainsFunc(verdictOf(tc.Reason[0], tc.Reason[1]).Reasons, func(r string) bool { return strings.Contains(r, tc.Reason[2]) }) {
+		t.Fatalf("reasons = %+v, want %q", verdictOf(tc.Reason[0], tc.Reason[1]).Reasons, tc.Reason[2])
 	}
 	if len(tc.Trace) >= 3 {
-		edges, vals := byID[tc.Trace[0]].AllVerdicts[tc.Trace[1]].Why, map[string]bool{}
+		edges, vals := verdictOf(tc.Trace[0], tc.Trace[1]).Why, map[string]bool{}
 		for _, e := range edges {
 			vals[e.Rule], vals[e.Source] = true, true
 		}
@@ -511,47 +668,25 @@ func assertTruthCase(t *testing.T, tc truthCase, rep application.ClassificationR
 		}
 	}
 	if len(tc.Minimal) == 4 {
-		v := byID[tc.Minimal[0].(string)].AllVerdicts[tc.Minimal[1].(string)]
+		v := verdictOf(tc.Minimal[0].(string), tc.Minimal[1].(string))
 		if len(v.ToProve) != tc.Minimal[2].(int) || len(v.ToRefute) != tc.Minimal[3].(int) {
 			t.Fatalf("minimal prove=%d refute=%d, want %d %d", len(v.ToProve), len(v.ToRefute), tc.Minimal[2], tc.Minimal[3])
 		}
 	}
 	if len(tc.Alternatives) == 4 {
-		v := byID[tc.Alternatives[0].(string)].AllVerdicts[tc.Alternatives[1].(string)]
+		v := verdictOf(tc.Alternatives[0].(string), tc.Alternatives[1].(string))
 		if len(v.ProveAlternatives) != tc.Alternatives[2].(int) || len(v.RefuteAlternatives) != tc.Alternatives[3].(int) {
 			t.Fatalf("alternatives prove=%d refute=%d, want %d %d", len(v.ProveAlternatives), len(v.RefuteAlternatives), tc.Alternatives[2], tc.Alternatives[3])
 		}
 	}
 }
 
-func assertReportsEqual(t *testing.T, a, b application.ClassificationReport) {
+func assertExactJSONEqual(t *testing.T, label string, a, b any) {
 	t.Helper()
-	if len(a.Items) != len(b.Items) {
-		t.Fatalf("item count mismatch: %d vs %d", len(a.Items), len(b.Items))
-	}
-	for i := range a.Items {
-		ia, ib := a.Items[i], b.Items[i]
-		for k, va := range ia.AllVerdicts {
-			vb := ib.AllVerdicts[k]
-			if va.Status != vb.Status {
-				t.Fatalf("status mismatch on %s.%s: %s vs %s", ia.ID, k, va.Status, vb.Status)
-			}
-			if slices.Contains(ia.Check, k) {
-				if !slices.Equal(va.ToProve, vb.ToProve) || !slices.Equal(va.ToRefute, vb.ToRefute) || len(va.ProveAlternatives) != len(vb.ProveAlternatives) || len(va.RefuteAlternatives) != len(vb.RefuteAlternatives) {
-					t.Fatalf("focused backfill mismatch on %s.%s: %+v vs %+v", ia.ID, k, va, vb)
-				}
-			} else if len(va.ToProve) != len(vb.ToProve) || len(va.ToRefute) != len(vb.ToRefute) {
-				t.Fatalf("unfocused witness len mismatch on %s.%s: %+v vs %+v", ia.ID, k, va, vb)
-			}
-		}
-		if len(ia.NextQuestions) != len(ib.NextQuestions) {
-			t.Fatalf("next questions count mismatch on %s: %d vs %d", ia.ID, len(ia.NextQuestions), len(ib.NextQuestions))
-		}
-		for j := range ia.NextQuestions {
-			if ia.NextQuestions[j].Key != ib.NextQuestions[j].Key || ia.NextQuestions[j].Score != ib.NextQuestions[j].Score {
-				t.Fatalf("next question mismatch on %s[%d]: %+v vs %+v", ia.ID, j, ia.NextQuestions[j], ib.NextQuestions[j])
-			}
-		}
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	if !bytes.Equal(ja, jb) {
+		t.Fatalf("%s mismatch:\nA=%s\nB=%s", label, ja, jb)
 	}
 }
 

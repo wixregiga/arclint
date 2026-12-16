@@ -3,6 +3,7 @@ package clingo
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -12,134 +13,227 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// Classifier implements application.ConceptClassifier backed by real Clingo.
+// Classifier implements application.ConceptClassifier backed natively by libclingo 5.8.3.
 type Classifier struct {
-	forceProc          bool
 	initOnce, metaOnce sync.Once
 	initErr, metaErr   error
-	backend            solverBackend
 	lib                *clingoLib
 	progs              embeddedPrograms
 	meta               *metamodel
 }
 
-// NewClassifier creates a lazy Classifier preferring native libclingo.so.4 with subprocess fallback.
+type streamSession struct {
+	c           *Classifier
+	eval, probe *ctrlPool
+}
+
+// NewClassifier creates a lazy native libclingo Classifier.
 func NewClassifier() *Classifier { return &Classifier{} }
 
-func (c *Classifier) ensureInit() error {
-	c.initOnce.Do(func() {
-		progs, err := loadEmbeddedPrograms()
-		if err != nil {
-			c.initErr = err
-			return
-		}
-		c.progs = progs
-		if !c.forceProc {
-			if lib, err := loadNativeLib(); err == nil {
-				c.backend, c.lib = nativeBackend{lib: lib}, lib
-				return
-			}
-		}
-		proc, err := newProcessBackend()
-		if err != nil {
-			c.initErr = fmt.Errorf("clingo classifier: native libclingo unavailable and %w", err)
-			return
-		}
-		c.backend = proc
-	})
-	return c.initErr
+func (s *streamSession) Classify(b application.ClassificationBatch) (application.ClassificationReport, error) {
+	return s.c.classify(b, s.eval, s.probe)
+}
+
+func (s *streamSession) Close() error {
+	_ = s.eval.Close()
+	_ = s.probe.Close()
+	return nil
 }
 
 func (c *Classifier) loadMeta() (*metamodel, error) {
-	if err := c.ensureInit(); err != nil {
-		return nil, err
+	c.initOnce.Do(func() {
+		if c.progs, c.initErr = loadEmbeddedPrograms(); c.initErr == nil {
+			c.lib, c.initErr = loadNativeLib()
+		}
+	})
+	if c.initErr != nil {
+		return nil, c.initErr
 	}
 	c.metaOnce.Do(func() {
-		atoms, err := c.backend.solve(c.progs.projection)
-		if err != nil {
+		if atoms, err := c.lib.solve(c.progs.projection); err != nil {
 			c.metaErr = fmt.Errorf("load metamodel projection: %w", err)
-			return
+		} else {
+			c.meta = parseMetamodel(atoms)
 		}
-		c.meta = parseMetamodel(atoms)
 	})
 	return c.meta, c.metaErr
 }
 
-// Schema returns the compact black-box classification schema document.
+// Schema returns the black-box classification schema derived directly from Clingo.
 func (c *Classifier) Schema() (application.SchemaDocument, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
 		return application.SchemaDocument{}, err
 	}
-	concepts := make([]application.SchemaConcept, len(meta.conceptKeys))
-	for i, k := range meta.conceptKeys {
-		concepts[i] = meta.concepts[k]
-	}
 	preds := make([]application.SchemaPredicate, 0, len(meta.questions))
 	for _, k := range slices.Sorted(maps.Keys(meta.questions)) {
 		preds = append(preds, meta.questions[k])
 	}
-	return application.SchemaDocument{Concepts: concepts, LinkKinds: schemaLinkKinds(), Predicates: preds}, nil
+	return application.SchemaDocument{Concepts: slices.Clone(meta.conceptKeys), LinkKinds: meta.linkKindDocs(), Predicates: preds}, nil
 }
 
-type streamSession struct {
-	c    *Classifier
-	warm *warmSession
-}
-
-func (s *streamSession) Classify(batch application.ClassificationBatch) (application.ClassificationReport, error) {
-	if s.warm != nil && len(batch.Links) == 0 && len(batch.Items) > 0 && !slices.ContainsFunc(batch.Items, func(it application.CandidateInput) bool { return len(it.Cues) > 0 }) {
-		return s.c.classify(batch, s.warm)
-	}
-	return s.c.classify(batch, nil)
-}
-
-func (s *streamSession) Close() error {
-	if s.warm != nil {
-		return s.warm.Close()
-	}
-	return nil
-}
-
-// NewSession opens a warm #external session for repeated streaming calls.
+// NewSession opens warm #external control pools for repeated streaming calls.
 func (c *Classifier) NewSession() (application.ClassificationSession, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
 		return nil, err
 	}
-	var warm *warmSession
-	if c.lib != nil {
-		if warm, err = openWarmSession(c.lib, c.progs, meta); err != nil {
-			return nil, err
-		}
+	eval, probe := c.poolFor(meta, true), c.poolFor(meta, false)
+	if err := eval.warm(); err != nil {
+		_ = eval.Close()
+		return nil, err
 	}
-	return &streamSession{c: c, warm: warm}, nil
+	if err := probe.warm(); err != nil {
+		_ = eval.Close()
+		_ = probe.Close()
+		return nil, err
+	}
+	return &streamSession{c, eval, probe}, nil
 }
 
-// Classify evaluates one batch, splitting large batches into connected components.
+// Classify evaluates one batch natively without report-level signature deduplication.
 func (c *Classifier) Classify(batch application.ClassificationBatch) (application.ClassificationReport, error) {
-	return c.classify(batch, nil)
+	return c.classify(batch, nil, nil)
 }
 
-func (c *Classifier) classify(batch application.ClassificationBatch, warm *warmSession) (application.ClassificationReport, error) {
+func workerBudget() int { return min(max(1, runtime.GOMAXPROCS(0)), 8) }
+
+func (c *Classifier) poolFor(meta *metamodel, eval bool) *ctrlPool {
+	terms := make([]string, 0, len(meta.questions)*2+len(meta.conceptKeys))
+	for p := range meta.questions {
+		terms = append(terms, fmt.Sprintf("ext_fact(%s,%s,yes)", warmSlot, p), fmt.Sprintf("ext_fact(%s,%s,no)", warmSlot, p))
+	}
+	if eval {
+		for _, k := range meta.conceptKeys {
+			terms = append(terms, fmt.Sprintf("focus_concept(%s,%s)", warmSlot, k))
+		}
+		return newCtrlPool(c.lib, c.progs.model+c.progs.engine+c.progs.trace+warmPrelude, terms)
+	}
+	return newCtrlPool(c.lib, c.progs.model+c.progs.probeEngine+warmPrelude, terms, [2]string{cfgEnumMode, modeCautious})
+}
+
+func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, probePool *ctrlPool) (application.ClassificationReport, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
-	if _, _, _, _, _, _, err := compileCase(batch, meta); err != nil {
+	toASP, fromASP, _, _, _, _, err := compileCase(batch, meta)
+	if err != nil {
 		return application.ClassificationReport{}, err
 	}
-	if warm != nil || len(batch.Items) <= 4 {
-		return c.classifyChunk(batch, meta, warm)
+	states := make(map[string]*candState, len(batch.Items))
+	for _, it := range batch.Items {
+		states[it.ID] = newCandState()
 	}
-	return c.classifyComponents(batch, meta)
+	strictTrace, cueTrace, err := c.evalComponents(batch, meta, evalPool, states)
+	if err != nil {
+		return application.ClassificationReport{}, err
+	}
+	statuses, witnesses, candAbduct, err := c.runAbduction(batch.Items, states, meta, toASP, fromASP)
+	if err != nil {
+		return application.ClassificationReport{}, err
+	}
+	var alts map[[3]string][][]application.PredVal
+	if !batch.Compact {
+		if alts, err = c.runMinimalAlternatives(batch.Items, statuses, candAbduct, toASP, meta); err != nil {
+			return application.ClassificationReport{}, err
+		}
+	}
+	warnings := collectLinkDiagnostics(batch.Items, batch.Links, states)
+	reports := make([]application.ItemReport, len(batch.Items))
+	for i, it := range batch.Items {
+		reports[i] = buildItemReport(it, states[it.ID], meta, statuses, witnesses, alts, strictTrace, cueTrace, warnings[it.ID], batch.ShowAll, batch.Compact)
+	}
+	if batch.Rank {
+		if probePool == nil {
+			probePool = c.poolFor(meta, false)
+			defer func() { _ = probePool.Close() }()
+		}
+		if err := c.rankQuestions(batch.Items, states, statuses, reports, meta, probePool, batch.Compact); err != nil {
+			return application.ClassificationReport{}, err
+		}
+	}
+	return application.ClassificationReport{Items: reports}, nil
 }
 
-func (c *Classifier) classifyComponents(batch application.ClassificationBatch, meta *metamodel) (application.ClassificationReport, error) {
+func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta *metamodel, evalPool *ctrlPool, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
+	comps := splitComponents(batch)
+	if evalPool == nil && len(comps) > 1 {
+		evalPool = c.poolFor(meta, true)
+		defer func() { _ = evalPool.Close() }()
+	}
+	traces := make([][2]map[[2]string][]application.TraceEdge, len(comps))
+	err := runPool(len(comps), workerBudget(), func(i int) error {
+		cp := comps[i]
+		if evalPool != nil && len(cp.Items) == 1 && len(cp.Links) == 0 && len(cp.Items[0].Cues) == 0 {
+			it := cp.Items[0]
+			ca, ba, err := evalPool.evalCandidate(it.Facts, orAll(it.Check, meta.conceptKeys))
+			if err != nil {
+				return err
+			}
+			slot := map[string]string{warmSlot: it.ID}
+			if err := ingestAtoms(ca, ba, ca, states, slot, nil); err != nil {
+				return err
+			}
+			tr := parseTraceGraph(ca, slot, nil, it.Facts)
+			traces[i] = [2]map[[2]string][]application.TraceEdge{tr, tr}
+			return nil
+		}
+		_, fromASP, cueDisp, baseProg, hasFacts, hasCues, err := compileCase(cp, meta)
+		if err != nil {
+			return err
+		}
+		prog := c.progs.model + c.progs.engine
+		if hasFacts || hasCues {
+			prog += c.progs.trace
+		}
+		ca, ba, err := c.lib.solveCautiousBrave(prog + baseProg)
+		if err != nil {
+			return err
+		}
+		cu := ca
+		if hasCues {
+			if cu, err = c.lib.solve(prog+baseProg+"use_cues.\n", [2]string{cfgModels, "0"}, [2]string{cfgEnumMode, modeCautious}); err != nil {
+				return err
+			}
+		}
+		if err := ingestAtoms(ca, ba, cu, states, fromASP, cueDisp); err != nil {
+			return err
+		}
+		st := parseTraceGraph(ca, fromASP, cueDisp, nil)
+		ct := st
+		if hasCues {
+			ct = parseTraceGraph(cu, fromASP, cueDisp, nil)
+		}
+		traces[i] = [2]map[[2]string][]application.TraceEdge{st, ct}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	strictTrace, cueTrace := map[[2]string][]application.TraceEdge{}, map[[2]string][]application.TraceEdge{}
+	for _, t := range traces {
+		maps.Copy(strictTrace, t[0])
+		maps.Copy(cueTrace, t[1])
+	}
+	return strictTrace, cueTrace, nil
+}
+
+func splitComponents(batch application.ClassificationBatch) []application.ClassificationBatch {
+	if len(batch.Items) <= 1 {
+		return []application.ClassificationBatch{batch}
+	}
+	if len(batch.Links) == 0 {
+		out := make([]application.ClassificationBatch, len(batch.Items))
+		for i, it := range batch.Items {
+			out[i] = application.ClassificationBatch{Items: []application.CandidateInput{it}}
+		}
+		return out
+	}
 	n := len(batch.Items)
-	parent, idIdx := make([]int, n), make(map[string]int, n)
+	parent, idxOf := make([]int, n), make(map[string]int, n)
 	for i, it := range batch.Items {
-		parent[i], idIdx[it.ID] = i, i
+		parent[i], idxOf[it.ID] = i, i
 	}
 	var find func(int) int
 	find = func(x int) int {
@@ -149,151 +243,20 @@ func (c *Classifier) classifyComponents(batch application.ClassificationBatch, m
 		return parent[x]
 	}
 	for _, l := range batch.Links {
-		if a, b := find(idIdx[l.From]), find(idIdx[l.To]); a != b {
-			parent[a] = b
-		}
+		parent[find(idxOf[l.From])] = find(idxOf[l.To])
 	}
-	compItems, compLinks := map[int][]int{}, map[int][]application.CandidateLink{}
-	for i := range n {
-		compItems[find(i)] = append(compItems[find(i)], i)
+	ci, cl := map[int][]application.CandidateInput{}, map[int][]application.CandidateLink{}
+	for i, it := range batch.Items {
+		ci[find(i)] = append(ci[find(i)], it)
 	}
 	for _, l := range batch.Links {
-		r := find(idIdx[l.From])
-		compLinks[r] = append(compLinks[r], l)
+		cl[find(idxOf[l.From])] = append(cl[find(idxOf[l.From])], l)
 	}
-	var comps []application.ClassificationBatch
-	dups, reps := map[string][]int{}, map[string]string{}
-	for _, r := range slices.Sorted(maps.Keys(compItems)) {
-		idxs := compItems[r]
-		if len(idxs) == 1 && len(compLinks[r]) == 0 {
-			sig := itemSig(batch.Items[idxs[0]])
-			if reps[sig] != "" {
-				dups[sig] = append(dups[sig], idxs[0])
-				continue
-			}
-			reps[sig] = batch.Items[idxs[0]].ID
-		}
-		sub := application.ClassificationBatch{Links: compLinks[r], Rank: batch.Rank, ShowAll: batch.ShowAll, Items: make([]application.CandidateInput, len(idxs))}
-		for j, i := range idxs {
-			sub.Items[j] = batch.Items[i]
-		}
-		comps = append(comps, sub)
+	out := make([]application.ClassificationBatch, 0, len(ci))
+	for _, r := range slices.Sorted(maps.Keys(ci)) {
+		out = append(out, application.ClassificationBatch{Items: ci[r], Links: cl[r]})
 	}
-	repsOut := make([]application.ClassificationReport, len(comps))
-	if err := runPool(len(comps), 8, func(i int) error {
-		var err error
-		repsOut[i], err = c.classifyChunk(comps[i], meta, nil)
-		return err
-	}); err != nil {
-		return application.ClassificationReport{}, err
-	}
-	byID := make(map[string]application.ItemReport, n)
-	for _, rep := range repsOut {
-		for _, it := range rep.Items {
-			byID[it.ID] = it
-		}
-	}
-	for sig, idxs := range dups {
-		for _, i := range idxs {
-			cp := byID[reps[sig]]
-			cp.ID, cp.Context = batch.Items[i].ID, batch.Items[i].Context
-			byID[cp.ID] = cp
-		}
-	}
-	out := make([]application.ItemReport, n)
-	for i, it := range batch.Items {
-		out[i] = byID[it.ID]
-	}
-	return application.ClassificationReport{Items: out}, nil
-}
-
-func (c *Classifier) classifyChunk(batch application.ClassificationBatch, meta *metamodel, warm *warmSession) (application.ClassificationReport, error) {
-	toASP, fromASP, cueDisp, baseProg, hasFacts, hasCues, err := compileCase(batch, meta)
-	if err != nil {
-		return application.ClassificationReport{}, err
-	}
-	states := make(map[string]*candState, len(batch.Items))
-	for _, it := range batch.Items {
-		states[it.ID] = &candState{}
-	}
-	strictTrace, cueTrace, err := c.evalPasses(batch.Items, baseProg, fromASP, cueDisp, hasFacts, hasCues, meta, warm, states)
-	if err != nil {
-		return application.ClassificationReport{}, err
-	}
-	statuses, witnesses, candAbduct, err := c.runAbduction(batch.Items, states, meta, toASP, fromASP)
-	if err != nil {
-		return application.ClassificationReport{}, err
-	}
-	alts, err := c.runMinimalAlternatives(batch.Items, statuses, candAbduct, meta)
-	if err != nil {
-		return application.ClassificationReport{}, err
-	}
-	warnings := collectLinkDiagnostics(batch.Items, batch.Links, states)
-	reports := make([]application.ItemReport, len(batch.Items))
-	for i, it := range batch.Items {
-		reports[i] = buildItemReport(it, states[it.ID], meta, statuses, witnesses, alts, strictTrace, cueTrace, warnings[it.ID], batch.ShowAll)
-	}
-	if batch.Rank {
-		if err := c.rankQuestions(batch.Items, states, reports, meta, warm); err != nil {
-			return application.ClassificationReport{}, err
-		}
-	}
-	return application.ClassificationReport{Items: reports}, nil
-}
-
-func (c *Classifier) evalPasses(items []application.CandidateInput, baseProg string, fromASP, cueDisp map[string]string, hasFacts, hasCues bool, meta *metamodel, warm *warmSession, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
-	if warm != nil {
-		strictTrace := map[[2]string][]application.TraceEdge{}
-		for _, it := range items {
-			ca, ba, err := warm.evalCandidate(it.Facts, orAll(it.Check, meta.conceptKeys))
-			if err != nil {
-				return nil, nil, err
-			}
-			slot := map[string]string{warmSlot: it.ID}
-			if err := ingestAtoms(ca, ba, ca, states, slot, cueDisp); err != nil {
-				return nil, nil, err
-			}
-			maps.Copy(strictTrace, parseTraceGraph(ca, slot, cueDisp, it.Facts))
-		}
-		return strictTrace, strictTrace, nil
-	}
-	traceProg := ""
-	if hasFacts || hasCues {
-		traceProg = c.progs.trace
-	}
-	var ca, ba, cu []string
-	var errCB, errCu error
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ca, ba, errCB = c.backend.solveCautiousBrave(c.progs.runtimeModel + c.progs.engine + traceProg + baseProg)
-	}()
-	if hasCues {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			cu, errCu = c.backend.solve(c.progs.runtimeModel+c.progs.engine+traceProg+baseProg+"use_cues.\n", [2]string{cfgModels, "0"}, [2]string{cfgEnumMode, modeCautious})
-		}()
-	}
-	wg.Wait()
-	if errCB != nil {
-		return nil, nil, errCB
-	}
-	if errCu != nil {
-		return nil, nil, errCu
-	}
-	if !hasCues {
-		cu = ca
-	}
-	if err := ingestAtoms(ca, ba, cu, states, fromASP, cueDisp); err != nil {
-		return nil, nil, err
-	}
-	strictTrace := parseTraceGraph(ca, fromASP, cueDisp, nil)
-	if !hasCues {
-		return strictTrace, strictTrace, nil
-	}
-	return strictTrace, parseTraceGraph(cu, fromASP, cueDisp, nil), nil
+	return out
 }
 
 func (c *Classifier) runAbduction(items []application.CandidateInput, states map[string]*candState, meta *metamodel, toASP, fromASP map[string]string) (map[[2]string]vocab.VerdictStatus, map[[2]string][2][]application.PredVal, map[string]string, error) {
@@ -303,100 +266,83 @@ func (c *Classifier) runAbduction(items []application.CandidateInput, states map
 	for _, it := range items {
 		cid, p := toASP[it.ID], states[it.ID]
 		var cb strings.Builder
-		for _, k := range slices.Sorted(maps.Keys(p.kv[atomPinnedHard])) {
-			fmt.Fprintf(&b, "pinned_hard(%s,%s,%s).\n", cid, k, p.kv[atomPinnedHard][k])
-			fmt.Fprintf(&cb, "pinned_hard(c,%s,%s).\n", k, p.kv[atomPinnedHard][k])
+		for _, k := range slices.Sorted(maps.Keys(p.pinned)) {
+			fmt.Fprintf(&cb, "pinned_hard(%s,%s,%s).\n", cid, k, p.pinned[k])
 		}
-		for _, k := range slices.Sorted(maps.Keys(p.sets["conflict"])) {
-			fmt.Fprintf(&b, "conflict(%s,%s).\n", cid, k)
-			fmt.Fprintf(&cb, "conflict(c,%s).\n", k)
+		for _, k := range slices.Sorted(maps.Keys(p.conf)) {
+			fmt.Fprintf(&cb, "conflict(%s,%s).\n", cid, k)
 		}
 		candAbduct[it.ID] = cb.String()
+		b.WriteString(cb.String())
 		for _, k := range orAll(it.Check, meta.conceptKeys) {
 			fmt.Fprintf(&b, "focus_concept(%s,%s).\n", cid, k)
 		}
 		for _, k := range meta.conceptKeys {
 			fmt.Fprintf(&b, "reviewing(%s,%s).\n", cid, k)
 		}
-		for _, k := range slices.Sorted(maps.Keys(p.kv[atomDeferred])) {
-			fmt.Fprintf(&b, "deferred(%s,%s,%s).\n", cid, k, aspQuote(p.kv[atomDeferred][k]))
+		for _, k := range slices.Sorted(maps.Keys(p.cconf)) {
+			fmt.Fprintf(&b, "concept_conflict(%s,%s).\n", cid, k)
 		}
-		for _, m := range [][2]string{{atomConceptConflict, atomConceptConflict}, {atomSupported, "certain"}, {atomContradicted, "impossible"}, {modeBrave, "possible"}, {"cued", "with_cues"}} {
-			for _, k := range slices.Sorted(maps.Keys(p.sets[m[0]])) {
-				fmt.Fprintf(&b, "%s(%s,%s).\n", m[1], cid, k)
+		for _, k := range slices.Sorted(maps.Keys(p.deferred)) {
+			fmt.Fprintf(&b, "deferred(%s,%s,%s).\n", cid, k, aspQuote(p.deferred[k]))
+		}
+		for _, m := range []struct {
+			set  map[string]bool
+			pred string
+		}{{p.sup, "certain"}, {p.con, "impossible"}, {p.brave, "possible"}, {p.cued, "with_cues"}} {
+			for _, k := range slices.Sorted(maps.Keys(m.set)) {
+				fmt.Fprintf(&b, "%s(%s,%s).\n", m.pred, cid, k)
 			}
 		}
 	}
-	atoms, err := c.backend.solve(c.progs.runtimeModel+c.progs.abduction+b.String(), [2]string{cfgOptStrategy, "usc"})
+	atoms, err := c.lib.solve(c.progs.model+c.progs.abduction+b.String(), [2]string{"solver.opt_strategy", "usc"})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	sort.Strings(atoms)
 	statuses, witnesses := map[[2]string]vocab.VerdictStatus{}, map[[2]string][2][]application.PredVal{}
 	for _, atom := range atoms {
-		pred, args := parseAtom(atom)
-		if len(args) < 3 || fromASP[args[0]] == "" {
-			continue
-		}
-		key := [2]string{fromASP[args[0]], args[1]}
-		if pred == "verdict" {
-			statuses[key] = vocab.VerdictStatus(args[2])
-		} else if pred == "witness" && len(args) == 5 {
-			pair := witnesses[key]
-			idx := 1
-			if args[2] == dirProve {
-				idx = 0
+		if pred, args := parseAtom(atom); len(args) >= 3 && fromASP[args[0]] != "" {
+			key := [2]string{fromASP[args[0]], args[1]}
+			if pred == "verdict" {
+				statuses[key] = vocab.VerdictStatus(args[2])
+			} else if pred == "witness" && len(args) == 5 {
+				pair, idx := witnesses[key], 1
+				if args[2] == dirProve {
+					idx = 0
+				}
+				pair[idx] = append(pair[idx], application.PredVal{Predicate: args[3], Value: args[4]})
+				witnesses[key] = pair
 			}
-			pair[idx] = append(pair[idx], application.PredVal{Predicate: args[3], Value: args[4]})
-			witnesses[key] = pair
 		}
-	}
-	for k, pair := range witnesses {
-		sortAssignments(pair[0], meta)
-		sortAssignments(pair[1], meta)
-		witnesses[k] = pair
 	}
 	return statuses, witnesses, candAbduct, nil
 }
 
-func (c *Classifier) runMinimalAlternatives(items []application.CandidateInput, statuses map[[2]string]vocab.VerdictStatus, candAbduct map[string]string, meta *metamodel) (map[[3]string][][]application.PredVal, error) {
-	type ujob struct{ prog, concept, dir string }
-	var jobs []ujob
-	idxOf, refs := map[ujob]int{}, map[[3]string]int{}
+func (c *Classifier) runMinimalAlternatives(items []application.CandidateInput, statuses map[[2]string]vocab.VerdictStatus, candAbduct, toASP map[string]string, meta *metamodel) (map[[3]string][][]application.PredVal, error) {
+	type job struct{ id, aspID, prog, concept, dir string }
+	var jobs []job
 	for _, it := range items {
 		for _, k := range it.Check {
-			st := statuses[[2]string{it.ID, k}]
-			if st != vocab.VerdictOpen && st != vocab.VerdictPlausible && st != vocab.VerdictDeferred {
-				continue
-			}
-			for _, dir := range []string{dirProve, dirRefute} {
-				uj := ujob{candAbduct[it.ID], k, dir}
-				i, ok := idxOf[uj]
-				if !ok {
-					i, idxOf[uj] = len(jobs), len(jobs)
-					jobs = append(jobs, uj)
-				}
-				refs[[3]string{it.ID, k, dir}] = i
+			if st := statuses[[2]string{it.ID, k}]; st == vocab.VerdictOpen || st == vocab.VerdictPlausible || st == vocab.VerdictDeferred {
+				jobs = append(jobs, job{it.ID, toASP[it.ID], candAbduct[it.ID], k, dirProve}, job{it.ID, toASP[it.ID], candAbduct[it.ID], k, dirRefute})
 			}
 		}
 	}
-	if len(jobs) == 0 {
-		return nil, nil
-	}
 	res := make([][][]application.PredVal, len(jobs))
-	if err := runPool(len(jobs), 8, func(i int) error {
+	if err := runPool(len(jobs), workerBudget(), func(i int) error {
 		j := jobs[i]
-		models, err := c.backend.solveOptN(c.progs.runtimeModel+c.progs.abduction+j.prog+"custom_request.\nenumerate_all.\n"+fmt.Sprintf("request(c,%s,%s).\n", j.concept, j.dir), 16)
+		models, err := c.lib.solveOptN(c.progs.model+c.progs.abduction+j.prog+"custom_request.\nenumerate_all.\n"+fmt.Sprintf("request(%s,%s,%s).\n", j.aspID, j.concept, j.dir), 16)
 		if err == nil {
-			res[i] = extractWitnessSets(models, "c", j.concept, j.dir, meta)
+			res[i] = extractWitnessSets(models, j.aspID, j.concept, j.dir, meta)
 		}
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	out := make(map[[3]string][][]application.PredVal, len(refs))
-	for k, i := range refs {
-		out[k] = res[i]
+	out := make(map[[3]string][][]application.PredVal, len(jobs))
+	for i, j := range jobs {
+		out[[3]string{j.id, j.concept, j.dir}] = res[i]
 	}
 	return out, nil
 }

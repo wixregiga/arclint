@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -11,82 +13,115 @@ import (
 	"github.com/wixregiga/arclint/internal/application"
 )
 
-// WriteSchema writes the compact black-box schema (<2k tokens) in md or json.
+const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
+	"  - {id: lending/Loan, label: Active book loan, context: lending, check: [aggregate_root, entity, value_object], facts: {identity: [true, \"tracked by loan id\"], continuity: [true, \"persists across renewals\"]}, cues: {immutable: [false, \"due date updates\"]}}\n" +
+	"  - {id: lending/one-active-loan, context: lending, check: [invariant], facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true}}\n" +
+	"  - {id: lending/Loan#boundary, context: lending, check: [aggregate], facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true}}\n" +
+	"links:\n  - [lending/one-active-loan, governs_boundary, lending/Loan#boundary]\n  - [lending/one-active-loan, exclusivity_for, lending/Loan#boundary]\n  - [lending/Loan, root_candidate_of, lending/Loan#boundary]\n```\n\n" +
+	"## Define Example\n```yaml\nproject: {name: library, description: Community catalog and lending system.}\nitems:\n" +
+	"  - {id: catalog, concept: bounded_context, name: catalog, definition: Bibliographic titles and holdings., facts: {model_boundary: true, setting: true, consistent_terms: true}}\n" +
+	"  - {id: lending, concept: bounded_context, name: lending, definition: Member loans and fines., facts: {model_boundary: true, setting: true, consistent_terms: true}}\n" +
+	"  - {id: lending/Loan, concept: aggregate, context: lending, name: Loan, definition: Active checkout of one copy., identity: LoanID, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}\n" +
+	"  - {id: lending/LoanRepository, concept: repository, context: lending, owner: Loan, name: LoanRepository, facts: {root_access: true, collection: true, storage_hidden: true}}\n" +
+	"  - {id: lending/LoanFactory, concept: factory, context: lending, owner: Loan, name: LoanFactory, facts: {creation_encapsulated: true, valid_creation: true}}\n" +
+	"  - {id: lending/LoanItem, concept: entity, context: lending, owner: Loan, name: LoanItem, definition: Checked-out copy inside a loan., identity: CopyID, facts: {identity: true, continuity: true}}\n" +
+	"  - {id: lending/CallNumber, concept: value_object, context: lending, name: CallNumber, definition: Shelf locator code for holdings., facts: {value_equality: true, characteristic: true, immutable: true, identity: false}}\n" +
+	"  - {id: lending/non-empty-call-number, concept: invariant, context: lending, owner: CallNumber, name: non-empty-call-number, statement: Every CallNumber carries a non-blank classification code., facts: {expert_rule: true, observable: true}}\n" +
+	"  - {id: lending/one-active-loan, concept: invariant, context: lending, owner: Loan, name: one-active-loan, statement: One copy has at most one active loan., facts: {expert_rule: true, observable: true}}\n" +
+	"  - {id: lending/LoanReturned, concept: domain_event, context: lending, name: LoanReturned, definition: A borrowed copy was returned., raised_by: Loan, facts: {happened: true, expert_interest: true}}\n" +
+	"  - {id: lending/FineCalculator, concept: domain_service, context: lending, name: FineCalculator, definition: Computes overdue fines from policy., facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}}\n" +
+	"  - {id: lending/zero-fine-on-time, concept: assertion, context: lending, owner: FineCalculator, name: zero-fine-on-time, on: CalculateFine, statement: On-time returns incur zero fine., facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}\n" +
+	"  - {id: lending/OverduePolicy, concept: specification, context: lending, name: OverduePolicy, definition: Identifies active loans past due date., facts: {predicate: true, separate_criterion: true}}\n" +
+	"  - {id: lending/grace-period-days, concept: question, context: lending, name: grace-period-days, text: \"Does a three-day grace period apply before fines accrue?\"}\n" +
+	"relations:\n  - {from: catalog, to: lending, kind: conformist, description: Lending adopts catalog titles as published., facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}\n```\n\n" +
+	"## Required Fields (meta define)\n" +
+	"- `bounded_context`: `name`, `definition` | `aggregate`: `context`, `name`, `definition` (optional `identity`, `aliases`; `repository`/`factory` need own Supported items)\n" +
+	"- `repository`/`factory`: `context`, `owner` (aggregate), `name` | `entity`: `context`, `owner` (aggregate), `name`, `definition`\n" +
+	"- `value_object`/`domain_event`/`domain_service`/`specification`: `context`, `name`, `definition`\n" +
+	"- `invariant`: `context`, `owner`, `name` (kebab-case), `statement` | `assertion`: adds `on`\n" +
+	"- `question`: `context`, `name` (lowercase kebab-case), `text` (no classification required) | `relations[]`: `from`, `to`, `kind`, `facts`\n"
+
+// ValidateFormat checks output format before executing any command side effects.
+func (Codec) ValidateFormat(subcmd, format string) error {
+	if format == "" || format == "md" || format == "json" || (format == "yaml" && subcmd == "classify") {
+		return nil
+	}
+	allowed := "md, json"
+	if subcmd == "classify" {
+		allowed = "md, json, yaml"
+	}
+	return fmt.Errorf("unknown format %q for meta %s (%s)", format, subcmd, allowed)
+}
+
+// WriteSchema writes the executable black-box schema in md or json.
 func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error {
-	return render(w, doc, format, false, false, func(b *strings.Builder) {
-		b.WriteString("# ArcLint Meta Contract\n\nCommands: `meta schema [--format md|json]`, `meta classify [file|-] [--format md|json|yaml] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--format md|json]`, `meta define [file|-] [--dry-run|--apply] [--format md|json]`.\n\n")
-		b.WriteString("## Input (JSON/YAML)\n```yaml\nitems:\n  - id: Invoice\n    context: billing\n    check: [entity, value_object]\n    facts: {identity: [true, \"tracked by id\"], observable: [[true, \"A\"], [false, \"B\"]]}\n    cues: {continuity: [true, \"status changes\"]}\nlinks: [[rule_id, governs_boundary, agg_id]]\n```\nFacts: `bool`, `[bool, \"quote\"]`, `[[true, \"A\"], [false, \"B\"]]`, or `[[pred, \"yes\"|\"no\", \"quote\"]]`. Links: `[from, kind, to]` or `{from, kind, to}`.\n\n## Link Kinds\n")
-		for _, lk := range doc.LinkKinds {
-			fmt.Fprintf(b, "- `%s`: %s\n", lk.Kind, lk.Description)
+	return render(w, doc, format, false, func(b *strings.Builder) {
+		b.WriteString("# ArcLint Meta Contract\n\nCommands: `meta schema`, `meta classify [file|-] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply]` (`--format md|json`, plus `yaml` on classify).\n\n" + schemaExamples + "\n## Link Kinds (from canonical transfer rules)\n")
+		for _, k := range slices.Sorted(maps.Keys(doc.LinkKinds)) {
+			fmt.Fprintf(b, "- `%s`: %s\n", k, strings.Join(doc.LinkKinds[k], "; "))
 		}
-		var rec, prop, rel, excl []string
-		for _, c := range doc.Concepts {
+		groups := map[string][]string{}
+		for _, key := range doc.Concepts {
+			kind := application.ArclintKind(key)
 			switch {
-			case c.ArclintKind == "not_recorded":
-				excl = append(excl, "`"+c.Key+"`")
-			case strings.HasPrefix(c.ArclintKind, "aggregate."):
-				prop = append(prop, "`"+c.Key+"`->`"+c.ArclintKind+"`")
-			case strings.HasPrefix(c.ArclintKind, "relation."):
-				rel = append(rel, "`"+c.Key+"`")
+			case kind == "not_recorded":
+				groups["excl"] = append(groups["excl"], "`"+key+"`")
+			case strings.HasPrefix(kind, "aggregate."):
+				groups["prop"] = append(groups["prop"], "`"+key+"`->`"+kind+"`")
+			case strings.HasPrefix(kind, "relation."):
+				groups["rel"] = append(groups["rel"], "`"+key+"`")
 			default:
-				rec = append(rec, "`"+c.Key+"`")
+				groups["rec"] = append(groups["rec"], "`"+key+"`")
 			}
 		}
 		fmt.Fprintf(b, "\n## Concepts -> arclint_kind\n- Recordable: %s\n- Aggregate props: %s\n- Relations (`relation.<kind>`): %s\n- Not recorded: %s\n\n## Predicates (`[P]` problem_space, `[S]` solution_space)\n",
-			strings.Join(rec, ", "), strings.Join(prop, ", "), strings.Join(rel, ", "), strings.Join(excl, ", "))
-		for _, role := range []string{"domain_expert", "team", "developer"} {
-			var parts []string
-			for _, p := range doc.Predicates {
-				if p.Participant != role {
-					continue
-				}
-				sp := "P"
-				if p.Space == "solution_space" {
-					sp = "S"
-				}
-				parts = append(parts, fmt.Sprintf("`%s`[%s] %s", p.Key, sp, trimPrompt(p.Prompt)))
+			strings.Join(groups["rec"], ", "), strings.Join(groups["prop"], ", "), strings.Join(groups["rel"], ", "), strings.Join(groups["excl"], ", "))
+		byRole := map[string][]string{}
+		for _, p := range doc.Predicates {
+			sp := "P"
+			if p.Space == "solution_space" {
+				sp = "S"
 			}
-			fmt.Fprintf(b, "**%s:** %s\n\n", role, strings.Join(parts, "; "))
+			byRole[p.Participant] = append(byRole[p.Participant], fmt.Sprintf("`%s`[%s] %s", p.Key, sp, p.Prompt))
+		}
+		for _, role := range []string{"domain_expert", "team", "developer"} {
+			fmt.Fprintf(b, "**%s:** %s\n\n", role, strings.Join(byRole[role], "; "))
 		}
 	})
 }
 
-func trimPrompt(s string) string {
-	s = strings.TrimSuffix(strings.TrimSpace(s), "?")
-	for _, pfx := range []string{"Does this ", "Is this ", "Does the ", "Is the ", "Do ", "Are "} {
-		if strings.HasPrefix(s, pfx) {
-			return strings.TrimPrefix(s, pfx)
-		}
-	}
-	return s
-}
-
 // WriteReport writes a classification report in md, json, or yaml.
 func (Codec) WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error {
-	return render(w, rep, format, true, compactJSON, func(b *strings.Builder) { formatReportMD(b, rep) })
+	return render(w, rep, format, compactJSON, func(b *strings.Builder) { formatReportMD(b, rep) })
 }
 
 // WriteIntake writes an intake result in md or json.
 func (Codec) WriteIntake(w io.Writer, res application.IntakeResult, format string) error {
-	return render(w, res, format, false, false, func(b *strings.Builder) {
+	return render(w, res, format, false, func(b *strings.Builder) {
 		if !res.Found {
 			fmt.Fprintf(b, "No domain recording found at `%s`.\n", res.Source)
 			return
 		}
 		if res.Report != nil {
 			formatReportMD(b, *res.Report)
-			return
+		} else {
+			fmt.Fprintf(b, "# Domain Intake: `%s` (%d items, %d links, %d open questions)\n\n", res.Source, len(res.Batch.Items), len(res.Batch.Links), len(res.OpenQuestions))
+			for _, it := range res.Batch.Items {
+				fmt.Fprintf(b, "- `%s` (`%s`): %s\n", it.ID, it.Context, strings.Join(it.Check, ", "))
+			}
 		}
-		fmt.Fprintf(b, "# Domain Intake: `%s` (%d items, %d links)\n\n", res.Source, len(res.Batch.Items), len(res.Batch.Links))
-		for _, it := range res.Batch.Items {
-			fmt.Fprintf(b, "- `%s` (`%s`): %s\n", it.ID, it.Context, strings.Join(it.Check, ", "))
+		if len(res.OpenQuestions) > 0 {
+			b.WriteString("\n## Open Questions\n")
+			for _, q := range res.OpenQuestions {
+				fmt.Fprintf(b, "- `%s/%s`: %s\n", q.Context, q.Key, q.Text)
+			}
 		}
 	})
 }
 
 // WriteDefine writes a define dry-run or apply result in md or json.
 func (Codec) WriteDefine(w io.Writer, res application.DefineResult, format string) error {
-	return render(w, res, format, false, false, func(b *strings.Builder) {
+	return render(w, res, format, false, func(b *strings.Builder) {
 		mode := "Dry-Run"
 		if res.Applied {
 			mode = "Applied"
@@ -97,9 +132,7 @@ func (Codec) WriteDefine(w io.Writer, res application.DefineResult, format strin
 			if len(r.Missing) > 0 {
 				fmt.Fprintf(b, "  - Missing: %s\n", strings.Join(r.Missing, ", "))
 			}
-			for _, cf := range r.Conflicts {
-				fmt.Fprintf(b, "  - Conflict `%s`: yes=[%s] vs no=[%s]\n", cf.Predicate, strings.Join(cf.YesSources, "; "), strings.Join(cf.NoSources, "; "))
-			}
+			writeConflicts(b, "  - Conflict", r.Conflicts)
 			if len(r.NextQuestions) > 0 {
 				q := r.NextQuestions[0]
 				fmt.Fprintf(b, "  - Next: `%s` [%s/%s]: %s\n", q.Key, q.Participant, q.Space, q.Prompt)
@@ -109,9 +142,19 @@ func (Codec) WriteDefine(w io.Writer, res application.DefineResult, format strin
 			fmt.Fprintf(b, "- Error: %s\n", e)
 		}
 		for _, p := range res.Planned {
-			fmt.Fprintf(b, "- %s %s `%s`\n", p.Outcome, pickStr(string(p.Concept), p.Target), p.Name)
+			kind := string(p.Concept)
+			if kind == "" {
+				kind = p.Target
+			}
+			fmt.Fprintf(b, "- %s %s `%s`\n", p.Outcome, kind, p.Name)
 		}
 	})
+}
+
+func writeConflicts(b *strings.Builder, prefix string, list []application.ConflictQuote) {
+	for _, cf := range list {
+		fmt.Fprintf(b, "%s `%s`: yes=[%s] vs no=[%s]\n", prefix, cf.Predicate, strings.Join(cf.YesSources, "; "), strings.Join(cf.NoSources, "; "))
+	}
 }
 
 func formatReportMD(b *strings.Builder, rep application.ClassificationReport) {
@@ -121,10 +164,11 @@ func formatReportMD(b *strings.Builder, rep application.ClassificationReport) {
 		if it.Context != "" {
 			fmt.Fprintf(b, " (`%s`)", it.Context)
 		}
-		b.WriteByte('\n')
-		for _, cf := range it.Conflicts {
-			fmt.Fprintf(b, "- **Conflict** `%s`: yes=[%s] vs no=[%s]\n", cf.Predicate, strings.Join(cf.YesSources, "; "), strings.Join(cf.NoSources, "; "))
+		if it.Label != "" {
+			fmt.Fprintf(b, ": %s", it.Label)
 		}
+		b.WriteByte('\n')
+		writeConflicts(b, "- **Conflict**", it.Conflicts)
 		for _, d := range it.DerivedFacts {
 			fmt.Fprintf(b, "- **Derived:** `%s=%s` via `%s` from `%s`\n", d.Predicate, d.Value, d.RuleID, d.Source)
 		}
@@ -142,7 +186,7 @@ func formatReportMD(b *strings.Builder, rep application.ClassificationReport) {
 		}
 		if len(it.NextQuestions) > 0 {
 			b.WriteString("\n**Next questions:**\n")
-			for i, q := range it.NextQuestions[:min(3, len(it.NextQuestions))] {
+			for i, q := range it.NextQuestions {
 				fmt.Fprintf(b, "%d. `%s` [%s/%s] (score `%.3g`): %s\n", i+1, q.Key, q.Participant, q.Space, q.Score, q.Prompt)
 			}
 		}
@@ -162,9 +206,7 @@ func verdictDetails(v application.ConceptVerdict) string {
 	if v.Reason != "" {
 		parts = append(parts, v.Reason)
 	}
-	for _, r := range v.Reasons {
-		parts = append(parts, r.Predicate+": "+r.Message)
-	}
+	add("", v.Reasons)
 	add("conflict: ", v.Conflicts)
 	add("missing: ", v.Missing)
 	add("review: ", v.Review)
@@ -172,14 +214,20 @@ func verdictDetails(v application.ConceptVerdict) string {
 		p  string
 		xs []application.PredVal
 	}{{"prove: ", v.ToProve}, {"refute: ", v.ToRefute}} {
-		if len(pv.xs) == 0 {
-			continue
+		if len(pv.xs) > 0 {
+			s := make([]string, len(pv.xs))
+			for i, x := range pv.xs {
+				s[i] = fmt.Sprintf("`%s=%s`", x.Predicate, x.Value)
+			}
+			parts = append(parts, pv.p+strings.Join(s, ", "))
 		}
-		s := make([]string, len(pv.xs))
-		for i, x := range pv.xs {
-			s[i] = fmt.Sprintf("`%s=%s`", x.Predicate, x.Value)
+	}
+	if len(v.Why) > 0 {
+		w := make([]string, len(v.Why))
+		for i, e := range v.Why {
+			w[i] = fmt.Sprintf("%s=%s(%s)", e.Predicate, e.Value, e.Rule)
 		}
-		parts = append(parts, pv.p+strings.Join(s, ", "))
+		parts = append(parts, "why: "+strings.Join(w, ", "))
 	}
 	if len(parts) == 0 {
 		return "-"
@@ -187,7 +235,7 @@ func verdictDetails(v application.ConceptVerdict) string {
 	return strings.Join(parts, "; ")
 }
 
-func render(w io.Writer, v any, format string, allowYAML, compactJSON bool, md func(*strings.Builder)) error {
+func render(w io.Writer, v any, format string, compactJSON bool, md func(*strings.Builder)) error {
 	var out []byte
 	var err error
 	switch format {
@@ -199,9 +247,6 @@ func render(w io.Writer, v any, format string, allowYAML, compactJSON bool, md f
 		}
 		out = append(out, '\n')
 	case "yaml":
-		if !allowYAML {
-			return fmt.Errorf("unknown format %q (md, json)", format)
-		}
 		var generic any
 		if out, err = json.Marshal(v); err == nil {
 			_ = json.Unmarshal(out, &generic)

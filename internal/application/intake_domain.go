@@ -6,85 +6,94 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// IntakeResult holds extracted candidate skeletons and an optional report.
-type IntakeResult struct {
-	Source  string                `json:"source"`
-	Project string                `json:"project,omitempty"`
-	Found   bool                  `json:"found"`
-	Batch   ClassificationBatch   `json:"batch"`
-	Report  *ClassificationReport `json:"report,omitempty"`
-}
-
-// IntakeDomain reads UbiquitousLanguage (YAML or CML) via vocab.Repository and
-// emits candidate skeletons and structural links with unknown canonical answers.
-type IntakeDomain struct {
-	knowledge  vocab.Repository
-	classifier ConceptClassifier
-}
+type (
+	// IntakeQuestion summarizes one recorded open question in a bounded context.
+	IntakeQuestion struct {
+		Context string `json:"context"`
+		Key     string `json:"key"`
+		Text    string `json:"text"`
+	}
+	// IntakeResult holds extracted candidate skeletons, open questions, and an optional report.
+	IntakeResult struct {
+		Source        string                `json:"source"`
+		Project       string                `json:"project,omitempty"`
+		Found         bool                  `json:"found"`
+		Batch         ClassificationBatch   `json:"batch"`
+		OpenQuestions []IntakeQuestion      `json:"open_questions,omitempty"`
+		Report        *ClassificationReport `json:"report,omitempty"`
+	}
+	// IntakeDomain reads UbiquitousLanguage via vocab.Repository and emits candidate skeletons.
+	IntakeDomain struct {
+		knowledge  vocab.Repository
+		classifier ConceptClassifier
+	}
+)
 
 // NewIntakeDomain constructs IntakeDomain.
 func NewIntakeDomain(knowledge vocab.Repository, classifier ConceptClassifier) (IntakeDomain, error) {
 	if knowledge == nil || classifier == nil {
 		return IntakeDomain{}, fmt.Errorf("intake domain: missing repository or classifier")
 	}
-	return IntakeDomain{knowledge: knowledge, classifier: classifier}, nil
+	return IntakeDomain{knowledge, classifier}, nil
 }
 
 // Execute builds candidate skeletons from the recorded domain and optionally classifies them.
-func (uc IntakeDomain) Execute(classify bool) (IntakeResult, error) {
+func (uc IntakeDomain) Execute(classify, showAll bool) (IntakeResult, error) {
 	lang, found, err := uc.knowledge.RecordedLanguage()
 	if err != nil {
 		return IntakeResult{}, fmt.Errorf("intake domain: %w", err)
 	}
-	res := IntakeResult{Source: uc.knowledge.Recording().Path(), Project: lang.Project, Found: found, Batch: ClassificationBatch{Rank: true}}
+	res := IntakeResult{Source: uc.knowledge.Recording().Path(), Project: lang.Project, Found: found, Batch: ClassificationBatch{Rank: true, ShowAll: showAll, Compact: !showAll}}
 	if !found {
 		return res, nil
 	}
 	add := func(id, label, ctx string, check ...string) {
 		res.Batch.Items = append(res.Batch.Items, CandidateInput{ID: id, Label: label, Context: ctx, Check: check})
 	}
-	for _, ctx := range lang.Contexts {
-		add(ctx.Name, ctx.Definition, ctx.Name, "bounded_context", "context")
-		for _, a := range ctx.Aggregates {
-			bID, rID := ctx.Name+"/"+a.Name+"#boundary", ctx.Name+"/"+a.Name
-			add(bID, a.Name+" boundary", ctx.Name, "aggregate")
-			add(rID, a.Definition, ctx.Name, "aggregate_root", "entity", "value_object")
-			res.Batch.Links = append(res.Batch.Links, CandidateLink{From: rID, Kind: "root_candidate_of", To: bID})
-			if a.Repository != "" {
-				add(ctx.Name+"/"+a.Repository, a.Repository, ctx.Name, "repository")
-			}
-			if a.Factory != "" {
-				add(ctx.Name+"/"+a.Factory, a.Factory, ctx.Name, "factory")
+	for _, c := range lang.Contexts {
+		p := c.Name + "/"
+		add(c.Name, c.Definition, c.Name, "bounded_context", "context")
+		for _, a := range c.Aggregates {
+			bID, rID := p+a.Name+"#boundary", p+a.Name
+			add(bID, a.Name+" boundary", c.Name, "aggregate")
+			add(rID, a.Definition, c.Name, "aggregate_root", "entity", "value_object")
+			res.Batch.Links = append(res.Batch.Links, CandidateLink{rID, "root_candidate_of", bID})
+			for _, prop := range [][2]string{{a.Repository, conceptRepository}, {a.Factory, conceptFactory}} {
+				if prop[0] != "" {
+					add(p+prop[0], prop[0], c.Name, prop[1])
+				}
 			}
 			for _, e := range a.Entities {
-				add(ctx.Name+"/"+a.Name+"/"+e.Name, e.Definition, ctx.Name, "entity", "value_object")
+				add(rID+"/"+e.Name, e.Definition, c.Name, "entity", "value_object")
 			}
 			for _, inv := range a.Invariants {
-				invID := ctx.Name + "/" + a.Name + "/inv/" + inv.Key
-				add(invID, inv.Statement, ctx.Name, "invariant", "business_rule", "assertion")
-				res.Batch.Links = append(res.Batch.Links, CandidateLink{From: invID, Kind: "governs_boundary", To: bID})
+				add(rID+"/inv/"+inv.Key, inv.Statement, c.Name, "invariant", "business_rule", "assertion")
+				res.Batch.Links = append(res.Batch.Links, CandidateLink{rID + "/inv/" + inv.Key, "governs_boundary", bID})
 			}
 			for _, as := range a.Assertions {
-				add(ctx.Name+"/"+a.Name+"/assert/"+as.Key, as.Statement, ctx.Name, "assertion", "invariant")
+				add(rID+"/assert/"+as.Key, as.Statement, c.Name, "assertion", "invariant")
 			}
 		}
-		for _, v := range ctx.ValueObjects {
-			add(ctx.Name+"/"+v.Name, v.Definition, ctx.Name, "value_object", "entity")
+		for _, v := range c.ValueObjects {
+			add(p+v.Name, v.Definition, c.Name, "value_object", "entity")
 			for _, inv := range v.Invariants {
-				add(ctx.Name+"/"+v.Name+"/inv/"+inv.Key, inv.Statement, ctx.Name, "invariant", "business_rule")
+				add(p+v.Name+"/inv/"+inv.Key, inv.Statement, c.Name, "invariant", "business_rule")
 			}
 		}
-		for _, ev := range ctx.Events {
-			add(ctx.Name+"/"+ev.Name, ev.Definition, ctx.Name, "domain_event")
+		for _, ev := range c.Events {
+			add(p+ev.Name, ev.Definition, c.Name, "domain_event")
 		}
-		for _, s := range ctx.Services {
-			add(ctx.Name+"/"+s.Name, s.Definition, ctx.Name, "domain_service", "application_service")
+		for _, s := range c.Services {
+			add(p+s.Name, s.Definition, c.Name, "domain_service", "application_service")
 			for _, as := range s.Assertions {
-				add(ctx.Name+"/"+s.Name+"/assert/"+as.Key, as.Statement, ctx.Name, "assertion")
+				add(p+s.Name+"/assert/"+as.Key, as.Statement, c.Name, "assertion")
 			}
 		}
-		for _, sp := range ctx.Specifications {
-			add(ctx.Name+"/"+sp.Name, sp.Definition, ctx.Name, "specification", "invariant")
+		for _, sp := range c.Specifications {
+			add(p+sp.Name, sp.Definition, c.Name, "specification", "invariant")
+		}
+		for _, q := range c.Questions {
+			res.OpenQuestions = append(res.OpenQuestions, IntakeQuestion{c.Name, q.Key, q.Text})
 		}
 	}
 	for _, r := range lang.Relations {

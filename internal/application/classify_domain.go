@@ -7,187 +7,165 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// ConceptClassifier evaluates candidate evidence against the canonical meta-model.
-type ConceptClassifier interface {
-	Schema() (SchemaDocument, error)
-	Classify(batch ClassificationBatch) (ClassificationReport, error)
-	NewSession() (ClassificationSession, error)
-}
-
-// ClassificationSession reuses warm solver state across streamed batches.
-type ClassificationSession interface {
-	Classify(batch ClassificationBatch) (ClassificationReport, error)
-	Close() error
-}
-
-// Evidence records one predicate observation or cue for a candidate.
-type Evidence struct {
-	Predicate string `json:"predicate"`
-	Value     bool   `json:"value"`
-	RuleID    string `json:"rule_id,omitempty"`
-	Source    string `json:"source,omitempty"`
-}
-
-// CandidateInput holds one candidate's identity, focus, facts, and cues.
-type CandidateInput struct {
-	ID      string     `json:"id"`
-	Label   string     `json:"label,omitempty"`
-	Context string     `json:"context,omitempty"`
-	Check   []string   `json:"check,omitempty"`
-	Facts   []Evidence `json:"facts,omitempty"`
-	Cues    []Evidence `json:"cues,omitempty"`
-}
-
-// CandidateLink connects two candidates across a typed structural relation.
-type CandidateLink struct {
-	From string `json:"from"`
-	Kind string `json:"kind"`
-	To   string `json:"to"`
-}
-
-// ClassificationBatch bundles candidates, links, and reporting flags.
-type ClassificationBatch struct {
-	Items   []CandidateInput `json:"items"`
-	Links   []CandidateLink  `json:"links,omitempty"`
-	Rank    bool             `json:"-"`
-	ShowAll bool             `json:"-"`
-}
-
-// PredVal pairs one predicate name with its yes/no value.
-type PredVal struct {
-	Predicate string `json:"predicate"`
-	Value     string `json:"value"`
-}
-
-// ConflictQuote surfaces both supporting and refuting sources on a conflict.
-type ConflictQuote struct {
-	Predicate  string   `json:"predicate"`
-	YesSources []string `json:"yes_sources,omitempty"`
-	NoSources  []string `json:"no_sources,omitempty"`
-}
-
-// ContraryReason explains why a concept was contradicted.
-type ContraryReason struct {
-	Predicate string `json:"predicate"`
-	Message   string `json:"message"`
-}
-
-// TraceEdge records one provenance step for a concept verdict.
-type TraceEdge struct {
-	Candidate string     `json:"candidate"`
-	Predicate string     `json:"predicate"`
-	Value     string     `json:"value"`
-	Rule      string     `json:"rule"`
-	Source    string     `json:"source,omitempty"`
-	From      *[3]string `json:"from,omitempty"`
-}
-
-// DerivedFact records an inferred predicate derived by a bridge or implication rule.
-type DerivedFact struct {
-	Predicate string `json:"predicate"`
-	Value     string `json:"value"`
-	RuleID    string `json:"rule_id"`
-	Source    string `json:"source"`
-}
-
-// RankedQuestion is one next-best clarifying question ordered by solver policy.
-type RankedQuestion struct {
-	Key         string              `json:"key"`
-	Participant string              `json:"participant"`
-	Space       string              `json:"space"`
-	Cost        int                 `json:"cost"`
-	Score       float64             `json:"score"`
-	Prompt      string              `json:"prompt"`
-	IfYes       map[string][]string `json:"if_yes"`
-	IfNo        map[string][]string `json:"if_no"`
-}
-
-// ConceptVerdict holds the verdict, action, backfills, and trace for one concept.
-type ConceptVerdict struct {
-	Concept            string              `json:"concept"`
-	Status             vocab.VerdictStatus `json:"status"`
-	Action             string              `json:"action"`
-	ArclintKind        string              `json:"arclint_kind"`
-	Reason             string              `json:"reason,omitempty"`
-	Reasons            []ContraryReason    `json:"reasons,omitempty"`
-	Conflicts          []string            `json:"conflicts,omitempty"`
-	Missing            []string            `json:"missing,omitempty"`
-	ToProve            []PredVal           `json:"to_prove,omitempty"`
-	ToRefute           []PredVal           `json:"to_refute,omitempty"`
-	ProveAlternatives  [][]PredVal         `json:"prove_alternatives,omitempty"`
-	RefuteAlternatives [][]PredVal         `json:"refute_alternatives,omitempty"`
-	Review             []string            `json:"review,omitempty"`
-	Why                []TraceEdge         `json:"why,omitempty"`
-	Realizes           []string            `json:"realizes,omitempty"`
-	Specializes        []string            `json:"specializes,omitempty"`
-}
-
-// ItemReport aggregates verdicts, diagnostics, and ranked questions for one candidate.
-type ItemReport struct {
-	ID            string                    `json:"id"`
-	Context       string                    `json:"context,omitempty"`
-	Check         []string                  `json:"check,omitempty"`
-	Verdicts      []ConceptVerdict          `json:"verdicts"`
-	AllVerdicts   map[string]ConceptVerdict `json:"-"`
-	Conflicts     []ConflictQuote           `json:"conflicts,omitempty"`
-	DerivedFacts  []DerivedFact             `json:"derived_facts,omitempty"`
-	ActiveCues    []Evidence                `json:"active_cues,omitempty"`
-	RetractedCues []Evidence                `json:"retracted_cues,omitempty"`
-	Splits        [][2]string               `json:"splits,omitempty"`
-	LinkWarnings  []string                  `json:"link_warnings,omitempty"`
-	NextQuestions []RankedQuestion          `json:"next_questions,omitempty"`
-}
-
-// ClassificationReport holds all item reports for a batch.
-type ClassificationReport struct {
-	Items []ItemReport `json:"items"`
-}
-
-// SchemaConcept describes one concept in the published black-box contract.
-type SchemaConcept struct {
-	Key         string `json:"key"`
-	Title       string `json:"title"`
-	ArclintKind string `json:"arclint_kind"`
-}
-
-// SchemaLinkKind describes one cross-candidate link kind and its preconditions.
-type SchemaLinkKind struct {
-	Kind        string `json:"kind"`
-	Description string `json:"description"`
-}
-
-// SchemaPredicate describes one canonical yes/no predicate.
-type SchemaPredicate struct {
-	Key         string `json:"key"`
-	Prompt      string `json:"prompt"`
-	Participant string `json:"participant"`
-	Space       string `json:"space"`
-	Cost        int    `json:"cost"`
-}
-
-// SchemaDocument describes the black-box classification contract.
-type SchemaDocument struct {
-	Concepts   []SchemaConcept   `json:"concepts"`
-	LinkKinds  []SchemaLinkKind  `json:"link_kinds"`
-	Predicates []SchemaPredicate `json:"predicates"`
-}
-
 const (
 	conceptRepository = "repository"
 	conceptFactory    = "factory"
 )
 
+type (
+	// ConceptClassifier evaluates candidate evidence against the canonical meta-model.
+	ConceptClassifier interface {
+		Schema() (SchemaDocument, error)
+		Classify(batch ClassificationBatch) (ClassificationReport, error)
+		NewSession() (ClassificationSession, error)
+	}
+	// ClassificationSession reuses warm solver state across streamed batches.
+	ClassificationSession interface {
+		Classify(batch ClassificationBatch) (ClassificationReport, error)
+		Close() error
+	}
+	// Evidence records one predicate observation or cue for a candidate.
+	Evidence struct {
+		Predicate string `json:"predicate"`
+		Value     bool   `json:"value"`
+		RuleID    string `json:"rule_id,omitempty"`
+		Source    string `json:"source,omitempty"`
+	}
+	// CandidateInput holds one candidate's identity, focus, facts, and cues.
+	CandidateInput struct {
+		ID      string     `json:"id"`
+		Label   string     `json:"label,omitempty"`
+		Context string     `json:"context,omitempty"`
+		Check   []string   `json:"check,omitempty"`
+		Facts   []Evidence `json:"facts,omitempty"`
+		Cues    []Evidence `json:"cues,omitempty"`
+	}
+	// CandidateLink connects two candidates across a typed structural relation.
+	CandidateLink struct {
+		From string `json:"from"`
+		Kind string `json:"kind"`
+		To   string `json:"to"`
+	}
+	// ClassificationBatch bundles candidates, links, and reporting flags.
+	ClassificationBatch struct {
+		Items                  []CandidateInput `json:"items"`
+		Links                  []CandidateLink  `json:"links,omitempty"`
+		Rank, ShowAll, Compact bool             `json:"-"`
+	}
+	// PredVal pairs one predicate name with its yes/no value.
+	PredVal struct {
+		Predicate string `json:"predicate"`
+		Value     string `json:"value"`
+	}
+	// ConflictQuote surfaces both supporting and refuting sources on a conflict.
+	ConflictQuote struct {
+		Predicate  string   `json:"predicate"`
+		YesSources []string `json:"yes_sources,omitempty"`
+		NoSources  []string `json:"no_sources,omitempty"`
+	}
+	// TraceEdge records one provenance step for a concept verdict.
+	TraceEdge struct {
+		Candidate string     `json:"candidate"`
+		Predicate string     `json:"predicate"`
+		Value     string     `json:"value"`
+		Rule      string     `json:"rule"`
+		Source    string     `json:"source,omitempty"`
+		From      *[3]string `json:"from,omitempty"`
+	}
+	// DerivedFact records an inferred predicate derived by a bridge or implication rule.
+	DerivedFact struct {
+		Predicate string `json:"predicate"`
+		Value     string `json:"value"`
+		RuleID    string `json:"rule_id"`
+		Source    string `json:"source"`
+	}
+	// RankedQuestion is one next-best clarifying question ordered by solver policy.
+	RankedQuestion struct {
+		Key         string              `json:"key"`
+		Participant string              `json:"participant"`
+		Space       string              `json:"space"`
+		Cost        int                 `json:"cost"`
+		Score       float64             `json:"score"`
+		Prompt      string              `json:"prompt"`
+		IfYes       map[string][]string `json:"if_yes"`
+		IfNo        map[string][]string `json:"if_no"`
+	}
+	// ConceptVerdict holds the verdict, action, backfills, and trace for one concept.
+	ConceptVerdict struct {
+		Concept            string              `json:"concept"`
+		Status             vocab.VerdictStatus `json:"status"`
+		Action             string              `json:"action"`
+		ArclintKind        string              `json:"arclint_kind"`
+		Reason             string              `json:"reason,omitempty"`
+		Reasons            []string            `json:"reasons,omitempty"`
+		Conflicts          []string            `json:"conflicts,omitempty"`
+		Missing            []string            `json:"missing,omitempty"`
+		ToProve            []PredVal           `json:"to_prove,omitempty"`
+		ToRefute           []PredVal           `json:"to_refute,omitempty"`
+		ProveAlternatives  [][]PredVal         `json:"prove_alternatives,omitempty"`
+		RefuteAlternatives [][]PredVal         `json:"refute_alternatives,omitempty"`
+		Review             []string            `json:"review,omitempty"`
+		Why                []TraceEdge         `json:"why,omitempty"`
+		Realizes           []string            `json:"realizes,omitempty"`
+		Specializes        []string            `json:"specializes,omitempty"`
+	}
+	// ItemReport aggregates verdicts, diagnostics, and ranked questions for one candidate.
+	ItemReport struct {
+		ID            string           `json:"id"`
+		Label         string           `json:"label,omitempty"`
+		Context       string           `json:"context,omitempty"`
+		Verdicts      []ConceptVerdict `json:"verdicts"`
+		Conflicts     []ConflictQuote  `json:"conflicts,omitempty"`
+		DerivedFacts  []DerivedFact    `json:"derived_facts,omitempty"`
+		ActiveCues    []Evidence       `json:"active_cues,omitempty"`
+		RetractedCues []Evidence       `json:"retracted_cues,omitempty"`
+		Splits        [][2]string      `json:"splits,omitempty"`
+		LinkWarnings  []string         `json:"link_warnings,omitempty"`
+		NextQuestions []RankedQuestion `json:"next_questions,omitempty"`
+	}
+	// ClassificationReport holds all item reports for a batch.
+	ClassificationReport struct {
+		Items []ItemReport `json:"items"`
+	}
+	// SchemaPredicate describes one canonical yes/no predicate.
+	SchemaPredicate struct {
+		Key         string `json:"key"`
+		Prompt      string `json:"prompt"`
+		Participant string `json:"participant"`
+		Space       string `json:"space"`
+		Cost        int    `json:"cost"`
+	}
+	// SchemaDocument describes the black-box classification contract.
+	SchemaDocument struct {
+		Concepts   []string            `json:"concepts"`
+		LinkKinds  map[string][]string `json:"link_kinds"`
+		Predicates []SchemaPredicate   `json:"predicates"`
+	}
+	// ClassifyDomain coordinates black-box classification over ConceptClassifier.
+	ClassifyDomain struct{ classifier ConceptClassifier }
+)
+
+// Verdict returns the ConceptVerdict for concept key if present.
+func (r ItemReport) Verdict(concept string) (ConceptVerdict, bool) {
+	for _, v := range r.Verdicts {
+		if v.Concept == concept {
+			return v, true
+		}
+	}
+	return ConceptVerdict{}, false
+}
+
 // ArclintKind maps a meta-model concept key to where it records in a domain file.
 func ArclintKind(conceptKey string) string {
-	key := strings.TrimSpace(conceptKey)
-	if c, ok := vocab.RecordableConcept(key); ok {
+	k := strings.TrimSpace(conceptKey)
+	if c, ok := vocab.RecordableConcept(k); ok {
 		return string(c)
 	}
-	if key == conceptRepository || key == conceptFactory {
-		return "aggregate." + key
+	if k == conceptRepository || k == conceptFactory {
+		return "aggregate." + k
 	}
-	if _, err := vocab.ParseRelationKind(key); err == nil {
-		return "relation." + key
+	if _, err := vocab.ParseRelationKind(k); err == nil {
+		return "relation." + k
 	}
 	return "not_recorded"
 }
@@ -211,15 +189,12 @@ func VerdictAction(conceptKey string, status vocab.VerdictStatus) string {
 	}
 }
 
-// ClassifyDomain coordinates black-box classification over ConceptClassifier.
-type ClassifyDomain struct{ classifier ConceptClassifier }
-
 // NewClassifyDomain constructs ClassifyDomain.
-func NewClassifyDomain(classifier ConceptClassifier) (ClassifyDomain, error) {
-	if classifier == nil {
+func NewClassifyDomain(c ConceptClassifier) (ClassifyDomain, error) {
+	if c == nil {
 		return ClassifyDomain{}, fmt.Errorf("classify domain: missing concept classifier")
 	}
-	return ClassifyDomain{classifier: classifier}, nil
+	return ClassifyDomain{c}, nil
 }
 
 // Schema returns the black-box classification schema document.
@@ -242,17 +217,17 @@ func (uc ClassifyDomain) Execute(batch ClassificationBatch) (ClassificationRepor
 
 // ExecuteStream classifies a sequence of batches over one warm session.
 func (uc ClassifyDomain) ExecuteStream(next func() (ClassificationBatch, bool, error), emit func(ClassificationReport) error) error {
-	session, err := uc.classifier.NewSession()
+	s, err := uc.classifier.NewSession()
 	if err != nil {
 		return fmt.Errorf("classify domain session: %w", err)
 	}
-	defer func() { _ = session.Close() }()
+	defer func() { _ = s.Close() }()
 	for {
 		batch, ok, err := next()
 		if err != nil || !ok {
 			return err
 		}
-		rep, err := session.Classify(batch)
+		rep, err := s.Classify(batch)
 		if err != nil {
 			return fmt.Errorf("classify domain stream: %w", err)
 		}

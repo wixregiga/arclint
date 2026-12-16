@@ -36,18 +36,23 @@ func ParseVerdictStatus(raw string) (VerdictStatus, error) {
 	}
 }
 
-// RecordableConcept maps a meta-model concept key to the domain Concept it
-// authorizes recording, refusing non-domain concepts and unresolved rules.
-func RecordableConcept(conceptKey string) (Concept, bool) {
-	c, err := ParseConcept(strings.TrimSpace(conceptKey))
-	if err != nil || c == ConceptBusinessRule || c == ConceptQuestion {
-		return "", false
+// RecordableConcept maps a concept key to its direct domain Concept.
+func RecordableConcept(key string) (Concept, bool) {
+	if c, err := ParseConcept(strings.TrimSpace(key)); err == nil && c != ConceptBusinessRule && c != ConceptQuestion {
+		return c, true
 	}
-	return c, true
+	return "", false
 }
 
-// Classification pairs a meta-model concept key with its verdict status to
-// decide whether recording that concept in the domain file is authorized.
+// IsRecordableKey reports whether key names a recordable concept, repository/factory, or relation.
+func IsRecordableKey(key string) bool {
+	k := strings.TrimSpace(key)
+	_, ok := RecordableConcept(k)
+	_, relErr := ParseRelationKind(k)
+	return ok || k == propRepository || k == propFactory || relErr == nil
+}
+
+// Classification pairs a concept key with its verdict status to gate recording.
 type Classification struct {
 	conceptKey string
 	status     VerdictStatus
@@ -63,7 +68,7 @@ func NewClassification(conceptKey string, status VerdictStatus) (Classification,
 	if err != nil {
 		return Classification{}, err
 	}
-	return Classification{conceptKey: key, status: parsed}, nil
+	return Classification{key, parsed}, nil
 }
 
 // ConceptKey returns the meta-model concept key.
@@ -77,8 +82,19 @@ func (c Classification) CanRecord() error {
 	if c.status != VerdictSupported {
 		return fmt.Errorf("%w: concept %q has status %s (requires %s)", ErrClassificationRefused, c.conceptKey, c.status, VerdictSupported)
 	}
-	if _, ok := RecordableConcept(c.conceptKey); !ok {
+	if !IsRecordableKey(c.conceptKey) {
 		return fmt.Errorf("%w: concept %q is not a recordable domain concept", ErrClassificationRefused, c.conceptKey)
+	}
+	return nil
+}
+
+// CanCreateAggregate enforces that creating a new aggregate requires Supported aggregate evidence.
+func (c Classification) CanCreateAggregate() error {
+	if err := c.CanRecord(); err != nil {
+		return err
+	}
+	if c.conceptKey != string(ConceptAggregate) {
+		return fmt.Errorf("%w: %q cannot create a new aggregate without Supported aggregate evidence", ErrClassificationRefused, c.conceptKey)
 	}
 	return nil
 }

@@ -330,7 +330,7 @@ func run(args []string) int {
 	if err != nil {
 		return configError(err)
 	}
-	defineClassified, err := application.NewDefineClassifiedDomain(knowledge, root, classifier, repository)
+	defineClassified, err := application.NewDefineClassifiedDomain(knowledge, root, classifier, repository, extensions)
 	if err != nil {
 		return configError(err)
 	}
@@ -741,11 +741,11 @@ func firstPositional(args []string) string {
 		switch {
 		case skipNext:
 			skipNext = false
-		case a == "--format":
+		case a == flagFormat:
 			skipNext = true
-		case strings.HasPrefix(a, "--format="),
-			a == "--no-color",
-			strings.HasPrefix(a, "--no-color="):
+		case strings.HasPrefix(a, flagFormat+"="),
+			a == flagNoColor,
+			strings.HasPrefix(a, flagNoColor+"="):
 		case strings.HasPrefix(a, "-"):
 		default:
 			return a
@@ -823,7 +823,7 @@ func repositoryPath(args []string) string {
 	case len(args) > 2 && args[0] == "map" && args[1] == "serve":
 		return positionalAmong(args[2:], "--addr")
 	case len(args) > 2 && args[0] == metaCommandName && args[1] == "intake":
-		return positionalAmong(args[2:], "--format")
+		return positionalAmong(args[2:], flagFormat)
 	}
 	return "."
 }

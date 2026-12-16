@@ -17,10 +17,8 @@ import (
 )
 
 const (
-	solveModeYield, showTypeShown uint32 = 2, 2
-	solveSAT, solveUNSAT          uint32 = 1, 2
-	solveInterrupted              uint32 = 8
-	truthTrue, truthFalse         int32  = 1, 2
+	solveModeYield, showTypeShown, solveSAT, solveUNSAT, solveInterrupted uint32 = 2, 2, 1, 2, 8
+	truthTrue, truthFalse                                                 int32  = 1, 2
 )
 
 type clingoPart struct {
@@ -46,9 +44,9 @@ type clingoLib struct {
 	modelOptimalityProven                                        func(uintptr, *uint8) uint8
 	symbolToStringSize                                           func(uint64, *uintptr) uint8
 	symbolToString                                               func(uint64, *byte, uintptr) uint8
-	symbolicAtomsFind                                            func(uintptr, uint64, *uintptr) uint8
-	symbolicAtomsIsValid, symbolicAtomsIsExt                     func(uintptr, uintptr, *uint8) uint8
-	symbolicAtomsLiteral                                         func(uintptr, uintptr, *int32) uint8
+	symbolicAtomsFind                                            func(uintptr, uint64, *uint64) uint8
+	symbolicAtomsIsValid, symbolicAtomsIsExt                     func(uintptr, uint64, *uint8) uint8
+	symbolicAtomsLiteral                                         func(uintptr, uint64, *int32) uint8
 	parseTerm                                                    func(string, uintptr, uintptr, uint32, *uint64) uint8
 	controlAssignExternal                                        func(uintptr, int32, int32) uint8
 	errorMessage                                                 func() string
@@ -66,52 +64,48 @@ func loadNativeLib() (*clingoLib, error) {
 }
 
 func openClingoLib() (*clingoLib, error) {
-	lastErr := errors.New("libclingo.so.4 not found")
-	for _, path := range discoverLibCandidates() {
-		h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		lib, err := bindClingoSymbols(h)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		var major, minor, rev int32
-		lib.version(&major, &minor, &rev)
-		if major == 5 {
-			return lib, nil
-		}
-		lastErr = fmt.Errorf("unsupported libclingo %d.%d.%d", major, minor, rev)
-	}
-	return nil, fmt.Errorf("load libclingo: %w", lastErr)
-}
-
-func discoverLibCandidates() []string {
-	var out []string
+	lastErr := errors.New("libclingo.so.4 (5.8.3) not found; install clingo 5.8.3 or set ARCLINT_CLINGO_LIB")
+	var paths []string
 	seen := map[string]bool{}
 	add := func(p string) {
 		if p = strings.TrimSpace(p); p != "" && !seen[p] {
-			seen[p], out = true, append(out, p)
+			seen[p], paths = true, append(paths, p)
 		}
 	}
 	add(os.Getenv("ARCLINT_CLINGO_LIB"))
 	add("libclingo.so.4")
 	if bin, err := exec.LookPath("clingo"); err == nil {
 		add(filepath.Join(filepath.Dir(bin), "..", "lib", "libclingo.so.4"))
-		if realBin, err := filepath.EvalSymlinks(bin); err == nil {
-			add(filepath.Join(filepath.Dir(realBin), "..", "lib", "libclingo.so.4"))
+		if rb, err := filepath.EvalSymlinks(bin); err == nil {
+			add(filepath.Join(filepath.Dir(rb), "..", "lib", "libclingo.so.4"))
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		matches, _ := filepath.Glob(filepath.Join(home, ".local", "share", "mise", "installs", "conda-clingo", "*", "lib", "libclingo.so.4"))
-		sort.Sort(sort.Reverse(sort.StringSlice(matches)))
-		for _, m := range matches {
+		ms, _ := filepath.Glob(filepath.Join(home, ".local/share/mise/installs/conda-clingo/*/lib/libclingo.so.4"))
+		sort.Sort(sort.Reverse(sort.StringSlice(ms)))
+		for _, m := range ms {
 			add(m)
 		}
 	}
-	return out
+	for _, path := range paths {
+		h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		lib, err := bindClingoSymbols(h)
+		if err == nil {
+			var maj, minor, rev int32
+			lib.version(&maj, &minor, &rev)
+			if maj == 5 && minor == 8 && rev == 3 {
+				return lib, nil
+			}
+			err = fmt.Errorf("unsupported libclingo %d.%d.%d at %s (requires 5.8.3)", maj, minor, rev, path)
+		}
+		_ = purego.Dlclose(h)
+		lastErr = err
+	}
+	return nil, fmt.Errorf("load native libclingo 5.8.3: %w", lastErr)
 }
 
 func bindClingoSymbols(h uintptr) (*clingoLib, error) {
@@ -164,9 +158,23 @@ func (l *clingoLib) lastErr(op string) error {
 	return fmt.Errorf("clingo %s: unknown error", op)
 }
 
-func (l *clingoLib) newGroundedControl(program string) (uintptr, error) {
+func (l *clingoLib) newGroundedControl(program string, args ...string) (uintptr, error) {
 	var ctrl uintptr
-	if l.controlNew(nil, 0, 0, 0, 0, &ctrl) == 0 {
+	var argv **byte
+	var bufs [][]byte
+	var ptrs []*byte
+	if len(args) > 0 {
+		bufs, ptrs = make([][]byte, len(args)), make([]*byte, len(args))
+		for i, a := range args {
+			bufs[i] = append([]byte(a), 0)
+			ptrs[i] = &bufs[i][0]
+		}
+		argv = &ptrs[0]
+	}
+	okNew := l.controlNew(argv, uintptr(len(args)), 0, 0, 0, &ctrl) != 0
+	runtime.KeepAlive(bufs)
+	runtime.KeepAlive(ptrs)
+	if !okNew {
 		return 0, l.lastErr("control_new")
 	}
 	base := []byte("base\x00")
@@ -201,20 +209,27 @@ func (l *clingoLib) setConfig(ctrl uintptr, pairs ...[2]string) error {
 	return nil
 }
 
-func (l *clingoLib) readModelAtoms(model uintptr) ([]string, error) {
+func (l *clingoLib) readModelSymbols(model uintptr, buf *[]uint64) error {
 	var n uintptr
 	if l.modelSymbolsSize(model, showTypeShown, &n) == 0 {
-		return nil, l.lastErr("model_symbols_size")
+		return l.lastErr("model_symbols_size")
 	}
 	if n == 0 {
-		return nil, nil
+		*buf = (*buf)[:0]
+		return nil
 	}
-	syms := make([]uint64, n)
-	if l.modelSymbols(model, showTypeShown, &syms[0], n) == 0 {
-		return nil, l.lastErr("model_symbols")
+	if uintptr(cap(*buf)) < n {
+		*buf = make([]uint64, n)
 	}
-	atoms := make([]string, 0, n)
-	var buf []byte
+	*buf = (*buf)[:n]
+	if l.modelSymbols(model, showTypeShown, &(*buf)[0], n) == 0 {
+		return l.lastErr("model_symbols")
+	}
+	return nil
+}
+
+func (l *clingoLib) symbolsToStrings(syms []uint64) ([]string, error) {
+	atoms, buf := make([]string, 0, len(syms)), []byte(nil)
 	for _, sym := range syms {
 		var sz uintptr
 		if l.symbolToStringSize(sym, &sz) == 0 {
@@ -226,7 +241,6 @@ func (l *clingoLib) readModelAtoms(model uintptr) ([]string, error) {
 		if uintptr(cap(buf)) < sz {
 			buf = make([]byte, sz)
 		}
-		buf = buf[:sz]
 		if l.symbolToString(sym, &buf[0], sz) == 0 {
 			return nil, l.lastErr("symbol_str")
 		}

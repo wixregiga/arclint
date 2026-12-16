@@ -1,10 +1,12 @@
 package application_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/application"
+	"github.com/wixregiga/arclint/internal/domain/conformance"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
@@ -20,11 +22,11 @@ func (s stubClassifier) Schema() (application.SchemaDocument, error) {
 func (s stubClassifier) Classify(batch application.ClassificationBatch) (application.ClassificationReport, error) {
 	out := make([]application.ItemReport, len(batch.Items))
 	for i, it := range batch.Items {
-		all := map[string]application.ConceptVerdict{}
+		var vs []application.ConceptVerdict
 		for k, st := range s.verdicts[it.ID] {
-			all[k] = application.ConceptVerdict{Concept: k, Status: st}
+			vs = append(vs, application.ConceptVerdict{Concept: k, Status: st})
 		}
-		out[i] = application.ItemReport{ID: it.ID, AllVerdicts: all}
+		out[i] = application.ItemReport{ID: it.ID, Verdicts: vs}
 	}
 	return application.ClassificationReport{Items: out}, nil
 }
@@ -37,13 +39,37 @@ type stubSession struct{ stubClassifier }
 
 func (stubSession) Close() error { return nil }
 
-type stubRulesRepo struct{ rules []rule.Rule }
-
-func (s stubRulesRepo) ConfiguredRules() (rule.Configured, error) {
-	return rule.Configured{Rules: s.rules}, nil
+type stubRulesRepo struct {
+	rules []rule.Rule
+	zones []rule.Zone
+	err   error
 }
 
-func TestIntakeDomainPreservesUnknownCanonicalAnswers(t *testing.T) {
+func (s stubRulesRepo) ConfiguredRules() (rule.Configured, error) {
+	if s.err != nil {
+		return rule.Configured{}, s.err
+	}
+	return rule.Configured{Rules: s.rules, Zones: s.zones}, nil
+}
+
+type stubExtEval struct {
+	forbidden []string
+}
+
+func (e stubExtEval) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, _ conformance.Facts, knowledge vocab.UbiquitousLanguage) (conformance.ExtensionRun, error) {
+	var fs []conformance.ExtensionFinding
+	for _, ctx := range knowledge.Contexts {
+		text := strings.ToLower(ctx.Definition)
+		for _, term := range e.forbidden {
+			if strings.Contains(text, term) {
+				fs = append(fs, conformance.ExtensionFinding{Path: knowledge.Recording.Path(), Message: "adapter term found: " + term})
+			}
+		}
+	}
+	return conformance.ExtensionRun{Findings: fs}, nil
+}
+
+func TestIntakeDomainPreservesUnknownCanonicalAnswersAndQuestions(t *testing.T) {
 	t.Parallel()
 	repo := &memoryKnowledge{
 		found: true,
@@ -53,8 +79,10 @@ func TestIntakeDomainPreservesUnknownCanonicalAnswers(t *testing.T) {
 				Name: "lending", Definition: "Loans and returns.",
 				Aggregates: []vocab.Aggregate{{
 					Name: "Loan", Definition: "Active checkout.",
+					Repository: "LoanRepository", Factory: "LoanFactory",
 					Invariants: []vocab.Invariant{{Key: "one-active-loan", Statement: "One active loan per copy."}},
 				}},
+				Questions: []vocab.Question{{Key: "grace-period", Text: "Is there a grace period?"}},
 			}},
 		},
 	}
@@ -62,40 +90,61 @@ func TestIntakeDomainPreservesUnknownCanonicalAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new intake: %v", err)
 	}
-	res, err := uc.Execute(false)
+	res, err := uc.Execute(false, false)
 	if err != nil {
 		t.Fatalf("execute intake: %v", err)
 	}
-	if !res.Found || len(res.Batch.Links) != 2 {
-		t.Fatalf("expected found=true and 2 structural links, got found=%v links=%+v", res.Found, res.Batch.Links)
+	if !res.Found || len(res.Batch.Links) != 2 || !res.Batch.Compact {
+		t.Fatalf("expected found=true, 2 links, compact=true; got %+v", res)
+	}
+	if len(res.OpenQuestions) != 1 || res.OpenQuestions[0].Key != "grace-period" {
+		t.Fatalf("expected recorded open question in intake, got %+v", res.OpenQuestions)
 	}
 	for _, it := range res.Batch.Items {
 		if len(it.Facts) != 0 || len(it.Cues) != 0 {
 			t.Fatalf("intake must not circularly assert canonical facts on %s: %+v", it.ID, it)
 		}
 	}
+	resAll, err := uc.Execute(false, true)
+	if err != nil || resAll.Batch.Compact || !resAll.Batch.ShowAll {
+		t.Fatalf("expected showAll=true compact=false, got batch=%+v err=%v", resAll.Batch, err)
+	}
 }
 
-func TestDefineClassifiedDomainRefusesUnauthorizedAndValidates(t *testing.T) {
+func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 	t.Parallel()
 	repo := &memoryKnowledge{found: true, lang: vocab.UbiquitousLanguage{Project: "library"}}
 	cls := stubClassifier{verdicts: map[string]map[string]vocab.VerdictStatus{
-		"open-vo":    {"value_object": vocab.VerdictOpen},
-		"plaus-vo":   {"value_object": vocab.VerdictPlausible},
-		"def-agg":    {"aggregate": vocab.VerdictDeferred},
-		"contra-ent": {"entity": vocab.VerdictContradicted},
-		"conf-inv":   {"invariant": vocab.VerdictConflict},
-		"app-svc":    {"application_service": vocab.VerdictSupported},
-		"cmd-entry":  {"command": vocab.VerdictSupported},
-		"qry-entry":  {"query": vocab.VerdictSupported},
-		"use-case":   {"use_case": vocab.VerdictSupported},
-		"lending":    {"bounded_context": vocab.VerdictSupported},
-		"CallNumber": {"value_object": vocab.VerdictSupported},
+		"open-vo":                     {"value_object": vocab.VerdictOpen},
+		"plaus-vo":                    {"value_object": vocab.VerdictPlausible},
+		"def-agg":                     {"aggregate": vocab.VerdictDeferred},
+		"contra-ent":                  {"entity": vocab.VerdictContradicted},
+		"conf-inv":                    {"invariant": vocab.VerdictConflict},
+		"app-svc":                     {"application_service": vocab.VerdictSupported},
+		"cmd-entry":                   {"command": vocab.VerdictSupported},
+		"qry-entry":                   {"query": vocab.VerdictSupported},
+		"use-case":                    {"use_case": vocab.VerdictSupported},
+		"catalog":                     {"bounded_context": vocab.VerdictSupported},
+		"lending":                     {"bounded_context": vocab.VerdictSupported},
+		"Loan":                        {"aggregate": vocab.VerdictSupported},
+		"LoanRootOnly":                {"aggregate_root": vocab.VerdictSupported, "aggregate": vocab.VerdictOpen},
+		"LoanRepository":              {"repository": vocab.VerdictSupported},
+		"LoanFactory":                 {"factory": vocab.VerdictSupported},
+		"CallNumber":                  {"value_object": vocab.VerdictSupported},
+		"relation:catalog->lending#0": {"conformist": vocab.VerdictSupported},
 	}}
 
 	scope, err := rule.ZoneScope([]rule.ZoneName{"domain_recording"})
 	if err != nil {
 		t.Fatalf("zone scope: %v", err)
+	}
+	g, err := rule.NewGlob(repo.Recording().Path())
+	if err != nil {
+		t.Fatalf("new glob: %v", err)
+	}
+	z, err := rule.NewZone("domain_recording", "Domain file.", []rule.Glob{g})
+	if err != nil {
+		t.Fatalf("new zone: %v", err)
 	}
 	extRule, err := rule.New(rule.Spec{
 		ID:         "domain_recording/no-adapter",
@@ -107,55 +156,108 @@ func TestDefineClassifiedDomainRefusesUnauthorizedAndValidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build extension rule: %v", err)
 	}
-	uc, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, stubRulesRepo{rules: []rule.Rule{extRule}})
+	uc, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, stubRulesRepo{rules: []rule.Rule{extRule}, zones: []rule.Zone{z}}, stubExtEval{forbidden: []string{"sqlite"}})
 	if err != nil {
 		t.Fatalf("new define: %v", err)
 	}
 
-	// Non-Supported and non-domain concepts are all refused without touching disk.
-	refused, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
-		{CandidateInput: application.CandidateInput{ID: "open-vo"}, Concept: "value_object", Name: "OpenVO"},
-		{CandidateInput: application.CandidateInput{ID: "plaus-vo"}, Concept: "value_object", Name: "PlausVO"},
-		{CandidateInput: application.CandidateInput{ID: "def-agg"}, Concept: "aggregate", Name: "DefAgg"},
-		{CandidateInput: application.CandidateInput{ID: "contra-ent"}, Concept: "entity", Name: "ContraEnt"},
-		{CandidateInput: application.CandidateInput{ID: "conf-inv"}, Concept: "invariant", Name: "conf-inv"},
-		{CandidateInput: application.CandidateInput{ID: "app-svc"}, Concept: "application_service", Name: "AppSvc"},
-		{CandidateInput: application.CandidateInput{ID: "cmd-entry"}, Concept: "command", Name: "CheckoutCmd"},
-		{CandidateInput: application.CandidateInput{ID: "qry-entry"}, Concept: "query", Name: "FindLoans"},
-		{CandidateInput: application.CandidateInput{ID: "use-case"}, Concept: "use_case", Name: "Checkout"},
-	}}, true)
-	if err != nil {
-		t.Fatalf("execute refused: %v", err)
-	}
-	if len(refused.Refusals) != 9 || refused.Applied || repo.saves != 0 {
-		t.Fatalf("expected 9 refusals and 0 saves, got refusals=%d applied=%v saves=%d", len(refused.Refusals), refused.Applied, repo.saves)
+	// P0 #6: empty batch returns error.
+	if _, err := uc.Execute(application.DefineBatch{}, true); err == nil {
+		t.Fatalf("expected error on empty define batch")
 	}
 
-	// Word-limit overflow, em dash, and forbidden adapter terms fail validation and never write.
+	// Non-Supported and non-domain concepts are all refused without touching disk.
+	refused, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "open-vo", Req: application.DefineDomainRequest{Concept: "value_object", Name: "OpenVO"}},
+		{ID: "plaus-vo", Req: application.DefineDomainRequest{Concept: "value_object", Name: "PlausVO"}},
+		{ID: "def-agg", Req: application.DefineDomainRequest{Concept: "aggregate", Name: "DefAgg"}},
+		{ID: "contra-ent", Req: application.DefineDomainRequest{Concept: "entity", Name: "ContraEnt"}},
+		{ID: "conf-inv", Req: application.DefineDomainRequest{Concept: "invariant", Name: "conf-inv"}},
+		{ID: "app-svc", Req: application.DefineDomainRequest{Concept: "application_service", Name: "AppSvc"}},
+		{ID: "cmd-entry", Req: application.DefineDomainRequest{Concept: "command", Name: "CheckoutCmd"}},
+		{ID: "qry-entry", Req: application.DefineDomainRequest{Concept: "query", Name: "FindLoans"}},
+		{ID: "use-case", Req: application.DefineDomainRequest{Concept: "use_case", Name: "Checkout"}},
+	}}, true)
+	if err != nil || len(refused.Refusals) != 9 || refused.Applied || repo.saves != 0 {
+		t.Fatalf("expected 9 refusals and 0 saves, got refusals=%d applied=%v saves=%d err=%v", len(refused.Refusals), refused.Applied, repo.saves, err)
+	}
+
+	// P0 #2: relation without Supported verdict is refused.
+	unverifiedRel, err := uc.Execute(application.DefineBatch{
+		Relations: []application.DefineRelationInput{{
+			DefineRelationRequest: application.DefineRelationRequest{From: "lending", To: "catalog", SetKind: true, Kind: "conformist"},
+		}},
+	}, true)
+	if err != nil || len(unverifiedRel.Refusals) != 1 || repo.saves != 0 {
+		t.Fatalf("expected unverified relation refusal, got %+v err=%v", unverifiedRel, err)
+	}
+
+	// P0 #4: Supported aggregate_root with Open aggregate cannot create a new aggregate.
+	rootOnly, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
+		{ID: "LoanRootOnly", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "LoanRootOnly", Change: vocab.Change{SetDefinition: true, Definition: "Root."}}},
+	}}, true)
+	if err != nil || len(rootOnly.Refusals) != 1 || repo.saves != 0 {
+		t.Fatalf("expected aggregate_root creation refusal, got %+v err=%v", rootOnly, err)
+	}
+
+	// P0 #3: aggregate setting repository/factory without independent Supported items is refused.
+	unverifiedProp, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
+		{ID: "Loan", Req: application.DefineDomainRequest{Concept: "aggregate", Context: "lending", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Loan.", SetRepository: true, Repository: "FakeRepo", SetFactory: true, Factory: "FakeFactory"}}},
+	}}, true)
+	if err != nil || len(unverifiedProp.Refusals) != 2 || repo.saves != 0 {
+		t.Fatalf("expected 2 refusals for unverified repository/factory, got %+v err=%v", unverifiedProp, err)
+	}
+
+	// P1 #2: non-ErrNotExist ruleset error is surfaced loudly.
+	boomRules := errors.New("corrupt rules.arclint.yaml")
+	ucBroken, _ := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, stubRulesRepo{err: boomRules}, stubExtEval{})
+	if _, err := ucBroken.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
+	}}, false); !errors.Is(err, boomRules) {
+		t.Fatalf("expected ruleset load error propagated, got %v", err)
+	}
+
+	// Word-limit overflow, em dash, and extension adapter-vocab rule fail validation and never write.
 	overlong, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
-		{CandidateInput: application.CandidateInput{ID: "lending"}, Concept: "bounded_context", Name: "lending", Definition: strings.Repeat("word ", 65)},
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: strings.Repeat("word ", 65)}}},
 	}}, true)
 	if err != nil || len(overlong.Errors) == 0 || overlong.Applied || repo.saves != 0 {
 		t.Fatalf("expected word-limit error and 0 saves, got errs=%v err=%v saves=%d", overlong.Errors, err, repo.saves)
 	}
 	badText, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
-		{CandidateInput: application.CandidateInput{ID: "lending"}, Concept: "bounded_context", Name: "lending", Definition: "Loans stored in sqlite \u2014 tracked per copy."},
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans stored in sqlite \u2014 tracked per copy."}}},
 	}}, true)
 	if err != nil || len(badText.Errors) < 2 || badText.Applied || repo.saves != 0 {
 		t.Fatalf("expected em-dash + adapter-term errors and 0 saves, got errs=%v err=%v saves=%d", badText.Errors, err, repo.saves)
 	}
 
-	// Dry-run stages cleanly without writing; apply writes atomically.
-	validBatch := application.DefineBatch{Items: []application.DefineEntryInput{
-		{CandidateInput: application.CandidateInput{ID: "lending"}, Concept: "bounded_context", Name: "lending", Definition: "Book loans and returns."},
-		{CandidateInput: application.CandidateInput{ID: "CallNumber", Context: "lending"}, Concept: "value_object", Name: "CallNumber", Definition: "Shelf locator code."},
-	}}
+	// Valid Supported batch with standalone repository, factory, and Supported relation.
+	validBatch := application.DefineBatch{
+		Items: []application.DefineEntryInput{
+			{ID: "catalog", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "catalog", Change: vocab.Change{SetDefinition: true, Definition: "Catalog titles."}}},
+			{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Book loans and returns."}}},
+			{ID: "Loan", Req: application.DefineDomainRequest{Concept: "aggregate", Context: "lending", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Active checkout.", SetIdentity: true, Identity: "LoanID"}}},
+			{ID: "LoanRepository", Req: application.DefineDomainRequest{Concept: "repository", Context: "lending", Owner: "Loan", Name: "LoanRepository"}},
+			{ID: "LoanFactory", Req: application.DefineDomainRequest{Concept: "factory", Context: "lending", Owner: "Loan", Name: "LoanFactory"}},
+			{ID: "CallNumber", Req: application.DefineDomainRequest{Concept: "value_object", Context: "lending", Name: "CallNumber", Change: vocab.Change{SetDefinition: true, Definition: "Shelf locator code."}}},
+		},
+		Relations: []application.DefineRelationInput{{
+			DefineRelationRequest: application.DefineRelationRequest{From: "catalog", To: "lending", SetKind: true, Kind: "conformist", SetDescription: true, Description: "Lending adopts catalog titles."},
+		}},
+	}
 	dry, err := uc.Execute(validBatch, false)
-	if err != nil || len(dry.Refusals) != 0 || len(dry.Errors) != 0 || dry.Applied || repo.saves != 0 || len(dry.Planned) != 2 {
+	if err != nil || len(dry.Refusals) != 0 || len(dry.Errors) != 0 || dry.Applied || repo.saves != 0 || len(dry.Planned) != 7 {
 		t.Fatalf("dry-run mismatch: res=%+v err=%v saves=%d", dry, err, repo.saves)
 	}
 	applied, err := uc.Execute(validBatch, true)
 	if err != nil || len(applied.Refusals) != 0 || len(applied.Errors) != 0 || !applied.Applied || repo.saves != 1 {
 		t.Fatalf("apply mismatch: res=%+v err=%v saves=%d", applied, err, repo.saves)
+	}
+	// Verify standalone repository & factory attached cleanly without clobbering Definition/Identity.
+	loan := repo.lang.Contexts[1].Aggregates[0]
+	if loan.Definition != "Active checkout." || loan.Identity != "LoanID" || loan.Repository != "LoanRepository" || loan.Factory != "LoanFactory" {
+		t.Fatalf("aggregate properties not preserved/attached cleanly: %+v", loan)
 	}
 }

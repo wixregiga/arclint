@@ -7,19 +7,11 @@ import (
 
 func TestClassificationAuthorizesSupportedRecordableConcepts(t *testing.T) {
 	t.Parallel()
-	recordable := []string{
-		"bounded_context",
-		"aggregate",
-		"aggregate_root",
-		"entity",
-		"value_object",
-		"invariant",
-		"assertion",
-		"specification",
-		"domain_event",
-		"domain_service",
+	direct := []string{
+		"bounded_context", "aggregate", "aggregate_root", "entity", "value_object",
+		"invariant", "assertion", "specification", "domain_event", "domain_service",
 	}
-	for _, key := range recordable {
+	for _, key := range direct {
 		gotConcept, ok := RecordableConcept(key)
 		if !ok || string(gotConcept) != key {
 			t.Fatalf("RecordableConcept(%q) = (%q, %v), want (%q, true)", key, gotConcept, ok, key)
@@ -35,18 +27,30 @@ func TestClassificationAuthorizesSupportedRecordableConcepts(t *testing.T) {
 			t.Fatalf("CanRecord(%q, Supported) unexpected error: %v", key, err)
 		}
 	}
+
+	// Repository, factory, and relation kinds are recordable keys via IsRecordableKey.
+	indirect := []string{
+		"repository", "factory", "conformist", "anticorruption_layer",
+		"customer_supplier", "open_host_service", "published_language",
+		"shared_kernel", "partnership", "separate_ways",
+	}
+	for _, key := range indirect {
+		if _, ok := RecordableConcept(key); ok {
+			t.Fatalf("RecordableConcept(%q) = true, want false (indirect)", key)
+		}
+		if !IsRecordableKey(key) {
+			t.Fatalf("IsRecordableKey(%q) = false, want true", key)
+		}
+		cls, err := NewClassification(key, VerdictSupported)
+		if err != nil || cls.CanRecord() != nil {
+			t.Fatalf("CanRecord(%q, Supported) failed: cls=%v err=%v", key, cls, err)
+		}
+	}
 }
 
 func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) {
 	t.Parallel()
-	nonSupported := []VerdictStatus{
-		VerdictPlausible,
-		VerdictDeferred,
-		VerdictOpen,
-		VerdictContradicted,
-		VerdictConflict,
-	}
-	for _, status := range nonSupported {
+	for _, status := range []VerdictStatus{VerdictPlausible, VerdictDeferred, VerdictOpen, VerdictContradicted, VerdictConflict} {
 		cls, err := NewClassification("entity", status)
 		if err != nil {
 			t.Fatalf("NewClassification(entity, %s): %v", status, err)
@@ -56,22 +60,9 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		}
 	}
 
-	nonRecordable := []string{
-		"application_service",
-		"use_case",
-		"command",
-		"query",
-		"business_rule",
-		"question",
-		"repository",
-		"factory",
-		"anticorruption_layer",
-		"domain",
-		"module",
-	}
-	for _, key := range nonRecordable {
-		if _, ok := RecordableConcept(key); ok {
-			t.Fatalf("RecordableConcept(%q) = true, want false", key)
+	for _, key := range []string{"application_service", "use_case", "command", "query", "business_rule", "question", "domain", "module"} {
+		if IsRecordableKey(key) {
+			t.Fatalf("IsRecordableKey(%q) = true, want false", key)
 		}
 		cls, err := NewClassification(key, VerdictSupported)
 		if err != nil {
@@ -80,6 +71,20 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		if err := cls.CanRecord(); !errors.Is(err, ErrClassificationRefused) {
 			t.Fatalf("CanRecord(%q, Supported) = %v, want ErrClassificationRefused", key, err)
 		}
+	}
+
+	// P0 #4: creating a new aggregate requires Supported aggregate (not aggregate_root).
+	aggCls, _ := NewClassification("aggregate", VerdictSupported)
+	if err := aggCls.CanCreateAggregate(); err != nil {
+		t.Fatalf("CanCreateAggregate(aggregate, Supported) = %v, want nil", err)
+	}
+	rootCls, _ := NewClassification("aggregate_root", VerdictSupported)
+	if err := rootCls.CanCreateAggregate(); !errors.Is(err, ErrClassificationRefused) {
+		t.Fatalf("CanCreateAggregate(aggregate_root, Supported) = %v, want ErrClassificationRefused", err)
+	}
+	openAgg, _ := NewClassification("aggregate", VerdictOpen)
+	if err := openAgg.CanCreateAggregate(); !errors.Is(err, ErrClassificationRefused) {
+		t.Fatalf("CanCreateAggregate(aggregate, Open) = %v, want ErrClassificationRefused", err)
 	}
 
 	if _, err := NewClassification("", VerdictSupported); !errors.Is(err, ErrClassificationConcept) {

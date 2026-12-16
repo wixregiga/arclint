@@ -13,31 +13,33 @@ import (
 )
 
 type candState struct {
-	sets    map[string]map[string]bool
-	kv      map[string]map[string]string
-	review  map[string][]string
-	reason  map[string][]application.ContraryReason
-	cues    [2][]application.Evidence
-	derived []application.DerivedFact
-	edges   [2][][2]string
-	splits  [][2]string
+	sup, con, brave, cued, hard, conf, cconf map[string]bool
+	pinned, deferred                         map[string]string
+	review, reason                           map[string][]string
+	cues                                     [2][]application.Evidence
+	derived                                  []application.DerivedFact
+	edges                                    [2][][2]string
+	splits                                   [][2]string
 }
 
-func (p *candState) addFlag(group, k string) {
-	if p.sets == nil {
-		p.sets = map[string]map[string]bool{}
+func newCandState() *candState {
+	return &candState{
+		sup: map[string]bool{}, con: map[string]bool{}, brave: map[string]bool{}, cued: map[string]bool{},
+		hard: map[string]bool{}, conf: map[string]bool{}, cconf: map[string]bool{},
+		pinned: map[string]string{}, deferred: map[string]string{}, review: map[string][]string{}, reason: map[string][]string{},
 	}
-	addSet(p.sets, group, k)
 }
 
-func (p *candState) setKV(group, k, v string) {
-	if p.kv == nil {
-		p.kv = map[string]map[string]string{}
+func isASPAtom(s string) bool {
+	if len(s) == 0 || s[0] < 'a' || s[0] > 'z' {
+		return false
 	}
-	if p.kv[group] == nil {
-		p.kv[group] = map[string]string{}
+	for i := 1; i < len(s); i++ {
+		if c := s[i]; (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
 	}
-	p.kv[group][k] = v
+	return true
 }
 
 func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP, fromASP, cueDisp map[string]string, lp string, hasFacts, hasCues bool, err error) {
@@ -52,10 +54,13 @@ func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP,
 		if id == "" || toASP[id] != "" {
 			return nil, nil, nil, "", false, false, fmt.Errorf("invalid or duplicate candidate id %q", id)
 		}
-		cid := fmt.Sprintf("item_%d", i)
+		cid := id
+		if !isASPAtom(cid) || fromASP[cid] != "" {
+			cid = fmt.Sprintf("item_%d", i)
+		}
 		toASP[id], fromASP[cid] = cid, id
 		for _, k := range it.Check {
-			if _, ok := meta.concepts[k]; !ok {
+			if !meta.concepts[k] {
 				return nil, nil, nil, "", false, false, fmt.Errorf("unknown concept %q for %q", k, id)
 			}
 		}
@@ -64,48 +69,37 @@ func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP,
 		}
 		fmt.Fprintf(&b, "candidate(%s).\n", cid)
 		if it.Context != "" {
-			fmt.Fprintf(&b, "candidate_context(%s,%s).\n", cid, aspQuote(it.Context))
+			fmt.Fprintf(&b, "candidate_context(%s, %s).\n", cid, aspQuote(it.Context))
 		}
 		for _, f := range it.Facts {
 			if _, ok := meta.questions[f.Predicate]; !ok {
 				return nil, nil, nil, "", false, false, fmt.Errorf("unknown predicate %q for %q", f.Predicate, id)
 			}
 			hasFacts = true
-			fmt.Fprintf(&b, "direct_fact(%s,%s,%s,%s).\n", cid, f.Predicate, boolYesNo(f.Value), aspQuote(f.Source))
+			fmt.Fprintf(&b, "direct_fact(%s, %s, %s, %s).\n", cid, f.Predicate, boolYesNo(f.Value), aspQuote(f.Source))
 		}
 		for _, q := range it.Cues {
 			if _, ok := meta.questions[q.Predicate]; !ok {
 				return nil, nil, nil, "", false, false, fmt.Errorf("unknown cue predicate %q for %q", q.Predicate, id)
 			}
 			hasCues = true
-			aspCue := fmt.Sprintf("cue_%d", cueIdx)
-			cueIdx++
-			cueDisp[aspCue] = aspCue
-			if strings.TrimSpace(q.RuleID) != "" {
+			aspCue := strings.TrimSpace(q.RuleID)
+			if !isASPAtom(aspCue) {
+				aspCue, cueIdx = fmt.Sprintf("cue_%d", cueIdx), cueIdx+1
+			}
+			if cueDisp[aspCue] = aspCue; strings.TrimSpace(q.RuleID) != "" {
 				cueDisp[aspCue] = q.RuleID
 			}
-			fmt.Fprintf(&b, "cue(%s,%s,%s,%s,%s).\n", cid, q.Predicate, boolYesNo(q.Value), aspCue, aspQuote(q.Source))
+			fmt.Fprintf(&b, "cue(%s, %s, %s, %s, %s).\n", cid, q.Predicate, boolYesNo(q.Value), aspCue, aspQuote(q.Source))
 		}
 	}
 	for _, l := range batch.Links {
 		if toASP[l.From] == "" || toASP[l.To] == "" || !meta.linkKinds[l.Kind] {
 			return nil, nil, nil, "", false, false, fmt.Errorf("invalid link %s %s %s", l.From, l.Kind, l.To)
 		}
-		fmt.Fprintf(&b, "candidate_link(%s,%s,%s).\n", toASP[l.From], l.Kind, toASP[l.To])
+		fmt.Fprintf(&b, "candidate_link(%s, %s, %s).\n", toASP[l.From], l.Kind, toASP[l.To])
 	}
 	return toASP, fromASP, cueDisp, b.String(), hasFacts, hasCues, nil
-}
-
-func itemSig(it application.CandidateInput) string {
-	var b strings.Builder
-	b.WriteString(strings.Join(it.Check, ",") + "|")
-	for _, f := range it.Facts {
-		fmt.Fprintf(&b, "%s=%v:%s;", f.Predicate, f.Value, f.Source)
-	}
-	for _, q := range it.Cues {
-		fmt.Fprintf(&b, "|%s=%v:%s:%s;", q.Predicate, q.Value, q.RuleID, q.Source)
-	}
-	return b.String()
 }
 
 func ingestAtoms(cautious, brave, cued []string, states map[string]*candState, fromASP, cueDisp map[string]string) error {
@@ -129,70 +123,75 @@ func ingestAtoms(cautious, brave, cued []string, states map[string]*candState, f
 		}
 		p := states[fromASP[args[0]]]
 		switch pred {
-		case atomSupported, atomContradicted, atomConceptConflict, "ev_hard", "conflict":
-			p.addFlag(pred, args[1])
-		case atomPinnedHard, atomDeferred:
-			p.setKV(pred, args[1], args[2])
+		case atomSupported:
+			p.sup[args[1]] = true
+		case atomContradicted:
+			p.con[args[1]] = true
+		case "concept_conflict":
+			p.cconf[args[1]] = true
+		case "ev_hard":
+			p.hard[args[1]] = true
+		case "conflict":
+			p.conf[args[1]] = true
+		case "pinned_hard":
+			p.pinned[args[1]] = args[2]
+		case atomDeferred:
+			p.deferred[args[1]] = args[2]
 		case "discuss_review":
-			if p.review == nil {
-				p.review = map[string][]string{}
-			}
 			p.review[args[1]] = append(p.review[args[1]], args[2])
 		case "contrary_reason":
-			if p.reason == nil {
-				p.reason = map[string][]application.ContraryReason{}
+			p.reason[args[1]] = append(p.reason[args[1]], args[2]+": "+args[3])
+		case "active_cue", "cue_retracted":
+			i := 0
+			if pred == "cue_retracted" {
+				i = 1
 			}
-			p.reason[args[1]] = append(p.reason[args[1]], application.ContraryReason{Predicate: args[2], Message: args[3]})
-		case "active_cue":
-			p.cues[0] = append(p.cues[0], application.Evidence{Predicate: args[1], Value: args[2] == valYes, RuleID: mapOrKeep(cueDisp, args[3])})
-		case "cue_retracted":
-			p.cues[1] = append(p.cues[1], application.Evidence{Predicate: args[1], Value: args[2] == valYes, RuleID: mapOrKeep(cueDisp, args[3])})
+			p.cues[i] = append(p.cues[i], application.Evidence{Predicate: args[1], Value: args[2] == valYes, RuleID: mapOrKeep(cueDisp, args[3])})
 		case "derived_fact":
 			p.derived = append(p.derived, application.DerivedFact{Predicate: args[1], Value: args[2], RuleID: args[3], Source: mapOrKeep(fromASP, args[4])})
-		case "active_realization":
-			p.edges[0] = append(p.edges[0], [2]string{args[1], args[2]})
-		case "active_specialization":
-			p.edges[1] = append(p.edges[1], [2]string{args[1], args[2]})
+		case "active_realization", "active_specialization":
+			i := 0
+			if pred == "active_specialization" {
+				i = 1
+			}
+			p.edges[i] = append(p.edges[i], [2]string{args[1], args[2]})
 		}
 	}
-	for _, pass := range []struct {
-		atoms []string
-		group string
-	}{{brave, modeBrave}, {cued, "cued"}} {
-		for _, atom := range pass.atoms {
+	for i, pass := range [][]string{brave, cued} {
+		for _, atom := range pass {
 			if pred, args := parseAtom(atom); pred == atomSupported && len(args) == 2 && fromASP[args[0]] != "" {
-				states[fromASP[args[0]]].addFlag(pass.group, args[1])
+				if i == 0 {
+					states[fromASP[args[0]]].brave[args[1]] = true
+				} else {
+					states[fromASP[args[0]]].cued[args[1]] = true
+				}
 			}
 		}
 	}
 	return nil
 }
 
-func buildItemReport(it application.CandidateInput, p *candState, meta *metamodel, statuses map[[2]string]vocab.VerdictStatus, witnesses map[[2]string][2][]application.PredVal, alts map[[3]string][][]application.PredVal, strictTrace, cueTrace map[[2]string][]application.TraceEdge, warnings []string, showAll bool) application.ItemReport {
+func buildItemReport(it application.CandidateInput, p *candState, meta *metamodel, statuses map[[2]string]vocab.VerdictStatus, witnesses map[[2]string][2][]application.PredVal, alts map[[3]string][][]application.PredVal, strictTrace, cueTrace map[[2]string][]application.TraceEdge, warnings []string, showAll, compact bool) application.ItemReport {
 	all := make(map[string]application.ConceptVerdict, len(meta.conceptKeys))
 	for _, k := range meta.conceptKeys {
 		st := statuses[[2]string{it.ID, k}]
 		v := application.ConceptVerdict{Concept: k, Status: st, Action: application.VerdictAction(k, st), ArclintKind: application.ArclintKind(k), Review: p.review[k]}
 		if len(it.Check) == 0 || slices.Contains(it.Check, k) {
-			v.Why = strictTrace[[2]string{it.ID, k}]
-			if st == vocab.VerdictPlausible {
-				v.Why = cueTrace[[2]string{it.ID, k}]
-			}
-			attachWitnesses(&v, it.ID, k, st, witnesses, alts)
+			attachBackfill(&v, it.ID, k, st, witnesses, alts, strictTrace, cueTrace, compact)
 		}
 		switch st {
 		case vocab.VerdictDeferred:
-			v.Reason = p.kv[atomDeferred][k]
+			v.Reason = p.deferred[k]
 		case vocab.VerdictContradicted:
 			v.Reasons = p.reason[k]
 		case vocab.VerdictConflict:
 			cSet, mSet := map[string]bool{}, map[string]bool{}
 			for _, cr := range meta.criteria[k] {
 				if cr.role == "test" || cr.role == "any" {
-					if p.sets["conflict"][cr.pred] {
+					if p.conf[cr.pred] {
 						cSet[cr.pred] = true
 					}
-					if !p.sets["ev_hard"][cr.pred] {
+					if !p.hard[cr.pred] {
 						mSet[cr.pred] = true
 					}
 				}
@@ -204,54 +203,59 @@ func buildItemReport(it application.CandidateInput, p *candState, meta *metamode
 	}
 	for i, list := range p.edges {
 		for _, e := range list {
-			if all[e[0]].Status != vocab.VerdictSupported || all[e[1]].Status != vocab.VerdictSupported {
-				continue
-			}
-			v := all[e[0]]
-			dst := &v.Specializes
-			if i == 0 {
-				dst = &v.Realizes
-			}
-			if !slices.Contains(*dst, e[1]) {
-				*dst = append(*dst, e[1])
-				sort.Strings(*dst)
-				all[e[0]] = v
+			if all[e[0]].Status == vocab.VerdictSupported && all[e[1]].Status == vocab.VerdictSupported {
+				v := all[e[0]]
+				dst := &v.Specializes
+				if i == 0 {
+					dst = &v.Realizes
+				}
+				if !slices.Contains(*dst, e[1]) {
+					*dst = append(*dst, e[1])
+					sort.Strings(*dst)
+					all[e[0]] = v
+				}
 			}
 		}
 	}
-	var shown []application.ConceptVerdict
-	switch {
-	case showAll:
-		for _, k := range meta.conceptKeys {
+	keys := meta.conceptKeys
+	if !showAll && len(it.Check) > 0 {
+		keys = it.Check
+	}
+	shown := make([]application.ConceptVerdict, 0, len(keys))
+	for _, k := range keys {
+		if showAll || len(it.Check) > 0 || all[k].Status != vocab.VerdictOpen {
 			shown = append(shown, all[k])
 		}
-	case len(it.Check) > 0:
-		for _, k := range it.Check {
-			shown = append(shown, all[k])
-		}
-	default:
-		order := map[vocab.VerdictStatus]int{vocab.VerdictConflict: 0, vocab.VerdictSupported: 1, vocab.VerdictDeferred: 2, vocab.VerdictPlausible: 3, vocab.VerdictContradicted: 4}
-		for _, k := range meta.conceptKeys {
-			if all[k].Status != vocab.VerdictOpen {
-				shown = append(shown, all[k])
-			}
-		}
+	}
+	if !showAll && len(it.Check) == 0 {
+		ord := map[vocab.VerdictStatus]int{vocab.VerdictConflict: 0, vocab.VerdictSupported: 1, vocab.VerdictDeferred: 2, vocab.VerdictPlausible: 3, vocab.VerdictContradicted: 4}
 		slices.SortFunc(shown, func(a, b application.ConceptVerdict) int {
-			return cmp.Or(cmp.Compare(order[a.Status], order[b.Status]), cmp.Compare(a.Concept, b.Concept))
+			return cmp.Or(cmp.Compare(ord[a.Status], ord[b.Status]), cmp.Compare(a.Concept, b.Concept))
 		})
 	}
 	return application.ItemReport{
-		ID: it.ID, Context: it.Context, Check: it.Check, Verdicts: shown, AllVerdicts: all,
+		ID: it.ID, Label: it.Label, Context: it.Context, Verdicts: shown,
 		Conflicts: buildConflictQuotes(it, p, strictTrace), DerivedFacts: p.derived,
 		ActiveCues: p.cues[0], RetractedCues: p.cues[1], Splits: p.splits, LinkWarnings: warnings,
 	}
 }
 
-func attachWitnesses(v *application.ConceptVerdict, id, k string, st vocab.VerdictStatus, witnesses map[[2]string][2][]application.PredVal, alts map[[3]string][][]application.PredVal) {
+func attachBackfill(v *application.ConceptVerdict, id, k string, st vocab.VerdictStatus, witnesses map[[2]string][2][]application.PredVal, alts map[[3]string][][]application.PredVal, strictTrace, cueTrace map[[2]string][]application.TraceEdge, compact bool) {
+	if !compact {
+		if v.Why = strictTrace[[2]string{id, k}]; st == vocab.VerdictPlausible {
+			v.Why = cueTrace[[2]string{id, k}]
+		}
+	}
 	if st != vocab.VerdictOpen && st != vocab.VerdictPlausible && st != vocab.VerdictDeferred {
 		return
 	}
 	pair := witnesses[[2]string{id, k}]
+	if compact {
+		for _, pv := range pair[0] {
+			v.Missing = append(v.Missing, pv.Predicate+"="+pv.Value)
+		}
+		return
+	}
 	v.ToProve, v.ToRefute = pair[0], pair[1]
 	if pa := alts[[3]string{id, k, dirProve}]; len(pa) > 0 {
 		v.ToProve, v.ProveAlternatives = pa[0], pa
@@ -262,7 +266,7 @@ func attachWitnesses(v *application.ConceptVerdict, id, k string, st vocab.Verdi
 }
 
 func buildConflictQuotes(it application.CandidateInput, p *candState, trace map[[2]string][]application.TraceEdge) []application.ConflictQuote {
-	if len(p.sets["conflict"]) == 0 {
+	if len(p.conf) == 0 {
 		return nil
 	}
 	yesSrc, noSrc := map[string][]string{}, map[string][]string{}
@@ -279,20 +283,19 @@ func buildConflictQuotes(it application.CandidateInput, p *candState, trace map[
 		}
 	}
 	for key, edges := range trace {
-		if key[0] != it.ID {
-			continue
-		}
-		for _, e := range edges {
-			switch e.Value {
-			case valYes:
-				add(yesSrc, e.Predicate, e.Source)
-			case valNo:
-				add(noSrc, e.Predicate, e.Source)
+		if key[0] == it.ID {
+			for _, e := range edges {
+				switch e.Value {
+				case valYes:
+					add(yesSrc, e.Predicate, e.Source)
+				case valNo:
+					add(noSrc, e.Predicate, e.Source)
+				}
 			}
 		}
 	}
-	out := make([]application.ConflictQuote, 0, len(p.sets["conflict"]))
-	for _, pred := range slices.Sorted(maps.Keys(p.sets["conflict"])) {
+	out := make([]application.ConflictQuote, 0, len(p.conf))
+	for _, pred := range slices.Sorted(maps.Keys(p.conf)) {
 		out = append(out, application.ConflictQuote{Predicate: pred, YesSources: yesSrc[pred], NoSources: noSrc[pred]})
 	}
 	return out
@@ -312,82 +315,84 @@ func parseTraceGraph(atoms []string, fromASP, cueDisp map[string]string, warmFac
 			graph[key] = append(graph[key], application.TraceEdge{Candidate: owner, Predicate: args[3], Value: args[4], Rule: rule, From: &from})
 			continue
 		}
-		matched := false
 		if warmFacts != nil && rule == "direct" && args[6] == "direct" {
+			var srcs []string
 			for _, f := range warmFacts {
-				if f.Predicate == args[3] && boolYesNo(f.Value) == args[4] {
-					matched = true
-					graph[key] = append(graph[key], application.TraceEdge{Candidate: owner, Predicate: args[3], Value: args[4], Rule: rule, Source: f.Source})
+				if f.Predicate == args[3] && boolYesNo(f.Value) == args[4] && !slices.Contains(srcs, f.Source) {
+					srcs = append(srcs, f.Source)
 				}
 			}
+			if len(srcs) > 0 {
+				sort.Strings(srcs)
+				for _, s := range srcs {
+					graph[key] = append(graph[key], application.TraceEdge{Candidate: owner, Predicate: args[3], Value: args[4], Rule: rule, Source: s})
+				}
+				continue
+			}
 		}
-		if !matched {
-			graph[key] = append(graph[key], application.TraceEdge{Candidate: owner, Predicate: args[3], Value: args[4], Rule: rule, Source: args[6]})
-		}
+		graph[key] = append(graph[key], application.TraceEdge{Candidate: owner, Predicate: args[3], Value: args[4], Rule: rule, Source: args[6]})
 	}
 	return graph
 }
 
 func collectLinkDiagnostics(items []application.CandidateInput, links []application.CandidateLink, states map[string]*candState) map[string][]string {
-	byID := make(map[string]application.CandidateInput, len(items))
+	ctxOf, diags, hom, roots := make(map[string]string, len(items)), map[string][]string{}, map[string][]string{}, map[string][]string{}
 	for _, it := range items {
-		byID[it.ID] = it
+		ctxOf[it.ID] = it.Context
 	}
-	diags, homonyms, rootsByAgg := map[string][]string{}, map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, l := range links {
-		switch l.Kind {
-		case linkHomonymSplits:
-			addSet(homonyms, l.To, l.From)
-		case linkRootCandidate:
-			addSet(rootsByAgg, l.To, l.From)
+		if l.Kind == linkHomonymSplits && !slices.Contains(hom[l.To], l.From) {
+			hom[l.To] = append(hom[l.To], l.From)
+		} else if l.Kind == "root_candidate_of" && !slices.Contains(roots[l.To], l.From) {
+			roots[l.To] = append(roots[l.To], l.From)
 		}
 	}
-	for dst, srcs := range homonyms {
+	for dst, srcs := range hom {
 		if len(states[dst].splits) > 0 {
 			continue
 		}
-		var missing, reasons []string
-		for _, s := range slices.Sorted(maps.Keys(srcs)) {
-			if states[s].kv[atomPinnedHard]["setting"] != valYes {
-				missing = append(missing, s)
+		sort.Strings(srcs)
+		var miss, reasons []string
+		for _, s := range srcs {
+			if states[s].pinned["setting"] != valYes {
+				miss = append(miss, s)
 			}
 		}
 		if len(srcs) < 2 {
-			reasons = append(reasons, "requires >=2 distinct source context candidates")
-		} else if len(srcs)-len(missing) < 2 {
-			reasons = append(reasons, "sources "+strings.Join(missing, ", ")+" lack setting=yes")
+			reasons = append(reasons, "requires >=2 distinct sources")
+		} else if len(srcs)-len(miss) < 2 {
+			reasons = append(reasons, "sources "+strings.Join(miss, ", ")+" lack setting=yes")
 		}
-		if states[dst].kv[atomPinnedHard]["shared_vocabulary"] != valNo {
+		if states[dst].pinned["shared_vocabulary"] != valNo {
 			reasons = append(reasons, "target lacks shared_vocabulary=no")
 		}
 		if len(reasons) > 0 {
-			diags[dst] = append(diags[dst], "homonym_splits did not fire: "+strings.Join(reasons, "; "))
+			diags[dst] = append(diags[dst], "homonym_splits: "+strings.Join(reasons, "; "))
 		}
 	}
 	for _, l := range links {
 		if l.Kind == linkHomonymSplits {
 			continue
 		}
-		ctxS, ctxD := byID[l.From].Context, byID[l.To].Context
-		if ctxS != "" && ctxD != "" && ctxS != ctxD {
-			diags[l.To] = append(diags[l.To], fmt.Sprintf("%s (%s -> %s) blocked by different candidate_context (%s != %s)", l.Kind, l.From, l.To, ctxS, ctxD))
+		if cs, cd := ctxOf[l.From], ctxOf[l.To]; cs != "" && cd != "" && cs != cd {
+			diags[l.To] = append(diags[l.To], fmt.Sprintf("%s (%s -> %s): different candidate_context (%s != %s)", l.Kind, l.From, l.To, cs, cd))
 			continue
 		}
-		if l.Kind != linkRootCandidate || states[l.To].kv[atomPinnedHard]["one_root"] != valYes || states[l.From].kv[atomPinnedHard]["root_entity"] == valYes ||
+		if l.Kind != "root_candidate_of" || states[l.To].pinned["one_root"] != valYes || states[l.From].pinned["root_entity"] == valYes ||
 			slices.ContainsFunc(states[l.From].derived, func(d application.DerivedFact) bool { return d.RuleID == "xcand_agg_to_root" && d.Source == l.To }) ||
 			slices.ContainsFunc(states[l.To].derived, func(d application.DerivedFact) bool { return d.RuleID == "xcand_root_to_agg" && d.Source == l.From }) {
 			continue
 		}
-		var sameCtx []string
-		for _, r := range slices.Sorted(maps.Keys(rootsByAgg[l.To])) {
-			if cr := byID[r].Context; cr == "" || ctxD == "" || cr == ctxD {
-				sameCtx = append(sameCtx, r)
+		var same []string
+		for _, r := range roots[l.To] {
+			if ctxOf[r] == "" || ctxOf[l.To] == "" || ctxOf[r] == ctxOf[l.To] {
+				same = append(same, r)
 			}
 		}
-		if len(sameCtx) > 1 {
-			diags[l.From] = append(diags[l.From], fmt.Sprintf("root_candidate_of (%s -> %s) did not designate root_entity: multiple competing root candidates (%s)", l.From, l.To, strings.Join(sameCtx, ", ")))
-		} else if !states[l.To].sets[atomSupported]["aggregate"] {
-			diags[l.From] = append(diags[l.From], fmt.Sprintf("root_candidate_of (%s -> %s) did not designate root_entity: target aggregate %s is not fully Supported", l.From, l.To, l.To))
+		if sort.Strings(same); len(same) > 1 {
+			diags[l.From] = append(diags[l.From], fmt.Sprintf("root_candidate_of (%s -> %s): multiple competing root candidates (%s)", l.From, l.To, strings.Join(same, ", ")))
+		} else if !states[l.To].sup["aggregate"] {
+			diags[l.From] = append(diags[l.From], fmt.Sprintf("root_candidate_of (%s -> %s): target aggregate %s is not fully Supported", l.From, l.To, l.To))
 		}
 	}
 	return diags

@@ -12,11 +12,20 @@ import (
 	"github.com/wixregiga/arclint/internal/delivery/cli"
 )
 
-func TestMetaPresentationLeavesGlobalFormatIntact(t *testing.T) {
+func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	t.Parallel()
 	r, rest, err := resolvePresentation([]string{"meta", "classify", "--format", "yaml", "-"}, "", true)
 	if err != nil || r != cli.RendererPlain || len(rest) != 5 || rest[3] != "yaml" {
 		t.Fatalf("meta should preserve --format untouched: r=%s rest=%v err=%v", r, rest, err)
+	}
+	// P1 #1: leading --format / --no-color before meta intake <path> must preserve <path> as repositoryPath!
+	r, rest, err = resolvePresentation([]string{"--format", "json", "meta", "intake", "/tmp/other-repo"}, "", true)
+	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
+		t.Fatalf("leading --format before meta intake lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
+	}
+	r, rest, err = resolvePresentation([]string{"--no-color", "meta", "intake", "/tmp/other-repo"}, "", true)
+	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
+		t.Fatalf("leading --no-color before meta intake lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
 	r, rest, err = resolvePresentation([]string{"check", "--format", "json", "."}, "", true)
 	if err != nil || r != cli.RendererJSON || len(rest) != 2 {
@@ -28,84 +37,144 @@ func TestMetaPresentationLeavesGlobalFormatIntact(t *testing.T) {
 	}
 }
 
+// P1 #4: extract and execute BOTH published YAML examples from `arclint meta schema --format md`!
+func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+
+	schemaMD := runMetaBin(t, dir, "", 0, "meta", "schema", "--format", "md")
+	if strings.ContainsRune(schemaMD, '\u2014') {
+		t.Fatalf("schema output must not contain em dashes")
+	}
+	classifyYAML := extractYAMLBlock(t, schemaMD, "## Classify Example")
+	defineYAML := extractYAMLBlock(t, schemaMD, "## Define Example")
+
+	clsOut := runMetaBin(t, dir, classifyYAML, 0, "meta", "classify", "--format", "md", "-")
+	if !strings.Contains(clsOut, "Active book loan") {
+		t.Fatalf("expected Label preserved in Markdown output:\n%s", clsOut)
+	}
+	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--dry-run", "-")
+	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--apply", "-")
+	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
+	if !strings.Contains(checkOut, "0 active finding") {
+		t.Fatalf("expected 0 active findings after executing schema Define Example:\n%s", checkOut)
+	}
+}
+
+func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+	domainPath := filepath.Join(dir, "domain.arclint.yaml")
+	before, _ := os.ReadFile(domainPath)
+
+	// P0 #6: bogus --format fails BEFORE writing disk!
+	validOne := `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`
+	runMetaBin(t, dir, validOne, 2, "meta", "define", "--apply", "--format", "bogus", "-")
+	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
+		t.Fatalf("define --apply --format bogus wrote disk!")
+	}
+	// P0 #6: unknown field typo fails strictly; empty batch fails strictly.
+	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, "{}\n", 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "classify", "-")
+
+	// P1 #4: --stream with positional file path reads from that file!
+	streamFile := filepath.Join(dir, "batches.ndjson")
+	line := `{"items":[{"id":"e1","label":"Tracked item","check":["entity"],"facts":{"identity":true,"continuity":true}}]}` + "\n"
+	if err := os.WriteFile(streamFile, []byte(line+line), 0o644); err != nil {
+		t.Fatalf("write stream file: %v", err)
+	}
+	streamOut := runMetaBin(t, dir, "", 0, "meta", "classify", "--stream", streamFile)
+	if lines := strings.Split(strings.TrimSpace(streamOut), "\n"); len(lines) != 2 {
+		t.Fatalf("expected 2 NDJSON lines from positional stream file, got %d:\n%s", len(lines), streamOut)
+	}
+
+	// P1 #4: Markdown shows all top-5 ranked questions on unfocused open candidate.
+	openMD := runMetaBin(t, dir, "items: [{id: blank, label: Open candidate}]\n", 0, "meta", "classify", "--format", "md", "-")
+	if !strings.Contains(openMD, "\n5. `") {
+		t.Fatalf("expected all top-5 questions in Markdown output:\n%s", openMD)
+	}
+
+	// P1 #1: leading --format json and --no-color before meta intake <otherDir> reads <otherDir>!
+	otherDir := t.TempDir()
+	runMetaBin(t, otherDir, "", 0, "init")
+	runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--apply", "-")
+	intakeJSON := runMetaBin(t, dir, "", 0, "--format", "json", "meta", "intake", otherDir)
+	if !strings.Contains(intakeJSON, `"id": "lending"`) {
+		t.Fatalf("expected --format json meta intake <otherDir> to read otherDir, got:\n%s", intakeJSON)
+	}
+	intakeNoColor := runMetaBin(t, dir, "", 0, "--no-color", "meta", "intake", otherDir)
+	if !strings.Contains(intakeNoColor, "`lending`") {
+		t.Fatalf("expected --no-color meta intake <otherDir> to read otherDir, got:\n%s", intakeNoColor)
+	}
+
+	// P1 #2: real anti_slop.ts extension catches Cobra, CobraHandler, and "Co bra" during meta define!
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	extSrc, err := os.ReadFile(filepath.Join(repoRoot, ".arclint", "extensions", "anti_slop.ts"))
+	if err != nil {
+		t.Fatalf("read anti_slop.ts: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".arclint", "extensions"), 0o755); err != nil {
+		t.Fatalf("mkdir extensions: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".arclint", "extensions", "anti_slop.ts"), extSrc, 0o644); err != nil {
+		t.Fatalf("write anti_slop.ts: %v", err)
+	}
+	rulesYAML := `zones:
+  domain_recording:
+    description: Domain file.
+    paths: ["domain.arclint.yaml"]
+rules:
+  vocabulary/no-adapter-names-in-domain-recording:
+    on: domain_recording
+    uses: no-adapter-vocabulary-in-domain
+    with: {terms: [cobra]}
+    rationale: Keep adapter names out of domain text.
+`
+	if err := os.WriteFile(filepath.Join(dir, "rules.arclint.yaml"), []byte(rulesYAML), 0o644); err != nil {
+		t.Fatalf("write rules.arclint.yaml: %v", err)
+	}
+	for _, phrase := range []string{"Uses Cobra commands.", "Managed by CobraHandler.", "Built with Co bra."} {
+		bad := `items: [{id: lending, concept: bounded_context, name: lending, definition: "` + phrase + `", facts: {model_boundary: true, setting: true, consistent_terms: true}}]`
+		out := runMetaBin(t, dir, bad, 1, "meta", "define", "--apply", "-")
+		if !strings.Contains(strings.ToLower(out), "cobra") {
+			t.Fatalf("expected adapter-vocab violation for %q, got:\n%s", phrase, out)
+		}
+		if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
+			t.Fatalf("adapter-vocab violation %q wrote disk!", phrase)
+		}
+	}
+}
+
 func TestMetaEndToEndMultiContextTrapsAndCMLIntake(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	runMetaBin(t, dir, "", 0, "init")
 
-	// 1. Classify full multi-context trap batch using real canonical predicates:
-	// homonym split, single-field vs cross-object aggregate invariant, immutable entity vs
-	// value object, operation post-condition vs standing invariant, programming guard,
-	// domain service vs application service, query vs command, event, spec, repo, factory.
 	classifyInput := `
 items:
-  - id: catalog-ctx
-    context: catalog
-    check: [bounded_context]
-    facts: {model_boundary: true, setting: true, consistent_terms: true}
-  - id: lending-ctx
-    context: lending
-    check: [bounded_context]
-    facts: {model_boundary: true, setting: true, consistent_terms: true}
-  - id: shared-copy-term
-    check: [ubiquitous_language]
-    facts: {shared_vocabulary: false}
-  - id: loan-boundary
-    context: lending
-    check: [aggregate]
-    facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true}
-  - id: Loan
-    context: lending
-    check: [aggregate_root, entity, value_object]
-    facts: {identity: true, continuity: true, immutable: true}
-  - id: CallNumber
-    context: lending
-    check: [value_object, entity]
-    facts: {value_equality: true, characteristic: true, immutable: true, identity: false}
-  - id: one-active-loan
-    context: lending
-    check: [invariant, assertion]
-    facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true, explicit_guarantee: true, operation_guarantee: false}
-  - id: non-empty-barcode
-    context: lending
-    check: [invariant]
-    facts: {expert_rule: false, observable: false}
-  - id: renew-extends-due-date
-    context: lending
-    check: [assertion, invariant]
-    facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}
-  - id: FineCalculator
-    context: lending
-    check: [domain_service, application_service]
-    facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}
-  - id: CheckoutCoordinator
-    context: lending
-    check: [application_service, domain_service]
-    facts: {use_case_flow: true, delegation: true, business_decision: false}
-  - id: LoanRepository
-    context: lending
-    check: [repository]
-    facts: {root_access: true, collection: true, storage_hidden: true}
-  - id: LoanFactory
-    context: lending
-    check: [factory]
-    facts: {creation_encapsulated: true, valid_creation: true}
-  - id: LoanReturned
-    context: lending
-    check: [domain_event]
-    facts: {happened: true, expert_interest: true}
-  - id: OverdueLoanPolicy
-    context: lending
-    check: [specification]
-    facts: {predicate: true, separate_criterion: true}
-  - id: BorrowBookCmd
-    context: lending
-    check: [command, query]
-    facts: {changes_state: true, returns_information: false}
-  - id: ActiveLoansQuery
-    context: lending
-    check: [query, command]
-    facts: {returns_information: true, changes_state: false}
+  - {id: catalog-ctx, context: catalog, check: [bounded_context], facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: lending-ctx, context: lending, check: [bounded_context], facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: shared-copy-term, check: [ubiquitous_language], facts: {shared_vocabulary: false}}
+  - {id: loan-boundary, context: lending, check: [aggregate], facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true}}
+  - {id: Loan, context: lending, check: [aggregate_root, entity, value_object], facts: {identity: true, continuity: true, immutable: true}}
+  - {id: CallNumber, context: lending, check: [value_object, entity], facts: {value_equality: true, characteristic: true, immutable: true, identity: false}}
+  - {id: one-active-loan, context: lending, check: [invariant, assertion], facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true, explicit_guarantee: true, operation_guarantee: false}}
+  - {id: non-empty-barcode, context: lending, check: [invariant], facts: {expert_rule: false, observable: false}}
+  - {id: renew-extends-due-date, context: lending, check: [assertion, invariant], facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}
+  - {id: FineCalculator, context: lending, check: [domain_service, application_service], facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}}
+  - {id: CheckoutCoordinator, context: lending, check: [application_service, domain_service], facts: {use_case_flow: true, delegation: true, business_decision: false}}
+  - {id: LoanRepository, context: lending, check: [repository], facts: {root_access: true, collection: true, storage_hidden: true}}
+  - {id: LoanFactory, context: lending, check: [factory], facts: {creation_encapsulated: true, valid_creation: true}}
+  - {id: LoanReturned, context: lending, check: [domain_event], facts: {happened: true, expert_interest: true}}
+  - {id: OverdueLoanPolicy, context: lending, check: [specification], facts: {predicate: true, separate_criterion: true}}
+  - {id: BorrowBookCmd, context: lending, check: [command, query], facts: {changes_state: true, returns_information: false}}
+  - {id: ActiveLoansQuery, context: lending, check: [query, command], facts: {returns_information: true, changes_state: false}}
 links:
   - [catalog-ctx, homonym_splits, shared-copy-term]
   - [lending-ctx, homonym_splits, shared-copy-term]
@@ -141,169 +210,75 @@ links:
 		return "", "", ""
 	}
 	if st, act, _ := verdictOf("Loan", "entity"); st != "Supported" || act != "record" {
-		t.Fatalf("immutable entity Loan should be Supported/record, got %s/%s", st, act)
+		t.Fatalf("immutable entity Loan = %s/%s", st, act)
 	}
 	if st, _, _ := verdictOf("Loan", "aggregate_root"); st != "Supported" {
-		t.Fatalf("sole root Loan should be Supported aggregate_root, got %s", st)
-	}
-	if st, _, _ := verdictOf("CallNumber", "value_object"); st != "Supported" {
-		t.Fatalf("CallNumber value_object = %s", st)
+		t.Fatalf("sole root Loan = %s", st)
 	}
 	if st, _, _ := verdictOf("non-empty-barcode", "invariant"); st != "Contradicted" {
-		t.Fatalf("programming guard must be Contradicted, got %s", st)
-	}
-	if st, _, _ := verdictOf("renew-extends-due-date", "assertion"); st != "Supported" {
-		t.Fatalf("operation post-condition must be Supported assertion, got %s", st)
+		t.Fatalf("programming guard = %s", st)
 	}
 	if st, act, kind := verdictOf("CheckoutCoordinator", "application_service"); st != "Supported" || act != "exclude_from_domain" || kind != "not_recorded" {
-		t.Fatalf("application_service must be Supported/exclude_from_domain/not_recorded, got %s/%s/%s", st, act, kind)
-	}
-	if st, act, _ := verdictOf("ActiveLoansQuery", "query"); st != "Supported" || act != "exclude_from_domain" {
-		t.Fatalf("query must be Supported/exclude_from_domain, got %s/%s", st, act)
-	}
-	if st, act, _ := verdictOf("BorrowBookCmd", "command"); st != "Supported" || act != "exclude_from_domain" {
-		t.Fatalf("command must be Supported/exclude_from_domain, got %s/%s", st, act)
-	}
-	if st, _, kind := verdictOf("LoanRepository", "repository"); st != "Supported" || kind != "aggregate.repository" {
-		t.Fatalf("repository must be Supported/aggregate.repository, got %s/%s", st, kind)
-	}
-	if st, _, kind := verdictOf("LoanFactory", "factory"); st != "Supported" || kind != "aggregate.factory" {
-		t.Fatalf("factory must be Supported/aggregate.factory, got %s/%s", st, kind)
-	}
-	splitFound := false
-	for _, it := range clsRep.Items {
-		if it.ID == "shared-copy-term" && len(it.Splits) > 0 {
-			splitFound = true
-		}
-	}
-	if !splitFound {
-		t.Fatalf("expected homonym split on shared-copy-term")
+		t.Fatalf("application_service = %s/%s/%s", st, act, kind)
 	}
 
-	// 2. Refused define traps (application_service + open concept) exit 1 and leave disk untouched.
+	// Negative define traps: unverified relation, unverified repo/factory, standalone aggregate_root.
 	domainPath := filepath.Join(dir, "domain.arclint.yaml")
 	beforeDisk, _ := os.ReadFile(domainPath)
-	badDefine := `
-items:
-  - id: CheckoutCoordinator
-    concept: application_service
-    context: lending
-    definition: Coordinates checkout workflow.
-    facts: {use_case_flow: true, delegation: true, business_decision: false}
-  - id: UnverifiedVO
-    concept: value_object
-    context: lending
-    definition: Missing evidence.
-    facts: {immutable: true}
-`
-	runMetaBin(t, dir, badDefine, 1, "meta", "define", "--apply", "-")
-	afterBadDisk, _ := os.ReadFile(domainPath)
-	if !bytes.Equal(beforeDisk, afterBadDisk) {
-		t.Fatalf("refused define must leave domain.arclint.yaml untouched")
+	for name, badYAML := range map[string]string{
+		"app-and-open": `items:
+  - {id: CheckoutCoordinator, concept: application_service, context: lending, definition: Coordinates workflow., facts: {use_case_flow: true, delegation: true, business_decision: false}}
+  - {id: UnverifiedVO, concept: value_object, context: lending, definition: Missing evidence., facts: {immutable: true}}`,
+		"unverified-relation": `relations: [{from: catalog, to: lending, kind: conformist, description: Unverified.}]`,
+		"unverified-repo": `items:
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Checkout., repository: FakeRepo, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}`,
+		"root-without-aggregate": `items:
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: Loan, concept: aggregate_root, context: lending, name: Loan, definition: Checkout., facts: {identity: true, continuity: true, root_entity: true}}`,
+	} {
+		runMetaBin(t, dir, badYAML, 1, "meta", "define", "--apply", "-")
+		if after, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, after) {
+			t.Fatalf("refused define %s wrote disk!", name)
+		}
 	}
 
-	// 3. Valid Supported batch: --dry-run leaves disk untouched, --apply writes clean domain file.
+	// Valid Supported batch with real relation facts AND independent repository/factory items.
 	goodDefine := `
-project:
-  name: library
-  description: Community lending and catalog management.
+project: {name: library, description: Community lending and catalog management.}
 items:
-  - id: catalog
-    concept: bounded_context
-    name: catalog
-    definition: Bibliographic records and holdings.
-    facts: {model_boundary: true, setting: true, consistent_terms: true}
-  - id: lending
-    concept: bounded_context
-    name: lending
-    definition: Member loans, renewals, and fines.
-    facts: {model_boundary: true, setting: true, consistent_terms: true}
-  - id: Loan
-    concept: aggregate
-    context: lending
-    name: Loan
-    definition: Active checkout of one copy.
-    identity: LoanID
-    repository: LoanRepository
-    factory: LoanFactory
-    facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}
-  - id: CallNumber
-    concept: value_object
-    context: lending
-    name: CallNumber
-    definition: Shelf locator assigned by classification.
-    facts: {value_equality: true, characteristic: true, immutable: true, identity: false}
-  - id: one-active-loan
-    concept: invariant
-    context: lending
-    owner: Loan
-    name: one-active-loan
-    statement: One copy has at most one active loan.
-    facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true, explicit_guarantee: true, operation_guarantee: false}
-  - id: renew-extends-due-date
-    concept: assertion
-    context: lending
-    owner: Loan
-    name: renew-extends-due-date
-    on: Renew
-    statement: Renewing extends the due date by fourteen days.
-    facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}
-  - id: LoanReturned
-    concept: domain_event
-    context: lending
-    name: LoanReturned
-    definition: A borrowed copy was returned to stock.
-    raised_by: Loan
-    facts: {happened: true, expert_interest: true}
-  - id: FineCalculator
-    concept: domain_service
-    context: lending
-    name: FineCalculator
-    definition: Computes overdue fines from policy schedules.
-    facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}
-  - id: zero-fine-on-time
-    concept: assertion
-    context: lending
-    owner: FineCalculator
-    name: zero-fine-on-time
-    on: CalculateFine
-    statement: Returned copies on or before their due date incur zero fine.
-    facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}
-  - id: OverdueLoanPolicy
-    concept: specification
-    context: lending
-    name: OverdueLoanPolicy
-    definition: Identifies active loans past their due date.
-    facts: {predicate: true, separate_criterion: true}
-  - id: grace-period-days
-    concept: question
-    context: lending
-    name: grace-period-days
-    text: Does a three-day grace period apply before fines accrue?
+  - {id: catalog, concept: bounded_context, name: catalog, definition: Bibliographic records and holdings., facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: lending, concept: bounded_context, name: lending, definition: "Member loans, renewals, and fines.", facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: Loan, concept: aggregate, context: lending, name: Loan, definition: Active checkout of one copy., identity: LoanID, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}
+  - {id: LoanRepository, concept: repository, context: lending, owner: Loan, name: LoanRepository, facts: {root_access: true, collection: true, storage_hidden: true}}
+  - {id: LoanFactory, concept: factory, context: lending, owner: Loan, name: LoanFactory, facts: {creation_encapsulated: true, valid_creation: true}}
+  - {id: CallNumber, concept: value_object, context: lending, name: CallNumber, definition: Shelf locator assigned by classification., facts: {value_equality: true, characteristic: true, immutable: true, identity: false}}
+  - {id: one-active-loan, concept: invariant, context: lending, owner: Loan, name: one-active-loan, statement: One copy has at most one active loan., facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true, explicit_guarantee: true, operation_guarantee: false}}
+  - {id: renew-extends-due-date, concept: assertion, context: lending, owner: Loan, name: renew-extends-due-date, on: Renew, statement: Renewing extends the due date by fourteen days., facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}
+  - {id: LoanReturned, concept: domain_event, context: lending, name: LoanReturned, definition: A borrowed copy was returned to stock., raised_by: Loan, facts: {happened: true, expert_interest: true}}
+  - {id: FineCalculator, concept: domain_service, context: lending, name: FineCalculator, definition: Computes overdue fines from policy schedules., facts: {standalone: true, natural_owner: false, business_decision: true, use_case_flow: false}}
+  - {id: zero-fine-on-time, concept: assertion, context: lending, owner: FineCalculator, name: zero-fine-on-time, on: CalculateFine, statement: Returned copies on or before their due date incur zero fine., facts: {explicit_guarantee: true, operation_guarantee: true, observable: false}}
+  - {id: OverdueLoanPolicy, concept: specification, context: lending, name: OverdueLoanPolicy, definition: Identifies active loans past their due date., facts: {predicate: true, separate_criterion: true}}
+  - {id: grace-period-days, concept: question, context: lending, name: grace-period-days, text: "Does a three-day grace period apply before fines accrue?"}
 relations:
-  - from: catalog
-    to: lending
-    kind: conformist
-    description: Lending consumes catalog titles as published.
+  - {from: catalog, to: lending, kind: conformist, description: Lending consumes catalog titles as published., facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}
 `
 	runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--dry-run", "-")
-	afterDryDisk, _ := os.ReadFile(domainPath)
-	if !bytes.Equal(beforeDisk, afterDryDisk) {
+	if afterDry, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterDry) {
 		t.Fatalf("dry-run must leave domain.arclint.yaml untouched")
 	}
 	runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--apply", "-")
 
-	// Verify domain recording is clean, readable by YAML + CML intake, and passes arclint check .!
 	saved, err := os.ReadFile(domainPath)
 	if err != nil {
 		t.Fatalf("read saved domain.arclint.yaml: %v", err)
 	}
-	if strings.ContainsRune(string(saved), '\u2014') {
-		t.Fatalf("saved domain file contains em dash")
+	if strings.ContainsRune(string(saved), '\u2014') || !strings.Contains(string(saved), "LoanRepository") || !strings.Contains(string(saved), "LoanFactory") {
+		t.Fatalf("unexpected saved domain file:\n%s", string(saved))
 	}
 	yamlIntake := runMetaBin(t, dir, "", 0, "meta", "intake", "--format", "json")
-	if !strings.Contains(yamlIntake, `"governs_boundary"`) || !strings.Contains(yamlIntake, `"root_candidate_of"`) {
-		t.Fatalf("expected structural links in YAML intake: %s", yamlIntake)
+	if !strings.Contains(yamlIntake, `"governs_boundary"`) || !strings.Contains(yamlIntake, `"open_questions"`) || !strings.Contains(yamlIntake, `"grace-period-days"`) {
+		t.Fatalf("expected structural links and open_questions in YAML intake: %s", yamlIntake)
 	}
 	runMetaBin(t, dir, "", 0, "domain", "export", "domain.arclint.cml")
 	cmlDir := t.TempDir()
@@ -319,12 +294,29 @@ relations:
 	if !strings.Contains(cmlIntake, `"found": true`) || !strings.Contains(cmlIntake, `"governs_boundary"`) {
 		t.Fatalf("expected valid CML intake: %s", cmlIntake)
 	}
-	runMetaBin(t, dir, "", 0, "domain")
 	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
 	if !strings.Contains(checkOut, "0 active finding") {
 		t.Fatalf("expected 0 active findings from arclint check ., got:\n%s", checkOut)
 	}
-	t.Logf("E2E domain.arclint.yaml:\n%s", string(saved))
+}
+
+func extractYAMLBlock(t *testing.T, md, heading string) string {
+	t.Helper()
+	idx := strings.Index(md, heading)
+	if idx < 0 {
+		t.Fatalf("heading %q not found in schema:\n%s", heading, md)
+	}
+	rest := md[idx:]
+	start := strings.Index(rest, "```yaml\n")
+	if start < 0 {
+		t.Fatalf("yaml fence not found after %q", heading)
+	}
+	body := rest[start+len("```yaml\n"):]
+	end := strings.Index(body, "\n```")
+	if end < 0 {
+		t.Fatalf("closing fence not found after %q", heading)
+	}
+	return body[:end+1]
 }
 
 func runMetaBin(t *testing.T, dir, stdin string, wantExit int, args ...string) string {

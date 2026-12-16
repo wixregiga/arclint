@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,14 +13,13 @@ import (
 )
 
 const (
-	metaFmtMD   = "md"
-	metaFmtJSON = "json"
-	metaFmtFlag = "format"
-	metaDefCmd  = "define"
+	metaFmtMD, metaFmtJSON, metaFmtFlag = "md", "json", "format"
+	metaDefCmd                          = "define"
 )
 
-// MetaCodec decodes LLM-friendly JSON/YAML inputs and writes compact outputs.
+// MetaCodec decodes strict JSON/YAML meta inputs and renders compact outputs.
 type MetaCodec interface {
+	ValidateFormat(subcmd, format string) error
 	DecodeBatch(raw []byte) (application.ClassificationBatch, error)
 	DecodeDefine(raw []byte) (application.DefineBatch, error)
 	WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error
@@ -30,119 +30,139 @@ type MetaCodec interface {
 
 // NewMetaCommand builds `arclint meta` with schema, classify, intake, and define.
 func NewMetaCommand(classify application.ClassifyDomain, intake application.IntakeDomain, define application.DefineClassifiedDomain, codec MetaCodec) Command {
-	fmtFlag := func(opts ...string) Flag {
-		return Flag{Name: metaFmtFlag, Default: metaFmtMD, Doc: "output format: " + strings.Join(opts, ", "), Options: opts}
+	sub := func(name, short string, maxArgs int, fmts []string, extra []Flag, fn func(Context, string) error) Command {
+		flags := append([]Flag{{Name: metaFmtFlag, Default: metaFmtMD, Doc: "output format: " + strings.Join(fmts, ", "), Options: fmts}}, extra...)
+		return Command{
+			Name: name, Short: short, MaxArgs: maxArgs, Flags: flags,
+			Run: func(ctx Context) error {
+				format := ctx.String(metaFmtFlag)
+				if name == "classify" && ctx.Bool("stream") && !ctx.Changed(metaFmtFlag) {
+					format = metaFmtJSON
+				}
+				if err := codec.ValidateFormat(name, format); err != nil {
+					return ConfigError(err)
+				}
+				if err := fn(ctx, format); err != nil {
+					var exitErr *ExitError
+					if errors.As(err, &exitErr) {
+						return err
+					}
+					return ConfigError(err)
+				}
+				return nil
+			},
+		}
 	}
 	return Command{
 		Name: "meta", Short: "classify domain candidates against the canonical DDD meta-model",
 		Subcommands: []Command{
-			{
-				Name: "schema", Short: "print the compact black-box classification schema", Flags: []Flag{fmtFlag(metaFmtMD, metaFmtJSON)},
-				Run: func(ctx Context) error {
-					doc, err := classify.Schema()
-					if err == nil {
-						err = codec.WriteSchema(ctx.Stdout, doc, ctx.String(metaFmtFlag))
-					}
-					return wrapMetaErr(err)
-				},
-			},
-			{
-				Name: "classify", Short: "classify candidate evidence from a file or stdin", MaxArgs: 1,
-				Flags: []Flag{
-					fmtFlag(metaFmtMD, metaFmtJSON, "yaml"),
-					{Name: "all", Bool: true, Doc: "include Open concepts in output"},
-					{Name: "no-rank", Bool: true, Doc: "skip next-question ranking"},
-					{Name: "stream", Bool: true, Doc: "read NDJSON batches on stdin over one warm session"},
-				},
-				Run: func(ctx Context) error {
-					if ctx.Bool("stream") {
-						return runMetaStream(ctx, classify, codec)
-					}
-					raw, err := readMetaInput(ctx)
-					if err != nil {
-						return ConfigError(err)
-					}
-					batch, err := codec.DecodeBatch(raw)
-					if err != nil {
-						return ConfigError(err)
-					}
-					batch.Rank, batch.ShowAll = !ctx.Bool("no-rank"), ctx.Bool("all")
-					rep, err := classify.Execute(batch)
-					if err == nil {
-						err = codec.WriteReport(ctx.Stdout, rep, ctx.String(metaFmtFlag), false)
-					}
-					return wrapMetaErr(err)
-				},
-			},
-			{
-				Name: "intake", Short: "extract candidate skeletons from the repository's domain file", MaxArgs: 1,
-				Flags: []Flag{{Name: "classify", Bool: true, Doc: "classify extracted candidates"}, fmtFlag(metaFmtMD, metaFmtJSON)},
-				Run: func(ctx Context) error {
-					res, err := intake.Execute(ctx.Bool("classify"))
-					if err == nil {
-						err = codec.WriteIntake(ctx.Stdout, res, ctx.String(metaFmtFlag))
-					}
-					return wrapMetaErr(err)
-				},
-			},
-			{
-				Name: metaDefCmd, Short: "classify evidence and record only Supported domain entries", MaxArgs: 1,
-				Flags: []Flag{
-					{Name: "apply", Bool: true, Doc: "write validated changes atomically"},
-					{Name: "dry-run", Bool: true, Doc: "validate and preview without writing (default)"},
-					fmtFlag(metaFmtMD, metaFmtJSON),
-				},
-				Run: func(ctx Context) error {
-					raw, err := readMetaInput(ctx)
-					if err != nil {
-						return ConfigError(err)
-					}
-					batch, err := codec.DecodeDefine(raw)
-					if err != nil {
-						return ConfigError(err)
-					}
-					res, err := define.Execute(batch, ctx.Bool("apply") && !ctx.Bool("dry-run"))
-					if err == nil {
-						err = codec.WriteDefine(ctx.Stdout, res, ctx.String(metaFmtFlag))
-					}
-					if err != nil {
-						return ConfigError(err)
-					}
-					if len(res.Refusals) > 0 || len(res.Errors) > 0 {
-						return ViolationsExit()
-					}
-					return nil
-				},
-			},
+			sub("schema", "print the executable black-box classification schema", 0, []string{metaFmtMD, metaFmtJSON}, nil, func(ctx Context, format string) error {
+				doc, err := classify.Schema()
+				if err != nil {
+					return fmt.Errorf("meta schema: %w", err)
+				}
+				if err := codec.WriteSchema(ctx.Stdout, doc, format); err != nil {
+					return fmt.Errorf("write schema: %w", err)
+				}
+				return nil
+			}),
+			sub("classify", "classify candidate evidence from a file or stdin", 1, []string{metaFmtMD, metaFmtJSON, "yaml"}, []Flag{
+				{Name: "all", Bool: true, Doc: "include Open concepts in output"},
+				{Name: "no-rank", Bool: true, Doc: "skip next-question ranking"},
+				{Name: "stream", Bool: true, Doc: "read NDJSON batches from file or stdin over one warm session"},
+			}, func(ctx Context, format string) error {
+				if ctx.Bool("stream") {
+					return runMetaStream(ctx, classify, codec, format)
+				}
+				raw, err := readMetaInput(ctx)
+				if err != nil {
+					return err
+				}
+				batch, err := codec.DecodeBatch(raw)
+				if err != nil {
+					return fmt.Errorf("meta classify: %w", err)
+				}
+				batch.Rank, batch.ShowAll = !ctx.Bool("no-rank"), ctx.Bool("all")
+				rep, err := classify.Execute(batch)
+				if err != nil {
+					return fmt.Errorf("meta classify: %w", err)
+				}
+				if err := codec.WriteReport(ctx.Stdout, rep, format, false); err != nil {
+					return fmt.Errorf("write report: %w", err)
+				}
+				return nil
+			}),
+			sub("intake", "extract candidate skeletons from the repository's domain file", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
+				{Name: "classify", Bool: true, Doc: "classify extracted candidates"},
+				{Name: "all", Bool: true, Doc: "include full traces and alternatives in classified intake"},
+			}, func(ctx Context, format string) error {
+				res, err := intake.Execute(ctx.Bool("classify"), ctx.Bool("all"))
+				if err != nil {
+					return fmt.Errorf("meta intake: %w", err)
+				}
+				if err := codec.WriteIntake(ctx.Stdout, res, format); err != nil {
+					return fmt.Errorf("write intake: %w", err)
+				}
+				return nil
+			}),
+			sub(metaDefCmd, "classify evidence and record only Supported domain entries", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
+				{Name: "apply", Bool: true, Doc: "write validated changes atomically"},
+				{Name: "dry-run", Bool: true, Doc: "validate and preview without writing (default)"},
+			}, func(ctx Context, format string) error {
+				raw, err := readMetaInput(ctx)
+				if err != nil {
+					return err
+				}
+				batch, err := codec.DecodeDefine(raw)
+				if err != nil {
+					return fmt.Errorf("meta define: %w", err)
+				}
+				res, err := define.Execute(batch, ctx.Bool("apply") && !ctx.Bool("dry-run"))
+				if err != nil {
+					return fmt.Errorf("meta define: %w", err)
+				}
+				if err := codec.WriteDefine(ctx.Stdout, res, format); err != nil {
+					return fmt.Errorf("write define: %w", err)
+				}
+				if len(res.Refusals) > 0 || len(res.Errors) > 0 {
+					return ViolationsExit()
+				}
+				return nil
+			}),
 		},
 	}
 }
 
-func runMetaStream(ctx Context, classify application.ClassifyDomain, codec MetaCodec) error {
-	format := ctx.String(metaFmtFlag)
-	if !ctx.Changed(metaFmtFlag) {
-		format = metaFmtJSON
+func runMetaStream(ctx Context, classify application.ClassifyDomain, codec MetaCodec, format string) error {
+	r := ctx.Stdin
+	if len(ctx.Args) > 0 && strings.TrimSpace(ctx.Args[0]) != "" && strings.TrimSpace(ctx.Args[0]) != "-" {
+		f, err := os.Open(ctx.Args[0])
+		if err != nil {
+			return fmt.Errorf("open %s: %w", ctx.Args[0], err)
+		}
+		defer func() { _ = f.Close() }()
+		r = f
 	}
-	sc := bufio.NewScanner(ctx.Stdin)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	err := classify.ExecuteStream(func() (application.ClassificationBatch, bool, error) {
+	if err := classify.ExecuteStream(func() (application.ClassificationBatch, bool, error) {
 		for sc.Scan() {
-			line := bytes.TrimSpace(sc.Bytes())
-			if len(line) == 0 {
-				continue
+			if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
+				batch, err := codec.DecodeBatch(line)
+				if err != nil {
+					return application.ClassificationBatch{}, false, fmt.Errorf("decode stream batch: %w", err)
+				}
+				batch.Rank, batch.ShowAll = !ctx.Bool("no-rank"), ctx.Bool("all")
+				return batch, true, nil
 			}
-			batch, err := codec.DecodeBatch(line)
-			if err != nil {
-				return application.ClassificationBatch{}, false, fmt.Errorf("decode stream batch: %w", err)
-			}
-			batch.Rank, batch.ShowAll = !ctx.Bool("no-rank"), ctx.Bool("all")
-			return batch, true, nil
 		}
 		return application.ClassificationBatch{}, false, sc.Err()
 	}, func(rep application.ClassificationReport) error {
 		return codec.WriteReport(ctx.Stdout, rep, format, format == metaFmtJSON)
-	})
-	return wrapMetaErr(err)
+	}); err != nil {
+		return fmt.Errorf("meta stream: %w", err)
+	}
+	return nil
 }
 
 func readMetaInput(ctx Context) ([]byte, error) {
@@ -158,11 +178,4 @@ func readMetaInput(ctx Context) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: %w", ctx.Args[0], err)
 	}
 	return data, nil
-}
-
-func wrapMetaErr(err error) error {
-	if err != nil {
-		return ConfigError(err)
-	}
-	return nil
 }

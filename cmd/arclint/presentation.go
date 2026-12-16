@@ -14,6 +14,8 @@ const (
 	presentationFormatHuman = "human"
 	presentationFormatJSON  = "json"
 	metaCommandName         = "meta"
+	flagFormat              = "--format"
+	flagNoColor             = "--no-color"
 )
 
 // resolvePresentation peels process-level --format and --no-color from
@@ -28,8 +30,15 @@ const (
 // Shell completion invocations leave argv untouched and select plain so
 // Cobra root flag completion still sees --format.
 func resolvePresentation(args []string, noColorEnv string, stdoutIsTTY bool) (cli.RendererName, []string, error) {
-	if isCompletionInvocation(args) || firstPositional(args) == metaCommandName {
+	if isCompletionInvocation(args) {
 		return cli.RendererPlain, args, nil
+	}
+	if firstPositional(args) == metaCommandName {
+		norm, err := normalizeMetaArgs(args)
+		if err != nil {
+			return "", nil, err
+		}
+		return cli.RendererPlain, norm, nil
 	}
 
 	format := presentationFormatHuman
@@ -42,18 +51,18 @@ func resolvePresentation(args []string, noColorEnv string, stdoutIsTTY bool) (cl
 			break
 		}
 		switch {
-		case a == "--format":
+		case a == flagFormat:
 			if i+1 >= len(args) {
 				return "", nil, fmt.Errorf("--format requires a value")
 			}
 			i++
 			format = args[i]
-		case strings.HasPrefix(a, "--format="):
-			format = strings.TrimPrefix(a, "--format=")
-		case a == "--no-color":
+		case strings.HasPrefix(a, flagFormat+"="):
+			format = strings.TrimPrefix(a, flagFormat+"=")
+		case a == flagNoColor:
 			noColor = true
-		case strings.HasPrefix(a, "--no-color="):
-			parsed, err := parseNoColorEqual(strings.TrimPrefix(a, "--no-color="))
+		case strings.HasPrefix(a, flagNoColor+"="):
+			parsed, err := parseNoColorEqual(strings.TrimPrefix(a, flagNoColor+"="))
 			if err != nil {
 				return "", nil, err
 			}
@@ -101,4 +110,41 @@ func isCompletionInvocation(args []string) bool {
 	default:
 		return false
 	}
+}
+
+// normalizeMetaArgs strips global --no-color and forwards any leading --format
+// into the meta subcommand so repositoryPath always sees args[0] == "meta".
+func normalizeMetaArgs(args []string) ([]string, error) {
+	var rest []string
+	var leadFmt string
+	seenMeta, hasSubFmt := false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(rest, args[i:]...), nil
+		}
+		switch {
+		case a == flagNoColor:
+		case strings.HasPrefix(a, flagNoColor+"="):
+			if _, err := parseNoColorEqual(strings.TrimPrefix(a, flagNoColor+"=")); err != nil {
+				return nil, err
+			}
+		case !seenMeta && a == flagFormat:
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("--format requires a value")
+			}
+			i++
+			leadFmt = args[i]
+		case !seenMeta && strings.HasPrefix(a, flagFormat+"="):
+			leadFmt = strings.TrimPrefix(a, flagFormat+"=")
+		default:
+			seenMeta = seenMeta || a == metaCommandName
+			hasSubFmt = hasSubFmt || (seenMeta && (a == flagFormat || strings.HasPrefix(a, flagFormat+"=")))
+			rest = append(rest, a)
+		}
+	}
+	if leadFmt != "" && !hasSubFmt && len(rest) >= 2 {
+		return append(append(append([]string(nil), rest[:2]...), flagFormat, leadFmt), rest[2:]...), nil
+	}
+	return rest, nil
 }
