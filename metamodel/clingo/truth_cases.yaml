@@ -168,3 +168,32 @@
     signed: {invariant: Supported}
     refused: {invariant: Contradicted}
   trace: [signed, invariant, owner, "approved on Friday"]
+- name: Bidirectional root synchronization traces forward without cycle edges.
+  candidates:
+    - cid: boundary
+      direct_facts:
+        - [identity, "yes", "tracked by asset tag"]
+        - [continuity, "yes", "keeps identity over engine hours"]
+        - [one_root, "yes", "single root entry point"]
+  expect:
+    boundary: {aggregate_root: Supported}
+  trace: [boundary, aggregate_root, implication, "single root entry point"]
+  acyclic: [boundary, aggregate_root]
+- name: Deferred aggregate enumerates both minimal proof alternatives and all four single-answer refutations.
+  candidates:
+    - cid: boundary
+      direct_facts:
+        - [invariant_boundary, "yes", "no double booking"]
+        - [immediate_exclusivity_required, "yes", "block simultaneous claim"]
+  expect:
+    boundary: {aggregate: Deferred}
+  minimal: [boundary, aggregate, 3, 1]
+  alternatives: [boundary, aggregate, 2, 4]
+- name: Explicit guarantee enumerates both single-answer proof paths for Assertion.
+  candidates:
+    - cid: guarantee
+      direct_facts: [[explicit_guarantee, "yes", "written contract"]]
+  expect:
+    guarantee: {assertion: Open}
+  minimal: [guarantee, assertion, 1, 2]
+  alternatives: [guarantee, assertion, 2, 1]

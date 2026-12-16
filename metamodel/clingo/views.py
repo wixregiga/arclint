@@ -159,26 +159,67 @@ def catalog(meta):
 
 def card(data, key):
     concept = data["concepts"][key]
-    lines = [concept["title"], concept["summary"], "", "Canonical criteria"]
+    title_line = f"{concept['title']}  ({concept['group']}, {concept['phase']})"
+    lines = [
+        title_line,
+        "=" * len(title_line),
+        concept["summary"],
+        "",
+        "Canonical criteria",
+    ]
     questions = {q["key"]: q for q in concept["interview"]["questions"]}
+    obs_prompts = data["conventions"]["observations"]
     roles = {"test": "Require", "any": "One of", "discuss": "Discuss"}
+
+    def format_source(source):
+        work = data["sources"][source["work"]]
+        page = f", p. {source['page']}" if source["page"] else ""
+        if "paraphrase" in source:
+            return (
+                f"    {work['author']}, {source['section']}{page} · {work['standing']} "
+                f"[paraphrase — not verbatim]: {source['paraphrase']}"
+            )
+        return (
+            f"    {work['author']}, {source['section']}{page} · {work['standing']} "
+            f"[verbatim]: “{source['excerpt']}”"
+        )
+
+    def append_observations(pred_key):
+        q = questions.get(pred_key)
+        if not q:
+            return
+        for obs in q.get("observations", []):
+            obs_prompt = obs_prompts.get(obs["ask"], {}).get("prompt", "")
+            lines.append(
+                f"    fed by observable {obs['ask']} = {obs['answer']} -> {pred_key} = {obs['implies']} ({obs['rule']})"
+            )
+            if obs_prompt:
+                lines.append(f'      prompt: "{obs_prompt}"')
+
     for rule in concept["criteria"]:
         p = rule["predicate"]
+        inherited = ""
+        if "inherited_from" in rule:
+            parent_title = data["concepts"][rule["inherited_from"]]["title"]
+            inherited = f" [inherited from {parent_title} via specializes]"
         lines.append(
-            f"  {roles[rule['role']]} {p} = {rule['expected']} ({rule['provenance']})"
+            f"  {roles[rule['role']]} {p} = {rule['expected']} ({rule['provenance']}){inherited}"
         )
         for source in rule["citations"]:
-            work = data["sources"][source["work"]]
-            page = f", p. {source['page']}" if source["page"] else ""
-            text = source.get("paraphrase") or "“" + source["excerpt"] + "”"
-            lines.append(
-                f"    {work['author']}, {source['section']}{page} · {work['standing']} · {text}"
-            )
-    lines.extend(["", "Relationships"])
+            lines.append(format_source(source))
+        append_observations(p)
+        q = questions.get(p)
+        if q and q.get("review"):
+            lines.append(f"    if it fails: {q['review']}")
+
+    lines.extend(["", "Relationships (5 DAG fields)"])
+    rel_count = 0
     for kind, edges in concept["relations"].items():
         for edge in edges:
+            rel_count += 1
+            basis = f" — {edge['basis']}" if edge.get("basis") else ""
             lines.append(
-                f"  {kind.replace('_', ' ')} {data['concepts'][edge['target']]['title']} ({edge['provenance']})"
+                f"  {kind.replace('_', ' ')} {data['concepts'][edge['target']]['title']} ({edge['provenance']}{basis})"
             )
     for other, entry in data["concepts"].items():
         for kind, phrase in (
@@ -187,18 +228,61 @@ def card(data, key):
             ("can_cause", "Can follow"),
         ):
             if any(e["target"] == key for e in entry["relations"][kind]):
+                rel_count += 1
                 lines.append(f"  {phrase} {entry['title']}")
+    if rel_count == 0:
+        lines.append("  none declared")
+
+    # Neighbor contrasts: other concepts sharing any test/any predicate
+    my_preds = {
+        r["predicate"]: (r["role"], r["expected"])
+        for r in concept["criteria"] + concept["interview"]["additional_criteria"]
+        if r["role"] in ("test", "any")
+    }
+    contrasts = []
+    for other_key, other_entry in data["concepts"].items():
+        if other_key == key:
+            continue
+        other_rules = other_entry["criteria"] + other_entry["interview"]["additional_criteria"]
+        shared = []
+        for r in other_rules:
+            if r["role"] in ("test", "any") and r["predicate"] in my_preds:
+                _, my_exp = my_preds[r["predicate"]]
+                relation = "agrees on" if my_exp == r["expected"] else "opposes on"
+                alt = " (alternative)" if r["role"] == "any" else ""
+                shared.append(f"{relation} {r['predicate']}{alt}")
+        if shared:
+            contrasts.append(f"  {other_entry['title']}: {', '.join(shared)}")
+    if contrasts:
+        lines.extend(["", "Neighbor contrasts (shared test predicates)"])
+        lines.extend(contrasts)
+
     lines.extend(["", "ArcLint interview conventions"])
     for gate in concept["interview"]["additional_criteria"]:
+        p = gate["predicate"]
         lines.append(
-            f"  {roles[gate['role']]} {gate['predicate']} = {gate['expected']}"
+            f"  {roles[gate['role']]} {p} = {gate['expected']} (convention: {gate['basis']})"
         )
         lines.append(
             "    " + data["conventions"]["policies"][gate["basis"]]["description"]
         )
+        append_observations(p)
+
+    # Deferred gates applicable to this concept
+    defer_map = {
+        "aggregate": ("deferral", "Deferred to developer once invariant_boundary and immediate_exclusivity_required are proven."),
+        "aggregate_root": ("deferral", "Deferred to developer once linked or co-located Aggregate boundary exclusivity is proven."),
+        "invariant": ("adoption", "Deferred while policy status is Proposed and awaits owner ratification."),
+    }
+    if key in defer_map:
+        pol_key, note = defer_map[key]
+        lines.append(f"  Deferred gate (convention: {pol_key}): {note}")
+
+    lines.append("  Interview questions & canonical tags:")
     for q in questions.values():
         lines.append(
-            f"  {q['participant'].replace('_', ' ')} ({q['participant_basis']['provenance']}, {q['space'].replace('_', ' ')})"
+            f"    {q['key']} [{q['participant'].replace('_', ' ')} ({q['participant_basis']['provenance']}), "
+            f"{q['space'].replace('_', ' ')} ({q['space_basis']['provenance']}), cost {q['ask_cost']} (convention)]"
         )
-        lines.append(f"    {q['prompt']}")
+        lines.append(f"      {q['prompt']}")
     return "\n".join(lines) + "\n"

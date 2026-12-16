@@ -9,5 +9,6 @@ verdict(C,K,"Deferred") :- pending(C,K), deferred(C,K,_).
 plausible(C,K) :- possible(C,K), with_cues(C,K).
 verdict(C,K,"Plausible") :- pending(C,K), not deferred(C,K,_), plausible(C,K).
 verdict(C,K,"Open") :- pending(C,K), not deferred(C,K,_), not plausible(C,K).
-request(C,K,D) :- pending(C,K), focus_concept(C,K), direction(D).
+#defined custom_request/0.
+request(C,K,D) :- pending(C,K), focus_concept(C,K), direction(D), not custom_request.
 direction(prove;refute).

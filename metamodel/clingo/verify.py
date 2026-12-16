@@ -61,6 +61,30 @@ def verify_case(case, meta):
         assert not any(
             f["rule_id"].startswith("xcand_") for f in results[cid]["derived_facts"]
         )
+    if "acyclic" in case:
+        cid, key = case["acyclic"]
+        graph = results[cid]["verdicts"][key]["justification"]
+        adj: dict[tuple[str, str, str], list[tuple[str, str, str]]] = {}
+        for edge in graph:
+            if "from" in edge:
+                dst = (edge["candidate"], edge["predicate"], edge["value"])
+                src = (edge["from"]["candidate"], edge["from"]["predicate"], edge["from"]["value"])
+                adj.setdefault(dst, []).append(src)
+        visiting: set[tuple[str, str, str]] = set()
+        visited: set[tuple[str, str, str]] = set()
+
+        def dfs(node):
+            assert node not in visiting, f"Cycle in justification graph at {node}: {graph}"
+            if node in visited:
+                return
+            visiting.add(node)
+            for nxt in adj.get(node, []):
+                dfs(nxt)
+            visiting.remove(node)
+            visited.add(node)
+
+        for n in list(adj):
+            dfs(n)
     if "minimal" in case:
         cid, key, prove, refute = case["minimal"]
         (original,) = candidates
@@ -74,6 +98,21 @@ def verify_case(case, meta):
             replay = replace(original, direct_facts=original.direct_facts + extra)
             result = evaluate_candidates([replay], meta=meta, rank_questions=False)[cid]
             assert result["verdicts"][key]["status"] == status, result
+    if "alternatives" in case:
+        cid, key, prove_n, refute_n = case["alternatives"]
+        (original,) = candidates
+        bf = results[cid]["verdicts"][key]["backfill"]
+        for direction, count, status in (
+            ("prove", prove_n, "Supported"),
+            ("refute", refute_n, "Contradicted"),
+        ):
+            alts = bf[f"{direction}_alternatives"]
+            assert len(alts) == count, (direction, alts)
+            for alt in alts:
+                extra = [(a["predicate"], a["value"], "witness") for a in alt]
+                replay = replace(original, direct_facts=original.direct_facts + extra)
+                result = evaluate_candidates([replay], meta=meta, rank_questions=False)[cid]
+                assert result["verdicts"][key]["status"] == status, (alt, result)
 
 
 def cli(*args):
@@ -115,7 +154,17 @@ def verify():
     catalog = json.loads(cli("export-catalog"))
     assert catalog == yaml.safe_load(generated)
     assert len(catalog["concepts"]) == 38
-    assert "Can be expressed by Assertion" in cli("inspect", "invariant")
+    inv_card = cli("inspect", "invariant")
+    for expected_snippet in (
+        "Can be expressed by Assertion",
+        "[verbatim]",
+        "[paraphrase — not verbatim]",
+        "inherited from Business Rule",
+        "fed by observable",
+        "Neighbor contrasts",
+        "Deferred gate",
+    ):
+        assert expected_snippet in inv_card, (expected_snippet, inv_card)
     for entry in catalog["concepts"].values():
         assert set(entry["relations"]) == {
             "specializes",

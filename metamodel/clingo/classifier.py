@@ -76,6 +76,77 @@ def extract_atoms(clingo_json: dict[str, Any]) -> list[str]:
     return list(witnesses[-1].get("Value", []))
 
 
+def extract_optimal_models(clingo_json: dict[str, Any]) -> list[list[str]]:
+    """Return every optimal witness atom list from an `--opt-mode=optN` run."""
+    calls = clingo_json.get("Call", [])
+    if not calls:
+        return []
+    witnesses = calls[-1].get("Witnesses", [])
+    if not witnesses:
+        return []
+    # Under --opt-mode=optN, Clasp outputs improving models first, then all optimal ones.
+    # Keep only witnesses matching the final minimum Cost vector.
+    best_cost = witnesses[-1].get("Costs")
+    optimal: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    for w in witnesses:
+        if best_cost is not None and w.get("Costs") != best_cost:
+            continue
+        vals = sorted(w.get("Value", []))
+        key = tuple(vals)
+        if key not in seen:
+            seen.add(key)
+            optimal.append(vals)
+    return optimal
+
+
+def enumerate_minimal_alternatives(
+    base_prog: str,
+    cid: str,
+    concept: str,
+    direction: str,
+    meta: dict[str, Any],
+    max_models: int = 16,
+) -> list[list[dict[str, str]]]:
+    """Enumerate all cardinality-minimal witness sets for one (cid, concept, direction),
+    sorted by total interview ask cost (lowest effort first)."""
+    probe = (
+        base_prog
+        + "custom_request.\n"
+        + "enumerate_all.\n"
+        + f"request({cid},{concept},{direction}).\n"
+    )
+    sol = run_clingo(
+        BASE_FILES + [ENGINE / "abduction.lp"],
+        probe,
+        ["--opt-mode=optN", "--project", f"--models={max_models}", "--opt-strategy=usc"],
+    )
+    if sol["Result"] not in ("SATISFIABLE", "OPTIMUM FOUND"):
+        return []
+    costs = {p: q["cost"] for p, q in meta["formal_questions"].items()}
+    sets: list[list[dict[str, str]]] = []
+    seen_sets: set[tuple[tuple[str, str], ...]] = set()
+    for atoms in extract_optimal_models(sol):
+        items: list[dict[str, str]] = []
+        for atom in atoms:
+            pred, args = parse_atom(atom)
+            if pred == "witness" and args[0] == cid and args[1] == concept and args[2] == direction:
+                items.append({"predicate": args[3], "value": args[4]})
+        items.sort(key=lambda x: (costs.get(x["predicate"], 999), x["predicate"], x["value"]))
+        sig = tuple((x["predicate"], x["value"]) for x in items)
+        if sig not in seen_sets:
+            seen_sets.add(sig)
+            sets.append(items)
+    sets.sort(
+        key=lambda s: (
+            len(s),
+            sum(costs.get(x["predicate"], 999) for x in s),
+            [(x["predicate"], x["value"]) for x in s],
+        )
+    )
+    return sets
+
+
 def split_top_level_args(arg_str: str) -> list[str]:
     """Split ASP predicate arguments respecting quotes and nested parentheses."""
     args: list[str] = []
@@ -390,6 +461,8 @@ def evaluate_candidates(
 
     for atom in sorted(cautious_atoms):
         pred, args = parse_atom(atom)
+        if pred == "unjustified":
+            raise RuntimeError(f"Unjustified hard evidence without well-founded trace: {atom}")
         if pred == "supported_in_world" and args[0] in parsed:
             parsed[args[0]]["cautious_supported"].add(args[1])
         elif pred == "contradicted_in_world" and args[0] in parsed:
@@ -500,7 +573,21 @@ def evaluate_candidates(
                 trace = cue_trace if status == "Plausible" else strict_trace
                 entry["justification"] = trace.get((c.cid, k), [])
                 if status in ("Open", "Plausible", "Deferred"):
-                    entry["backfill"] = witnesses[c.cid, k]
+                    bf: dict[str, Any] = dict(witnesses[c.cid, k])
+                    if c.focus_concepts:
+                        prove_alts = enumerate_minimal_alternatives(
+                            base_prog, c.cid, k, "prove", meta
+                        )
+                        refute_alts = enumerate_minimal_alternatives(
+                            base_prog, c.cid, k, "refute", meta
+                        )
+                        if prove_alts:
+                            bf["prove"] = prove_alts[0]
+                            bf["prove_alternatives"] = prove_alts
+                        if refute_alts:
+                            bf["refute"] = refute_alts[0]
+                            bf["refute_alternatives"] = refute_alts
+                    entry["backfill"] = bf
             if status == "Deferred":
                 entry["reason"] = p["deferred"][k]
             elif status == "Contradicted" and k in p["contrary_reasons"]:
