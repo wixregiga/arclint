@@ -1,0 +1,5 @@
+- Never make up a canonical rule
+- Never rely on your own intuition for a canonical rule
+- Never make updates here without justification
+- Never rely on a canonical rule that isn't one of the canonical works without vetting and approval
+- Never touch this AGENTS.md file
