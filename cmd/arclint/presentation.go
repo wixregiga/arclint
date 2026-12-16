@@ -13,6 +13,7 @@ import (
 const (
 	presentationFormatHuman = "human"
 	presentationFormatJSON  = "json"
+	metaCommandName         = "meta"
 )
 
 // resolvePresentation peels process-level --format and --no-color from
@@ -27,7 +28,7 @@ const (
 // Shell completion invocations leave argv untouched and select plain so
 // Cobra root flag completion still sees --format.
 func resolvePresentation(args []string, noColorEnv string, stdoutIsTTY bool) (cli.RendererName, []string, error) {
-	if isCompletionInvocation(args) {
+	if isCompletionInvocation(args) || firstPositional(args) == metaCommandName {
 		return cli.RendererPlain, args, nil
 	}
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli"
+	metaadapter "github.com/wixregiga/arclint/internal/delivery/cli/adapters/meta"
 	clifactory "github.com/wixregiga/arclint/internal/delivery/cli/factory"
 	"github.com/wixregiga/arclint/internal/delivery/cli/reportfactory"
 	"github.com/wixregiga/arclint/internal/delivery/mapserve"
@@ -37,6 +38,7 @@ import (
 	pythonfacts "github.com/wixregiga/arclint/internal/infrastructure/language/python"
 	rustfacts "github.com/wixregiga/arclint/internal/infrastructure/language/rust"
 	typescriptfacts "github.com/wixregiga/arclint/internal/infrastructure/language/typescript"
+	clingoadapter "github.com/wixregiga/arclint/internal/infrastructure/metamodel/clingo"
 	filesystemobservation "github.com/wixregiga/arclint/internal/infrastructure/observation/filesystem"
 	embeddedpattern "github.com/wixregiga/arclint/internal/infrastructure/pattern/embedded"
 	filesystempattern "github.com/wixregiga/arclint/internal/infrastructure/pattern/filesystem"
@@ -319,12 +321,26 @@ func run(args []string) int {
 	}
 	installer := agenthooks.NewInstaller(root, wslDistro, binary, agenthooks.UserConfigurations(wslDistro))
 	hooksCommand := cli.NewHooksCommand(installer, hookEvents, renderer)
+	classifier := clingoadapter.NewClassifier()
+	classifyDomain, err := application.NewClassifyDomain(classifier)
+	if err != nil {
+		return configError(err)
+	}
+	intakeDomain, err := application.NewIntakeDomain(knowledge, classifier)
+	if err != nil {
+		return configError(err)
+	}
+	defineClassified, err := application.NewDefineClassifiedDomain(knowledge, root, classifier, repository)
+	if err != nil {
+		return configError(err)
+	}
 	rootCommand := cli.Root(buildVersion(version),
 		cli.NewCheckCommand(assess, listRules, inspectAgents, renderer),
 		cli.NewInitCommand(initialize, renderer),
 		cli.NewRulesCommand(listRules, showRule, ruleTests, publishRuleSchema, renderer),
 		cli.NewContextCommand(getContext, renderer),
 		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, recording.Path(), renderer),
+		cli.NewMetaCommand(classifyDomain, intakeDomain, defineClassified, metaadapter.New()),
 		cli.NewMapCommand(mapOverview, studio, renderer),
 		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand),
 		cli.NewBaselineCommand(capture, refresh, renderer),
@@ -806,6 +822,8 @@ func repositoryPath(args []string) string {
 		return positionalAmong(args[1:], "--only", "--exclude")
 	case len(args) > 2 && args[0] == "map" && args[1] == "serve":
 		return positionalAmong(args[2:], "--addr")
+	case len(args) > 2 && args[0] == metaCommandName && args[1] == "intake":
+		return positionalAmong(args[2:], "--format")
 	}
 	return "."
 }
@@ -844,7 +862,7 @@ func positionalAmong(rest []string, valueFlags ...string) string {
 func runsWithoutRuleset(rest []string) bool {
 	fp := firstPositional(rest)
 	return fp == "" || fp == "help" || fp == "completion" ||
-		fp == "__complete" || fp == "__completeNoDesc" || fp == "patterns" ||
+		fp == "__complete" || fp == "__completeNoDesc" || fp == "patterns" || fp == metaCommandName ||
 		(len(rest) >= 2 && rest[0] == "agents" && rest[1] == "hooks")
 }
 

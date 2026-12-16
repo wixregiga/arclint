@@ -48,7 +48,9 @@ zones:
     paths: "internal/application/**"
     description: "Action-named use cases coordinating domain objects through ports."
   infrastructure:
-    paths: "internal/infrastructure/**"
+    paths:
+      - "internal/infrastructure/**"
+      - "metamodel/clingo/embed.go"
     description: "Outbound technology adapters implementing inward-owned ports."
   delivery:
     paths: "internal/delivery/**"

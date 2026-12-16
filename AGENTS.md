@@ -33,6 +33,7 @@ IMPORTANT: work in this order on every change.
 - `arclint domain show <name>`: when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)
 - `arclint domain define`: record a meaning through validated commands; ArcLint writes the recording's format
 - `arclint domain remove`: remove an entry through validated commands
+- `arclint meta <schema|classify|intake|define>`: classify domain candidates against the canonical DDD meta-model and record only Supported entries
 - `arclint map serve`: show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)
 - `arclint rules [selector]`: every configured rule with its constraint and rationale; one match prints the complete rule
 - `arclint check .`: evaluate every rule; the findings are your to-do list; exit 1 on error-severity findings
@@ -47,10 +48,10 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 66 value objects, 94 invariants.
+7 contexts, 1 aggregates, 67 value objects, 95 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
-- **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest
+- **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification
 - **rule**: aggregates Rule; value objects RuleID, ZoneName, Rationale, Constraint, Scope, Severity, Language, PatternReference, Expansion, ExpansionSource, TermCase, CaseSpec, DomainFile, Assurance, RuleTest, TimeLimit, Project, Fact, Enforcement, Glob, Subject, Zone, Pattern, Disablement, Exclusion, Suppression, UnknownImportPolicy; services RulesetCheck
 - **adoption**: value objects Binding, Override, Installation
 - **conformance**: value objects ContractCoverage, DependencyImport, Facts, Violation, ExtensionFailure, NearLimit, TermUse, UndeterminedUse, Outcome, Evaluation, Assessment, Diagnostic, Observations, Carrier, LanguageFacts
@@ -77,7 +78,7 @@ A rule that selects several zones is stated once under Rules shared by several z
   - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Application use cases return errors and never panic in production code.
   - core-actions-present: contains files matching ["internal/application/list_rules.go", "internal/application/assess_conformance.go", "internal/application/capture_baseline.go", "internal/application/list_patterns.go"] Rationale: The core use cases exist under their action names.
   - shared rules: architecture/no-adapter-vocabulary-in-core
-- **infrastructure**: Outbound technology adapters implementing inward-owned ports. (paths internal/infrastructure/**)
+- **infrastructure**: Outbound technology adapters implementing inward-owned ports. (paths internal/infrastructure/** metamodel/clingo/embed.go)
   - imports only: application, domain
   - sibling-languages-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [fanout], root: internal/infrastructure/language/) Rationale: Sibling language adapter folders stay decoupled and never import each other.
   - sibling-pattern-sources-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [files], root: internal/infrastructure/pattern/) Rationale: Sibling pattern source adapters stay decoupled and never import each other.

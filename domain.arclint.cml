@@ -103,6 +103,12 @@ BoundedContext vocabulary {
       "A VerifyingTest stays on one line, uses a forward-slash repository-relative path without dot segments, and carries a non-empty trimmed test name."
       def void ensureRelativePathAndTestName() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestParseVerifyingTest";
     }
+
+    "A concept verdict produced from canonical evidence, pairing a meta-model concept key with its verdict status to determine whether recording it is authorized."
+    ValueObject Classification {
+      "A Classification authorizes recording in the domain file only when its status is Supported and its concept key names a recordable domain concept."
+      def void ensureOnlySupportedRecordableConcepts() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationAuthorizesSupportedRecordableConcepts,arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
+    }
   }
 }
 
