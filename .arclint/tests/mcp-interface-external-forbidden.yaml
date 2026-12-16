@@ -1,0 +1,17 @@
+rule: "delivery/mcp-interface-dependencies"
+files:
+  go.mod: |
+    module fixture
+
+    go 1.26
+
+    require github.com/modelcontextprotocol/go-sdk v1.9.1
+  internal/delivery/mcp/mcp.go: |
+    package mcp
+
+    import _ "github.com/modelcontextprotocol/go-sdk/mcp"
+expect:
+  - kind: violation
+    path: internal/delivery/mcp/mcp.go
+    line: 3
+    message: "external import \"github.com/modelcontextprotocol/go-sdk/mcp\" is forbidden for Zone \"mcp_interface\""

@@ -76,6 +76,15 @@ zones:
   lipgloss_report:
     paths: "internal/delivery/cli/adapters/report/lipgloss/**"
     description: "The only package permitted to import Lipgloss."
+  mcp_interface:
+    paths: "internal/delivery/mcp/*.go"
+    description: "Framework-neutral MCP tool definitions, schemas, and server adapter port."
+  mcp_factory:
+    paths: "internal/delivery/mcp/factory/**"
+    description: "Sealed MCP factory selecting an adapter by ArcLint-owned identity."
+  mcp_sdk_adapter:
+    paths: "internal/delivery/mcp/adapters/gosdk/**"
+    description: "The only package permitted to import the Go MCP SDK."
   composition:
     paths: ["cmd/**", "tools/**"]
     description: "Composition roots selecting and connecting concrete adapters: the binary and the generators."
@@ -249,6 +258,8 @@ rules:
         - "otlp"
         - "sqlite"
         - "sqlx"
+        - "modelcontextprotocol"
+        - "gosdk"
 
   vocabulary/no-adapter-names-in-domain-recording:
     rationale: "The recorded ubiquitous language stays in business language free of adapter or vendor names."
@@ -271,6 +282,8 @@ rules:
         - "otlp"
         - "sqlite"
         - "sqlx"
+        - "modelcontextprotocol"
+        - "gosdk"
 
   # ---- application ---------------------------------------------------
 
@@ -460,15 +473,44 @@ rules:
     imports:
       internal: [delivery, application, domain]
 
+  delivery/mcp-seal-present:
+    rationale: "The MCP seal is complete."
+    on: delivery
+    structure:
+      require:
+        - "internal/delivery/mcp/mcp.go"
+        - "internal/delivery/mcp/factory/factory.go"
+        - "internal/delivery/mcp/adapters/gosdk/gosdk.go"
+
+  delivery/mcp-interface-dependencies:
+    rationale: "The framework-neutral MCP surface imports only application and domain, and no third-party package."
+    on: mcp_interface
+    imports:
+      internal: [application, domain]
+      external: forbid
+
+  delivery/mcp-factory-dependencies:
+    rationale: "The MCP factory imports delivery, mcp_interface, and the Go MCP SDK adapter, and no third-party package."
+    on: mcp_factory
+    imports:
+      internal: [delivery, mcp_interface, mcp_sdk_adapter]
+      external: forbid
+
+  delivery/mcp-sdk-sealed:
+    rationale: "The Go MCP SDK adapter imports delivery, mcp_interface, application, and domain."
+    on: mcp_sdk_adapter
+    imports:
+      internal: [delivery, mcp_interface, application, domain]
+
   # ---- composition ---------------------------------------------------
 
-  # Report adapters are deliberately absent: composition selects them
-  # only through report_factory by RendererName.
+  # Report adapters and the MCP SDK adapter are deliberately absent:
+  # composition selects them only through report_factory and mcp_factory.
   composition/selects-adapters:
-    rationale: "Composition imports every Zone it wires except the report renderers."
+    rationale: "Composition imports every Zone it wires except the sealed report renderers and MCP SDK adapter."
     on: composition
     imports:
-      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory]
+      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, mcp_interface, mcp_factory]
 
   composition/main-present:
     rationale: "The arclint binary has a main."
@@ -628,6 +670,11 @@ rules:
     rationale: "Only the report factory imports the Lipgloss renderer."
     on: lipgloss_report
     imported_by: [report_factory]
+
+  delivery/mcp-sdk-factory-only:
+    rationale: "Only the MCP factory imports the Go MCP SDK adapter."
+    on: mcp_sdk_adapter
+    imported_by: [mcp_factory]
 
   # cli_interface, cli_factory, cobra_adapter, report_factory, and the
   # report adapters are excluded: their paths nest inside delivery's,

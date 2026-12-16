@@ -1,35 +1,34 @@
 ---
 name: domain-clingo
-description: Classify domain candidates and maintain a project's Ubiquitous Language using `arclint meta` backed by the canonical DDD meta-model. Use when discovering, reviewing, or recording bounded contexts, aggregates, entities, value objects, invariants, assertions, specifications, domain events, domain services, or context map relations.
+description: Classify domain candidates and maintain a project's Ubiquitous Language using `arclint meta` or the `arclint agents mcp` server backed by the canonical DDD meta-model. Use when discovering, reviewing, or recording bounded contexts, aggregates, entities, value objects, invariants, assertions, specifications, domain events, domain services, or context map relations.
 ---
 
 # Domain Clingo
 
-Classify domain concepts strictly through `arclint meta` as a black box. Never guess tactical kinds from prose, never read solver internals, and never hand-edit the domain file.
+Classify domain concepts strictly through the deterministic 3-verb workbench (`domain_discover`, `domain_evaluate`, `domain_define` via `arclint agents mcp`, or `arclint meta discover`, `arclint meta evaluate`, `arclint meta define` on the CLI). Never guess tactical kinds from prose, never read solver internals, and never hand-edit the domain file.
 
 ## Workflow
 
-1. **Orient once per session.**
-   - Run `arclint context . --format json` to inspect active zones, rules, and the domain file path.
-   - Run `arclint meta schema` once to load the executable `classify` and `define` YAML examples, required fields, canonical link kinds, `arclint_kind` map, and canonical predicates.
-   - If a domain recording already exists, run `arclint meta intake --classify` to inspect recorded entries and open questions. Remember `intake` reconstructs recording structure only; it never carries forward prior factual testimony, so keep your evidence across rounds.
+1. **Discover existing terms, revision, and canonical criteria.**
+   - Call `domain_discover` (or `arclint meta discover --terms <csv> --claims <csv> --format json`) first.
+   - Read the returned `revision`, exact/alias `matches`, cross-context `homonyms`, scoped `concepts` (`tests`, `discuss`, `incompatible`, `specializes`, `can_realize`, `can_contain`), and scoped `predicates`.
+   - Use canonical DDD claims directly (`bounded_context`, `aggregate`, `aggregate_root`, `entity`, `value_object`, `invariant`, `assertion`, `specification`, `domain_event`, `domain_service`, `application_service`, `repository`, `factory`, `context_relation`, or concrete relation kinds; `relation` resolves to `context_relation`).
 
-2. **Encode only directly observed evidence.**
-   - Follow the exact YAML shape published by `arclint meta schema` (`items`, `links`). Use unique context-qualified `id` values (e.g. `lending/Loan`) plus explicit `name` whenever terms collide across bounded contexts.
-   - Pipe YAML or JSON to `arclint meta classify - --format md` (or `--stream` for repeated interactive rounds).
-   - Put only directly observed quotes into `facts` and soft hints into `cues`. Never invent evidence to force a verdict; leave unknown predicates omitted.
-   - Link related candidates with `governs_boundary` (cross-object invariants only, never single-field checks), `exclusivity_for`, `root_candidate_of`, and `homonym_splits`.
+2. **Evaluate sourced claims without writing disk.**
+   - Call `domain_evaluate` (or `arclint meta evaluate - --format json`) with `expected_revision` and `items`.
+   - For pure UI or infrastructure changes, pass `intent: "presentation"` or `intent: "technical"` to short-circuit with zero solver calls and `required_changes: []`.
+   - Place sourced `evidence` blocks (`source_kind`, `source`, `quote`, `yes`, `no`, `links`) before `claim`. Allowed `source_kind` values are `customer_quote`, `owner_answer`, `recording`, `code`, and `test`. Never pass `assumption` or fabricated quotes; leave unknown predicates omitted.
+   - Use `links` (`governs_boundary`, `exclusivity_for`, `root_candidate_of`, `homonym_splits`) for cross-candidate evidence.
 
-3. **Interview the owner cleanly.**
-   - Ask the owner ONLY `domain_expert` / `problem_space` questions ranked by `arclint meta`, one crisp round at a time. Never ask `developer` / `solution_space` questions to the owner (`Deferred` boundary design belongs to developers).
-   - Surface every `Conflict` with both quotes and resolve it explicitly before classifying.
-   - Keep unresolved decisions as `question` entries (lowercase kebab-case `name` + `text`; no tactical classification required) rather than forcing unsupported entries.
+3. **Interview the owner and resolve disagreements cleanly.**
+   - Use the rank-preserving grouped `questions` returned by `domain_evaluate` (filter with `audience: "owner"` when interviewing business owners). Never ask `developer` / `solution_space` questions to business owners (`Deferred` aggregate boundaries belong to developers).
+   - Surface every `conflict` with both quotes and every `classification_disagreement` or cross-context homonym explicitly before deciding.
+   - Record open decisions as `claim: "question"` (lowercase kebab-case `name` + `text`) rather than forcing unsupported entries.
 
-4. **Record only `Supported` entries through `arclint meta define`.**
-   - Provide independent evidence for every bounded context, aggregate boundary, aggregate root, repository, factory, entity, value object, invariant, assertion (`owner` + `on`), event, domain service, specification, and context relation (`relations[].facts`). A standalone `aggregate_root` cannot create an unverified aggregate, and `repository`/`factory` require their own `Supported` items.
-   - Preview with `arclint meta define - --dry-run`, then commit atomically with `arclint meta define - --apply`. Never hand-edit `domain.arclint.yaml` or `domain.arclint.cml`.
-   - Leave unsupported items and non-domain items (`application_service`, `use_case`, `command`, `query`, unresolved `business_rule`) unrecorded. Keep text concise, within word limits, free of adapter or vendor names, and free of em dashes.
+4. **Commit atomically with revision and digest verification.**
+   - When `domain_evaluate` returns `status: "ready_to_define"`, review `impact` (`diff.created`, `diff.updated`, `diff.removed`, `affected_refs`) and pass the exact `define_request` (`expected_revision`, `digest`, `items`, optional `project`/`links`) to `domain_define` (or `arclint meta define - --apply`).
+   - Independent `Supported` evidence is required for every bounded context, aggregate, aggregate root, repository, factory, entity, value object, invariant, assertion, event, domain service, specification, and context relation. Non-domain concepts (`application_service`, `command`, `query`, `use_case`, unresolved `business_rule`) remain unrecorded.
+   - Keep text within word limits, free of adapter or vendor names, and free of em dashes.
 
-5. **Verify findings and contract coverage.**
-   - Run `arclint check .` and confirm `0 active finding(s)`. Inspect the `contracts:` coverage output and report any unchecked or unsupported invariants and assertions explicitly.
-   - Re-run `arclint meta intake --classify` to confirm the recorded language and open questions match the verified model.
+5. **Verify contracts.**
+   - Run `arclint check .` and confirm `0 active finding(s)`. Inspect `contracts:` coverage and report any unchecked invariants or assertions explicitly.

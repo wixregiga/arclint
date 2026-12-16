@@ -1,0 +1,13 @@
+rule: "delivery/mcp-sdk-factory-only"
+files:
+  go.mod: |
+    module fixture
+
+    go 1.26
+  internal/delivery/mcp/factory/factory.go: |
+    package mcpfactory
+
+    import _ "fixture/internal/delivery/mcp/adapters/gosdk"
+  internal/delivery/mcp/adapters/gosdk/gosdk.go: |
+    package gosdk
+expect: []

@@ -1,0 +1,19 @@
+rule: "delivery/mcp-sdk-factory-only"
+files:
+  go.mod: |
+    module fixture
+
+    go 1.26
+  cmd/arclint/main.go: |
+    package main
+
+    import _ "fixture/internal/delivery/mcp/adapters/gosdk"
+
+    func main() {}
+  internal/delivery/mcp/adapters/gosdk/gosdk.go: |
+    package gosdk
+expect:
+  - kind: violation
+    path: cmd/arclint/main.go
+    line: 3
+    message: "Zone \"mcp_sdk_adapter\" is protected (importable only by [\"mcp_factory\"]); import of \"fixture/internal/delivery/mcp/adapters/gosdk\" from Zone(s) [\"composition\"]"

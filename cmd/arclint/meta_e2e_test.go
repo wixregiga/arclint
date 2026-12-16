@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -442,6 +444,168 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
 	if !strings.Contains(checkOut, "0 active finding") {
 		t.Fatalf("expected 0 active findings after discover->evaluate->define:\n%s", checkOut)
 	}
+}
+
+func TestAgentsMCPStdioWorkbench(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+	domainPath := filepath.Join(dir, "domain.arclint.yaml")
+	beforeDisk, _ := os.ReadFile(domainPath)
+
+	cmd := exec.Command(binPath, "agents", "mcp", dir)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("stdin pipe: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start agents mcp: %v", err)
+	}
+	reader := bufio.NewReader(stdout)
+	send := func(v any) {
+		t.Helper()
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal request: %v", err)
+		}
+		if _, err := io.WriteString(stdin, string(raw)+"\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+	}
+	recv := func() map[string]any {
+		t.Helper()
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read response: %v (stderr=%s)", err, stderr.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal([]byte(line), &out); err != nil {
+			t.Fatalf("non-JSON-RPC line on stdout: %q (%v)", line, err)
+		}
+		return out
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "e2e", "version": "1.0"},
+		},
+	})
+	_ = recv()
+	send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized", "params": map[string]any{}})
+
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
+	listMsg := recv()
+	listRaw, _ := json.Marshal(listMsg["result"])
+	if !strings.Contains(string(listRaw), `"domain_discover"`) || !strings.Contains(string(listRaw), `"domain_evaluate"`) || !strings.Contains(string(listRaw), `"domain_define"`) {
+		t.Fatalf("unexpected tools/list: %s", string(listRaw))
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{
+			"name":      "domain_discover",
+			"arguments": map[string]any{"terms": []string{"CallNumber"}, "claims": []string{"value_object"}},
+		},
+	})
+	discText := extractMCPToolText(t, recv())
+	var disc struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(discText), &disc); err != nil || disc.Revision == "" {
+		t.Fatalf("invalid discover payload: %s", discText)
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{
+			"name": "domain_evaluate",
+			"arguments": map[string]any{
+				"expected_revision": disc.Revision,
+				"project":           map[string]any{"name": "library", "description": "Catalog and member lending."},
+				"items": []map[string]any{
+					{
+						"id": "lending", "name": "lending", "claim": "bounded_context", "definition": "Member loans and holdings.",
+						"evidence": []map[string]any{{"source_kind": "owner_answer", "source": "Owner", "quote": "Lending is its own model boundary.", "yes": []string{"model_boundary", "setting", "consistent_terms"}}},
+					},
+					{
+						"id": "lending/CallNumber", "context": "lending", "name": "CallNumber", "claim": "value_object", "definition": "Shelf locator code.",
+						"evidence": []map[string]any{{"source_kind": "owner_answer", "source": "Owner", "quote": "Equal by code value.", "yes": []string{"value_equality", "characteristic", "immutable"}, "no": []string{"identity"}}},
+					},
+				},
+			},
+		},
+	})
+	evalText := extractMCPToolText(t, recv())
+	var evalRes struct {
+		Status        string         `json:"status"`
+		DefineRequest map[string]any `json:"define_request"`
+	}
+	if err := json.Unmarshal([]byte(evalText), &evalRes); err != nil || evalRes.Status != "ready_to_define" || evalRes.DefineRequest == nil {
+		t.Fatalf("unexpected evaluate payload: %s", evalText)
+	}
+
+	tampered := map[string]any{}
+	for k, v := range evalRes.DefineRequest {
+		tampered[k] = v
+	}
+	tampered["digest"] = "sha256:bad"
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+		"params": map[string]any{"name": "domain_define", "arguments": tampered},
+	})
+	badMsg := recv()
+	badRes := badMsg["result"].(map[string]any)
+	if isErr, _ := badRes["isError"].(bool); !isErr {
+		t.Fatalf("expected isError=true for tampered digest: %v", badMsg)
+	}
+	if afterBad, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterBad) {
+		t.Fatalf("tampered MCP domain_define wrote disk")
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+		"params": map[string]any{"name": "domain_define", "arguments": evalRes.DefineRequest},
+	})
+	defText := extractMCPToolText(t, recv())
+	if !strings.Contains(defText, `"applied":true`) {
+		t.Fatalf("expected MCP domain_define applied=true: %s", defText)
+	}
+
+	_ = stdin.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("agents mcp exited with error: %v (stderr=%s)", err, stderr.String())
+	}
+	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
+	if !strings.Contains(checkOut, "0 active finding") {
+		t.Fatalf("expected 0 active findings after MCP domain_define:\n%s", checkOut)
+	}
+}
+
+func extractMCPToolText(t *testing.T, msg map[string]any) string {
+	t.Helper()
+	res, ok := msg["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing result in MCP response: %v", msg)
+	}
+	content, ok := res["content"].([]any)
+	if !ok || len(content) == 0 {
+		t.Fatalf("missing content in MCP response: %v", msg)
+	}
+	first, ok := content[0].(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected content entry: %v", content[0])
+	}
+	text, _ := first["text"].(string)
+	return text
 }
 
 func extractYAMLBlock(t *testing.T, md, heading string) string {

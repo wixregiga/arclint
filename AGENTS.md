@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 79 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 84 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -90,6 +90,7 @@ A rule that selects several zones is stated once under Rules shared by several z
   - imports only: application, domain
   - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Delivery handlers and renderers return errors instead of panicking.
   - cli-seal-present: contains files matching ["internal/delivery/cli/cli.go", "internal/delivery/cli/factory/factory.go", "internal/delivery/cli/adapters/cobra/cobra.go", "internal/delivery/cli/report.go", "internal/delivery/cli/reportfactory/factory.go", "internal/delivery/cli/adapters/report/plain/plain.go", "internal/delivery/cli/adapters/report/json/json.go", "internal/delivery/cli/adapters/report/lipgloss/lipgloss.go"] Rationale: The CLI seal and the report seal are both complete.
+  - mcp-seal-present: contains files matching ["internal/delivery/mcp/mcp.go", "internal/delivery/mcp/factory/factory.go", "internal/delivery/mcp/adapters/gosdk/gosdk.go"] Rationale: The MCP seal is complete.
 - **cli_interface**: Framework-neutral CLI commands, reports, and adapter ports. (paths internal/delivery/cli/*.go)
   - imports only: application, domain; external imports forbidden
 - **cli_factory**: Sealed CLI factory selecting an adapter by ArcLint-owned identity. (paths internal/delivery/cli/factory/**)
@@ -104,13 +105,19 @@ A rule that selects several zones is stated once under Rules shared by several z
   - imports only: delivery, application, domain; external imports forbidden
 - **lipgloss_report**: The only package permitted to import Lipgloss. (paths internal/delivery/cli/adapters/report/lipgloss/**)
   - imports only: delivery, application, domain
+- **mcp_interface**: Framework-neutral MCP tool definitions, schemas, and server adapter port. (paths internal/delivery/mcp/*.go)
+  - imports only: application, domain; external imports forbidden
+- **mcp_factory**: Sealed MCP factory selecting an adapter by ArcLint-owned identity. (paths internal/delivery/mcp/factory/**)
+  - imports only: delivery, mcp_interface, mcp_sdk_adapter; external imports forbidden
+- **mcp_sdk_adapter**: The only package permitted to import the Go MCP SDK. (paths internal/delivery/mcp/adapters/gosdk/**)
+  - imports only: delivery, mcp_interface, application, domain
 - **composition**: Composition roots selecting and connecting concrete adapters: the binary and the generators. (paths cmd/** tools/**)
-  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory
+  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, mcp_interface, mcp_factory
   - main-present: contains files matching ["cmd/arclint/main.go"] Rationale: The arclint binary has a main.
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
 - **domain_recording**: Recorded ubiquitous language file kept in business terms free of adapter or vendor names. (paths domain.arclint.yaml)
-  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
+  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
   - shared rules: domain/context-folders-match-recording
 - **vocabulary**: The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against. (paths internal/domain/vocab/**)
 - **baseline**: The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations. (paths internal/domain/baseline/**)
@@ -141,7 +148,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 ### Rules shared by several zones
 
 - domain/context-folders-match-recording: Zones ["domain", "domain_recording"]: satisfies extension rule "context-folders-match-recording" (aliases: [{context: vocabulary, folder: vocab}], domainRoot: internal/domain/) Rationale: Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist.
-- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
+- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
 
 ### Built-in rules
 
@@ -187,6 +194,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - delivery/plain-report-factory-only: Zone "plain_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the plain renderer.
 - delivery/json-report-factory-only: Zone "json_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the JSON renderer.
 - delivery/lipgloss-report-factory-only: Zone "lipgloss_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the Lipgloss renderer.
+- delivery/mcp-sdk-factory-only: Zone "mcp_sdk_adapter" is imported only by ["mcp_factory"] Rationale: Only the MCP factory imports the Go MCP SDK adapter.
 - dependencies/acyclic: dependencies among ["composition", "delivery", "infrastructure", "application", "domain"] contain no cycle Rationale: Dependencies among the top-level Zones contain no cycle.
 
 ### Extension rules

@@ -25,6 +25,8 @@ import (
 	clifactory "github.com/wixregiga/arclint/internal/delivery/cli/factory"
 	"github.com/wixregiga/arclint/internal/delivery/cli/reportfactory"
 	"github.com/wixregiga/arclint/internal/delivery/mapserve"
+	deliverymcp "github.com/wixregiga/arclint/internal/delivery/mcp"
+	mcpfactory "github.com/wixregiga/arclint/internal/delivery/mcp/factory"
 	"github.com/wixregiga/arclint/internal/domain/distribution"
 	"github.com/wixregiga/arclint/internal/domain/rule"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
@@ -342,6 +344,16 @@ func run(args []string) int {
 	if err != nil {
 		return configError(err)
 	}
+	mcpAdapter, err := mcpfactory.Select(deliverymcp.ServerGoSDK)
+	if err != nil {
+		return configError(err)
+	}
+	mcpServer := deliverymcp.Bind(
+		mcpAdapter,
+		deliverymcp.Implementation{Name: "arclint", Version: buildVersion(version)},
+		deliverymcp.MetaTools(discoverDomain, evaluateDomain, defineClassified),
+	)
+	mcpCommand := cli.NewMCPCommand(mcpServer)
 	rootCommand := cli.Root(buildVersion(version),
 		cli.NewCheckCommand(assess, listRules, inspectAgents, renderer),
 		cli.NewInitCommand(initialize, renderer),
@@ -350,7 +362,7 @@ func run(args []string) int {
 		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, recording.Path(), renderer),
 		cli.NewMetaCommand(classifyDomain, discoverDomain, evaluateDomain, intakeDomain, defineClassified, metaadapter.New()),
 		cli.NewMapCommand(mapOverview, studio, renderer),
-		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand),
+		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand, mcpCommand),
 		cli.NewBaselineCommand(capture, refresh, renderer),
 		cli.NewPatternsCommand(patternCommands, renderer),
 		cli.NewSDKCommand(initializeSDK, renderer),
@@ -824,6 +836,8 @@ func discoverRulesPath(args []string, start string) (string, error) {
 // among the command's flags; the working directory otherwise. The
 // flags that carry a value are named here so their value is never
 // mistaken for the path.
+const agentsCommandName = "agents"
+
 func repositoryPath(args []string) string {
 	switch {
 	case len(args) > 1 && args[0] == "check":
@@ -834,6 +848,8 @@ func repositoryPath(args []string) string {
 		return positionalAmong(args[2:], flagFormat)
 	case len(args) > 2 && args[0] == metaCommandName && args[1] == "discover":
 		return positionalAmong(args[2:], flagFormat, "--terms", "--claims", "--context", "--level")
+	case len(args) > 2 && args[0] == agentsCommandName && args[1] == "mcp":
+		return positionalAmong(args[2:])
 	}
 	return "."
 }
@@ -873,11 +889,11 @@ func runsWithoutRuleset(rest []string) bool {
 	fp := firstPositional(rest)
 	return fp == "" || fp == "help" || fp == "completion" ||
 		fp == "__complete" || fp == "__completeNoDesc" || fp == "patterns" || fp == metaCommandName ||
-		(len(rest) >= 2 && rest[0] == "agents" && rest[1] == "hooks")
+		(len(rest) >= 2 && rest[0] == agentsCommandName && (rest[1] == "hooks" || rest[1] == "mcp"))
 }
 
 // hookEvent reports `arclint agents hooks event`, the command a host's
 // workflow hook runs.
 func hookEvent(rest []string) bool {
-	return len(rest) >= 3 && rest[0] == "agents" && rest[1] == "hooks" && rest[2] == "event"
+	return len(rest) >= 3 && rest[0] == agentsCommandName && rest[1] == "hooks" && rest[2] == "event"
 }
