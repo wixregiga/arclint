@@ -1,4 +1,4 @@
-% Contrary messages (when a test fails) — including Matrix!F70 conditional fix
+% Contrary messages (when a test fails): including Matrix!F70 conditional fix
 % contrary_msg(Concept, Predicate, Message).
 % =============================================================================
 

@@ -188,6 +188,11 @@ provenance(incompatible(core_domain,generic_subdomain),inferred,pair(core_domain
 provenance(incompatible(core_domain,supporting_subdomain),inferred,pair(core_domain,supporting_subdomain)).
 provenance(incompatible(generic_subdomain,supporting_subdomain),inferred,pair(generic_subdomain,supporting_subdomain)).
 provenance(incompatible(domain_event,command),inferred,pair(domain_event,command)).
+provenance(incompatible(domain_event,query),inferred,pair(domain_event,query)).
+provenance(incompatible(domain_event,use_case),inferred,pair(domain_event,use_case)).
+provenance(incompatible(domain_event,application_service),inferred,pair(domain_event,application_service)).
+provenance(incompatible(domain_event,domain_service),inferred,pair(domain_event,domain_service)).
+provenance(incompatible(aggregate,value_object),inferred,pair(aggregate,value_object)).
 provenance(incompatible(application_service,domain_service),inferred,pair(application_service,domain_service)).
 provenance(can_realize(specification,invariant),inferred,pair(specification,invariant)).
 provenance(can_realize(specification,business_rule),inferred,pair(specification,business_rule)).
@@ -239,5 +244,11 @@ provenance(implies_pred(open_protocol,yes,one_relationship,yes),inferred,passage
 provenance(implies_pred(shared_language,yes,one_relationship,yes),inferred,passage(published_language,shared_language)).
 provenance(implies_pred(business_asset,yes,project_motivation,yes),inferred,passage(core_domain,business_asset)).
 provenance(implies_pred(happened,yes,changes_state,no),inferred,passage(domain_event,happened)).
+provenance(implies_pred(happened,yes,returns_information,no),inferred,passage(domain_event,happened)).
+provenance(implies_pred(happened,yes,user_goal,no),inferred,passage(domain_event,happened)).
+provenance(implies_pred(happened,yes,use_case_flow,no),inferred,passage(domain_event,happened)).
+provenance(implies_pred(happened,yes,standalone,no),inferred,passage(domain_event,happened)).
+provenance(implies_pred(root_entity,yes,identity,yes),inferred,passage(aggregate_root,root_entity)).
+provenance(implies_pred(one_root,yes,identity,yes),inferred,passage(aggregate,one_root)).
 provenance(implies_pred(standalone,yes,use_case_flow,no),inferred,passage(domain_service,standalone)).
 provenance(implies_pred(model_boundary,yes,setting,yes),inferred,passage(bounded_context,model_boundary)).

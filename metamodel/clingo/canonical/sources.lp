@@ -1,5 +1,5 @@
 % =============================================================================
-% ArcLint DDD Classifier — Bibliography Works & Cited Passages
+% ArcLint DDD Classifier: Bibliography Works & Cited Passages
 % =============================================================================
 
 % work(WorkKey, Author, Title, Edition, Standing, License).
@@ -98,13 +98,20 @@ citation(domain_service, standalone, "evans2015", "Services", "14", "significant
 citation(domain_service, natural_owner, "evans2015", "Services", "14", "not a natural responsibility of an entity or value object").
 citation(domain_service, business_decision, "fowler-anemic-domain-model", "Application Layer, quoting Evans", "", "It does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects").
 
-paraphrase(supporting_subdomain, project_motivation, "vernon2013", "Chapter 2", "", "Supporting Subdomains are specialized to the business but are not the core competitive differentiator.").
-paraphrase(supporting_subdomain, generic_model, "vernon2013", "Chapter 2", "", "Unlike Generic Subdomains, Supporting Subdomains require custom specialization for the business.").
-paraphrase(supporting_subdomain, supports_core, "evans2015", "Core Domain", "40", "Justify investment in any other part of the system by how it supports the distilled core.").
+paraphrase(dummy_none, dummy_none, "evans2015", "", "", "") :- #false.
+citation(supporting_subdomain, project_motivation, "evans2015", "Generic Subdomains", "41", "details that belong to specialties which are not your primary focus but play a supporting role").
+citation(supporting_subdomain, generic_model, "evans2015", "Generic Subdomains", "41", "details that belong to specialties which are not your primary focus but play a supporting role").
+citation(supporting_subdomain, supports_core, "evans2015", "Core Domain", "40", "Justify investment in any other part by how it supports the distilled core.").
 citation(assertion, observable, "evans2015", "Assertions", "22", "invariants of classes and aggregates").
 work("vernon-part2", "Vaughn Vernon", "Effective Aggregate Design Part II", "2011", "Tier 1 · read", "All rights reserved").
 citation(aggregate, immediate_exclusivity_required, "vernon-part2", "Use Eventual Consistency Outside the Boundary", "PDF 3", "Ask the domain experts if they could tolerate some time delay").
 citation(use_case, user_goal, "vernon-iddd-ch1", "How To Do DDD", "", "a single use case flow or user story").
-paraphrase(invariant, observable, "evans2015", "Aggregates", "16", "Changes must preserve the consistency of the aggregate as a whole.").
+citation(invariant, observable, "evans2015", "Aggregates", "16", "Define properties and invariants for the aggregate as a whole and give enforcement responsibility to the root or some designated framework mechanism.").
 citation(assertion, operation_guarantee, "evans2015", "Assertions", "22", "post-conditions of operations").
+citation(command, changes_state, "evans2015", "Side-Effect-Free Functions", "21", "Strictly segregate commands (methods which result in modifications to observable state) into very simple operations that do not return domain information.").
+citation(command, returns_information, "evans2015", "Side-Effect-Free Functions", "21", "Strictly segregate commands (methods which result in modifications to observable state) into very simple operations that do not return domain information.").
+citation(aggregate, one_root, "evans2015", "Aggregates", "16", "Choose one entity to be the root of each aggregate").
+citation(aggregate_root, root_entity, "evans2015", "Aggregates", "16", "Choose one entity to be the root of each aggregate").
+citation(aggregate_root, root_entity, "vernon-iddd-sample-pages", "Create a Root Entity with Unique Identity", "380", "Model one Entity as the Aggregate Root.").
+citation(domain_event, happened, "evans2015", "Domain Events", "13", "A domain event is a full-fledged part of the domain model, a representation of something that happened in the domain.").
 citation(K,P,W,S,N,T) :- paraphrase(K,P,W,S,N,T).

@@ -1,5 +1,5 @@
 % =============================================================================
-% ArcLint DDD Classifier — Metamodel Self-Audit Queries
+% ArcLint DDD Classifier: Metamodel Self-Audit Queries
 % =============================================================================
 % Used by the audit runner to formally prove:
 %   1. Every concept is satisfiable (at least one conflict-free world supports it).
@@ -62,8 +62,13 @@ canonical(concept(K)) :- concept(K,_,_,_,_).
 canonical(criterion(K,P,R,V)) :- criterion(K,P,R,V).
 canonical(I) :- edge(I,_,_).
 canonical(implies_pred(P,V,Q,W)) :- implies_pred(P,V,Q,W), not interview_implication(P,V,Q,W).
-tier("Tier 1 · read";"Tier 1 · carried";"Tier 2 · read").
-cited(K,P) :- citation(K,P,W,S,_,T), work(W,_,_,_,D,_), tier(D), S != "", T != "".
+read_tier("Tier 1 · read";"Tier 2 · read";"Primary · read").
+verbatim_cited(K,P) :-
+    citation(K,P,W,S,_,T), not paraphrase(K,P,W,S,_,T),
+    work(W,_,_,_,D,_), read_tier(D), S != "", T != "".
+cited(K,P) :- verbatim_cited(K,P).
+issue(paraphrase_only(K,P)) :- criterion(K,P,_,_), not verbatim_cited(K,P), paraphrase(K,P,_,_,_,_).
+issue(carried_only(K,P)) :- criterion(K,P,_,_), not verbatim_cited(K,P), citation(K,P,W,_,_,_), work(W,_,_,_,"Tier 1 · carried",_).
 grounded(passage(K,P)) :- cited(K,P).
 grounded(pair(A,B)) :- edge(_,A,B), canonical(concept(A)), canonical(concept(B)),
     provenance(concept(A),_,passage(A,P)), cited(A,P),

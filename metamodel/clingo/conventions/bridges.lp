@@ -1,5 +1,5 @@
 % =============================================================================
-% ArcLint DDD Classifier — Observable-to-Formal Bridge Rules & Cross-Candidate Links
+% ArcLint DDD Classifier: Observable-to-Formal Bridge Rules & Cross-Candidate Links
 % =============================================================================
 
 #defined obs_fact/4.
@@ -36,14 +36,14 @@ obs_bridge(obs_changes_business_records,   no,  changes_state,       no,  bridge
 obs_bridge(obs_readonly_screen_or_preview, yes, changes_state,       no,  bridge_ro_no_state).
 obs_bridge(obs_readonly_screen_or_preview, yes, returns_information, yes, bridge_ro_returns).
 obs_bridge(obs_readonly_screen_or_preview, yes, goal_outcome,        no,  bridge_ro_not_uc_outcome).
-obs_bridge(obs_readonly_screen_or_preview, no,  changes_state,       yes, bridge_non_ro_mutates).
 obs_bridge(obs_human_triggers_interaction, yes, actor_initiated,     yes, bridge_actor_yes).
 obs_bridge(obs_human_triggers_interaction, no,  actor_initiated,     no,  bridge_actor_no).
 obs_bridge(obs_completes_business_outcome, yes, goal_outcome,        yes, bridge_outcome_yes).
 obs_bridge(obs_completes_business_outcome, no,  goal_outcome,        no,  bridge_outcome_no).
 
 % --- Business Rules, Invariants, Specifications ---
-obs_bridge(obs_hard_never_allow_rule,   yes, expert_rule,        yes, bridge_prohib_rule).
+obs_bridge(obs_domain_problem_rule,     yes, expert_rule,        yes, bridge_domain_rule_yes).
+obs_bridge(obs_domain_problem_rule,     no,  expert_rule,        no,  bridge_domain_rule_no).
 obs_bridge(obs_hard_never_allow_rule,   yes, observable,         yes, bridge_prohib_inv).
 obs_bridge(obs_hard_never_allow_rule,   no,  observable,         no,  bridge_not_prohib).
 obs_bridge(obs_owner_signed_off_policy, yes, policy_adopted,     yes, bridge_policy_adopted).
@@ -91,10 +91,10 @@ cue(C, FormalP, FormalV, RuleId, Src) :-
 % Cross-candidate evidence propagation (e.g., YardDesk Y06 -> Y07, C13 -> C14)
 % candidate_link(SourceCand, LinkKind, TargetCand).
 % LinkKind:
-%   governs_boundary      — Source rule/invariant governs Target boundary candidate
-%   exclusivity_for       — Source simultaneous-conflict rule proves immediate exclusivity for Target
-%   root_candidate_of     — Source entity candidate is the root candidate for Target aggregate boundary
-%   homonym_splits        — Two contexts using the same word differently undermine Target cross-team UL
+%   governs_boundary     : Source rule/invariant governs Target boundary candidate
+%   exclusivity_for      : Source simultaneous-conflict rule proves immediate exclusivity for Target
+%   root_candidate_of    : Source entity candidate is the root candidate for Target aggregate boundary
+%   homonym_splits       : Two contexts using the same word differently undermine Target cross-team UL
 % =============================================================================
 
 % @convention A missing context permits legacy links. Homonym reports

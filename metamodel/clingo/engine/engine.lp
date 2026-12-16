@@ -1,5 +1,5 @@
 % =============================================================================
-% ArcLint DDD Classifier — Open-World, Defeasible, Conflict-Safe ASP Engine
+% ArcLint DDD Classifier: Open-World, Defeasible, Conflict-Safe ASP Engine
 % =============================================================================
 %
 % Optional inputs (supplied by caller/case file):
@@ -42,7 +42,7 @@ ev_raw(C, P, V, derived(RuleId, Src)) :- derived_fact(C, P, V, RuleId, Src).
 ev_hard(C, P, V)  :- ev_raw(C, P, V, _).
 ev_hard(C, P2, V2) :- ev_hard(C, P1, V1), implies_eff(P1, V1, P2, V2).
 
-% Explicit conflict/2 — NEVER silently collapses to UNSAT!
+% Explicit conflict/2: NEVER silently collapses to UNSAT!
 conflict(C, P) :- ev_hard(C, P, yes), ev_hard(C, P, no).
 
 pinned_hard(C, P, V) :- ev_hard(C, P, V), not conflict(C, P).

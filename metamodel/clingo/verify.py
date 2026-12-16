@@ -34,6 +34,10 @@ def verify_case(case, meta):
         for key, status in expected.items():
             actual = results[cid]["verdicts"][key]
             assert actual["status"] == status, (cid, actual, status)
+    for cid, forbidden in case.get("must_not", {}).items():
+        for key, bad_statuses in forbidden.items():
+            actual = results[cid]["all_verdicts"][key]["status"]
+            assert actual not in bad_statuses, (cid, key, actual, bad_statuses)
     if "realizes" in case:
         cid, key, target = case["realizes"]
         assert target in results[cid]["verdicts"][key]["realizes"]
@@ -158,13 +162,14 @@ def verify():
     for expected_snippet in (
         "Can be expressed by Assertion",
         "[verbatim]",
-        "[paraphrase — not verbatim]",
         "inherited from Business Rule",
         "fed by observable",
         "Neighbor contrasts",
         "Deferred gate",
     ):
         assert expected_snippet in inv_card, (expected_snippet, inv_card)
+    assert "\u2014" not in inv_card, "Em dash found in inspect output"
+    assert "[paraphrase" not in inv_card, "Invariant must be 100% verbatim-sourced"
     for entry in catalog["concepts"].values():
         assert set(entry["relations"]) == {
             "specializes",
@@ -207,8 +212,52 @@ def verify():
         )
         assert any(a.startswith("issue(leak(") for a in atoms), atoms
         assert "issue(uncited(can_cause(domain,entity)))" in atoms, atoms
-    print("[PASS] Classification parity and negative audit controls")
+        # Negative D16 check: paraphrase-only criterion must fail audit
+        para_probe = 'criterion(domain,dummy_p,test,yes). paraphrase(domain,dummy_p,"evans2015","Definitions","vi","summary").'
+        para_atoms = extract_atoms(run_clingo(MODEL + [AUDIT_FILE], para_probe))
+        assert "issue(paraphrase_only(domain,dummy_p))" in para_atoms, para_atoms
+    print("[PASS] Classification parity and negative audit controls (incl. D16 paraphrase_only)")
     meta = load_metamodel_metadata()
+    # Fast deterministic pairwise closure check over all 703 concept pairs
+    implies_map: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    opp = {"yes": "no", "no": "yes"}
+    for p, v, q, w in meta["facts"]["implies_pred"]:
+        implies_map.setdefault((p, v), set()).add((q, w))
+        implies_map.setdefault((q, opp[w]), set()).add((p, opp[v]))
+
+    def close_assignments(reqs: list[tuple[str, str]]) -> dict[str, str] | None:
+        assigned: dict[str, str] = {}
+        queue = list(reqs)
+        while queue:
+            p, v = queue.pop()
+            if p in assigned:
+                if assigned[p] != v:
+                    return None
+                continue
+            assigned[p] = v
+            for np, nv in implies_map.get((p, v), ()):
+                queue.append((np, nv))
+        return assigned
+
+    concept_reqs: dict[str, list[list[tuple[str, str]]]] = {}
+    for k in meta["concepts"]:
+        tests = [(c["pred"], c["expected"]) for c in meta["criteria"].get(k, []) if c["role"] == "test"]
+        anys = [(c["pred"], c["expected"]) for c in meta["criteria"].get(k, []) if c["role"] == "any"]
+        concept_reqs[k] = [tests + [a] for a in anys] if anys else [tests]
+
+    def can_co_support(a: str, b: str) -> bool:
+        for ra in concept_reqs[a]:
+            for rb in concept_reqs[b]:
+                if close_assignments(ra + rb) is not None:
+                    return True
+        return False
+
+    for a, b in meta["relations"]["incompatible"]:
+        assert not can_co_support(a, b), f"Incompatible pair co-supportable: {(a, b)}"
+    for op in ("command", "query", "use_case", "application_service", "domain_service"):
+        assert not can_co_support("domain_event", op), f"domain_event overlaps {op}"
+    assert not can_co_support("aggregate", "value_object"), "aggregate overlaps value_object"
+    print(f"[PASS] Deterministic pairwise exclusion check ({len(meta['relations']['incompatible'])} incompatible pairs verified)")
     replay_all_concepts(meta)
     for case in examples:
         try:

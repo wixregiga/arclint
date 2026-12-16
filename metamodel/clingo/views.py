@@ -177,7 +177,7 @@ def card(data, key):
         if "paraphrase" in source:
             return (
                 f"    {work['author']}, {source['section']}{page} · {work['standing']} "
-                f"[paraphrase — not verbatim]: {source['paraphrase']}"
+                f"[paraphrase: not verbatim]: {source['paraphrase']}"
             )
         return (
             f"    {work['author']}, {source['section']}{page} · {work['standing']} "
@@ -217,7 +217,7 @@ def card(data, key):
     for kind, edges in concept["relations"].items():
         for edge in edges:
             rel_count += 1
-            basis = f" — {edge['basis']}" if edge.get("basis") else ""
+            basis = f": {edge['basis']}" if edge.get("basis") else ""
             lines.append(
                 f"  {kind.replace('_', ' ')} {data['concepts'][edge['target']]['title']} ({edge['provenance']}{basis})"
             )

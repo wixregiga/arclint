@@ -1,9 +1,9 @@
 % =============================================================================
-% ArcLint DDD Classifier — Typed Concept Relationship DAG & Ontology Coherence
+% ArcLint DDD Classifier: Typed Concept Relationship DAG & Ontology Coherence
 % =============================================================================
 
 % -----------------------------------------------------------------------------
-% 1. specializes(SubConcept, SuperConcept) — strict taxonomy (acyclic DAG)
+% 1. specializes(SubConcept, SuperConcept): strict taxonomy (acyclic DAG)
 % -----------------------------------------------------------------------------
 specializes(invariant,            business_rule).
 specializes(aggregate_root,       entity).
@@ -23,7 +23,7 @@ specializes(generic_subdomain,    domain).
 specializes(supporting_subdomain, domain).
 
 % -----------------------------------------------------------------------------
-% 2. incompatible(ConceptA, ConceptB) — mutually exclusive roles on one candidate
+% 2. incompatible(ConceptA, ConceptB): mutually exclusive roles on one candidate
 % -----------------------------------------------------------------------------
 incompatible(entity,              value_object).
 incompatible(command,             query).
@@ -39,10 +39,15 @@ incompatible(core_domain,         generic_subdomain).
 incompatible(core_domain,         supporting_subdomain).
 incompatible(generic_subdomain,   supporting_subdomain).
 incompatible(domain_event,        command).
+incompatible(domain_event,        query).
+incompatible(domain_event,        use_case).
+incompatible(domain_event,        application_service).
+incompatible(domain_event,        domain_service).
+incompatible(aggregate,           value_object).
 incompatible(application_service, domain_service).
 
 % -----------------------------------------------------------------------------
-% 3. can_realize(Realizer, Target) — tactical pattern expressing/realizing a role
+% 3. can_realize(Realizer, Target): tactical pattern expressing/realizing a role
 % -----------------------------------------------------------------------------
 can_realize(specification,        invariant).
 can_realize(specification,        business_rule).
@@ -56,7 +61,7 @@ can_realize(repository,           aggregate).
 can_realize(layered_architecture, domain_isolation).
 
 % -----------------------------------------------------------------------------
-% 4. can_contain(Whole, Part) — structural containment hierarchy
+% 4. can_contain(Whole, Part): structural containment hierarchy
 % -----------------------------------------------------------------------------
 can_contain(domain,          bounded_context).
 can_contain(domain,          core_domain).
@@ -79,7 +84,7 @@ can_contain(context_map,     bounded_context).
 can_contain(context_map,     context_relation).
 
 % -----------------------------------------------------------------------------
-% 5. can_cause(Trigger, Effect) — behavioral / causal flow
+% 5. can_cause(Trigger, Effect): behavioral / causal flow
 % -----------------------------------------------------------------------------
 can_cause(use_case,     command).
 can_cause(use_case,     query).
@@ -112,8 +117,16 @@ implies_pred(shared_language, yes, one_relationship, yes).
 % Strategic subdomains: Core implies project_motivation=yes (and domain inheritance via specializes)
 implies_pred(business_asset, yes, project_motivation, yes).
 
-% Past Domain Event cannot be a state-mutating Command operation
+% Past Domain Event is an occurrence in the past, not an operation or user goal
 implies_pred(happened, yes, changes_state, no).
+implies_pred(happened, yes, returns_information, no).
+implies_pred(happened, yes, user_goal, no).
+implies_pred(happened, yes, use_case_flow, no).
+implies_pred(happened, yes, standalone, no).
+
+% Aggregate Root is an Entity with unique identity (Evans p. 16; Vernon p. 380)
+implies_pred(root_entity, yes, identity, yes).
+implies_pred(one_root, yes, identity, yes).
 
 % Standalone Domain Service is distinct from pure Application Service coordination
 implies_pred(standalone, yes, use_case_flow, no).

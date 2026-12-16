@@ -30,7 +30,7 @@
 - name: An approved prohibition applies in every observable state.
   candidates:
     - cid: approved
-      obs_facts: [[obs_owner_signed_off_policy, "yes", "approved"], [obs_hard_never_allow_rule, "yes", "no overlaps"]]
+      obs_facts: [[obs_owner_signed_off_policy, "yes", "approved"], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", "no overlaps"]]
   expect:
     approved: {invariant: Supported, business_rule: Supported}
   adoption: [approved, adopted]
@@ -38,7 +38,7 @@
   candidates:
     - cid: rule
       candidate_context: rentals
-      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_hard_never_allow_rule, "yes", "no double booking"], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", "no double booking"], [obs_simultaneous_conflict_blocked, "yes", immediately]]
     - {cid: booking, candidate_context: rentals}
     - {cid: machine, candidate_context: rentals}
     - {cid: invoice, candidate_context: billing}
@@ -54,7 +54,7 @@
     - cid: source
       candidate_context: rental
       direct_facts: [[root_entity, "yes", designation]]
-      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_hard_never_allow_rule, "yes", rule], [obs_simultaneous_conflict_blocked, "yes", immediately]]
+      obs_facts: [[obs_owner_signed_off_policy, "yes", signed], [obs_domain_problem_rule, "yes", "business rule"], [obs_hard_never_allow_rule, "yes", rule], [obs_simultaneous_conflict_blocked, "yes", immediately]]
     - cid: foreign
       candidate_context: billing
       direct_facts: [[one_root, "no", undecided]]
@@ -160,10 +160,14 @@
     - cid: signed
       policy_status: adopted
       policy_status_src: "approved on Friday"
-      obs_facts: [[obs_hard_never_allow_rule, "yes", prohibition]]
+      obs_facts:
+        - [obs_domain_problem_rule, "yes", "domain business rule"]
+        - [obs_hard_never_allow_rule, "yes", prohibition]
     - cid: refused
       policy_status: rejected
-      obs_facts: [[obs_hard_never_allow_rule, "yes", prohibition]]
+      obs_facts:
+        - [obs_domain_problem_rule, "yes", "domain business rule"]
+        - [obs_hard_never_allow_rule, "yes", prohibition]
   expect:
     signed: {invariant: Supported}
     refused: {invariant: Contradicted}
@@ -197,3 +201,64 @@
     guarantee: {assertion: Open}
   minimal: [guarantee, assertion, 1, 2]
   alternatives: [guarantee, assertion, 2, 1]
+- name: A programming guard that is not a domain problem rule cannot become an Invariant (D4).
+  candidates:
+    - cid: guard
+      policy_status: adopted
+      policy_status_src: "always validate non-null id"
+      obs_facts:
+        - [obs_domain_problem_rule, "no", "null pointer guard is code plumbing"]
+        - [obs_hard_never_allow_rule, "yes", "must never pass null id"]
+  expect:
+    guard: {business_rule: Contradicted, invariant: Contradicted}
+  must_not:
+    guard:
+      business_rule: [Supported, Deferred, Plausible]
+      invariant: [Supported, Deferred, Plausible]
+- name: Value Object cannot co-occur with Aggregate because an Aggregate root carries identity (D2).
+  candidates:
+    - cid: cordspec
+      obs_facts:
+        - [obs_interchangeable_by_specs, "yes", "interchangeable by spec"]
+      direct_facts:
+        - [cluster, "yes", "grouped"]
+        - [invariant_boundary, "yes", "rule"]
+        - [immediate_exclusivity_required, "yes", "immediate"]
+        - [atomic_change, "yes", "same tx"]
+  expect:
+    cordspec: {value_object: Supported, aggregate: Contradicted, aggregate_root: Contradicted}
+  must_not:
+    cordspec:
+      aggregate: [Supported, Deferred, Open]
+      aggregate_root: [Supported, Deferred, Open]
+- name: A past Domain Event cannot also be a Query, Use Case, or Service (D1).
+  candidates:
+    - cid: paid_event
+      obs_facts:
+        - [obs_past_business_fact, "yes", "when a claim is paid"]
+  expect:
+    paid_event:
+      domain_event: Supported
+      command: Contradicted
+      query: Contradicted
+      use_case: Contradicted
+      application_service: Contradicted
+      domain_service: Contradicted
+  must_not:
+    paid_event:
+      command: [Supported, Open]
+      query: [Supported, Open]
+      use_case: [Supported, Open]
+      application_service: [Supported, Open]
+      domain_service: [Supported, Open]
+- name: Answering no to read-only screen does not force changes_state=yes (D24).
+  candidates:
+    - cid: nightly_export
+      obs_facts:
+        - [obs_readonly_screen_or_preview, "no", "automated nightly export job"]
+  expect:
+    nightly_export: {command: Open, query: Open}
+  must_not:
+    nightly_export:
+      command: [Supported, Contradicted]
+      query: [Supported, Contradicted]

@@ -87,7 +87,7 @@ command_returns_reason(C, "It combines a change and a result under strict comman
     candidate(C), pinned_hard(C, returns_information, yes), pinned_hard(C, changes_state, yes).
 command_returns_reason(C, "Pure read returning a result without changing state; classify as Query instead of Command.") :-
     candidate(C), pinned_hard(C, returns_information, yes), pinned_hard(C, changes_state, no).
-command_returns_reason(C, "Returns information to the caller; strict Commands do not return a value (state change is unconfirmed—consider Query).") :-
+command_returns_reason(C, "Returns information to the caller; strict Commands do not return a value (state change is unconfirmed; consider Query).") :-
     candidate(C), pinned_hard(C, returns_information, yes), not has_hard(C, changes_state).
 
 contrary_reason(C, command, returns_information, Msg) :-

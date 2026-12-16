@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ArcLint DDD Classifier — Clingo (ASP) Runner, Self-Audit & Next-Question Ranker.
+"""ArcLint DDD Classifier: Clingo (ASP) Runner, Self-Audit & Next-Question Ranker.
 
 Uses Clingo (pinned via `mise` as `conda:clingo`) with PyYAML for human views.
 """

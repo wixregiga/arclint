@@ -58,13 +58,20 @@ concepts:
       expected: 'yes'
       provenance: inferred
       citations:
+      - work: evans2015
+        section: Aggregates
+        page: '16'
+        excerpt: Choose one entity to be the root of each aggregate
       - work: fowler-aggregate
         section: DDD Aggregate
         page: ''
         excerpt: Any references from outside the aggregate should only go to the aggregate root.
     relations:
       specializes: []
-      incompatible: []
+      incompatible:
+      - target: value_object
+        provenance: inferred
+        basis: Both concept definitions
       can_realize: []
       can_contain:
       - target: aggregate_root
@@ -208,20 +215,36 @@ concepts:
     summary: The entity through which outside objects reference the aggregate.
     provenance: inferred
     citations:
+    - work: evans2015
+      section: Aggregates
+      page: '16'
+      excerpt: Choose one entity to be the root of each aggregate
     - work: fowler-aggregate
       section: DDD Aggregate
       page: ''
       excerpt: Any references from outside the aggregate should only go to the aggregate root.
+    - work: vernon-iddd-sample-pages
+      section: Create a Root Entity with Unique Identity
+      page: '380'
+      excerpt: Model one Entity as the Aggregate Root.
     criteria:
     - predicate: root_entity
       role: test
       expected: 'yes'
       provenance: inferred
       citations:
+      - work: evans2015
+        section: Aggregates
+        page: '16'
+        excerpt: Choose one entity to be the root of each aggregate
       - work: fowler-aggregate
         section: DDD Aggregate
         page: ''
         excerpt: Any references from outside the aggregate should only go to the aggregate root.
+      - work: vernon-iddd-sample-pages
+        section: Create a Root Entity with Unique Identity
+        page: '380'
+        excerpt: Model one Entity as the Aggregate Root.
     - predicate: temporary_reference
       role: discuss
       expected: 'yes'
@@ -530,6 +553,9 @@ concepts:
       specializes: []
       incompatible:
       - target: domain_service
+        provenance: inferred
+        basis: Both concept definitions
+      - target: domain_event
         provenance: inferred
         basis: Both concept definitions
       can_realize:
@@ -949,10 +975,14 @@ concepts:
           provenance: convention
           basis: ranking
         observations:
-        - ask: obs_hard_never_allow_rule
+        - ask: obs_domain_problem_rule
+          answer: 'no'
+          implies: 'no'
+          rule: bridge_domain_rule_no
+        - ask: obs_domain_problem_rule
           answer: 'yes'
           implies: 'yes'
-          rule: bridge_prohib_rule
+          rule: bridge_domain_rule_yes
         review: Separate business meaning from the mechanics of the application.
       - key: policy_adopted
         prompt: Has the business finalized and adopted this rule (rather than leaving it as a draft proposal)?
@@ -986,6 +1016,11 @@ concepts:
     summary: An operation that changes observable state under command-query separation.
     provenance: inferred
     citations:
+    - work: evans2015
+      section: Side-Effect-Free Functions
+      page: '21'
+      excerpt: Strictly segregate commands (methods which result in modifications to observable state)
+        into very simple operations that do not return domain information.
     - work: fowler-cqs
       section: Commands
       page: ''
@@ -996,6 +1031,11 @@ concepts:
       expected: 'yes'
       provenance: inferred
       citations:
+      - work: evans2015
+        section: Side-Effect-Free Functions
+        page: '21'
+        excerpt: Strictly segregate commands (methods which result in modifications to observable state)
+          into very simple operations that do not return domain information.
       - work: fowler-cqs
         section: Commands
         page: ''
@@ -1005,6 +1045,11 @@ concepts:
       expected: 'no'
       provenance: inferred
       citations:
+      - work: evans2015
+        section: Side-Effect-Free Functions
+        page: '21'
+        excerpt: Strictly segregate commands (methods which result in modifications to observable state)
+          into very simple operations that do not return domain information.
       - work: fowler-cqs
         section: Commands
         page: ''
@@ -1053,10 +1098,6 @@ concepts:
           answer: 'yes'
           implies: 'yes'
           rule: bridge_state_yes
-        - ask: obs_readonly_screen_or_preview
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_non_ro_mutates
         - ask: obs_readonly_screen_or_preview
           answer: 'yes'
           implies: 'no'
@@ -1681,6 +1722,11 @@ concepts:
     summary: Something that happened in the domain and matters to domain experts.
     provenance: inferred
     citations:
+    - work: evans2015
+      section: Domain Events
+      page: '13'
+      excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+        that happened in the domain.
     - work: fowler-domain-event
       section: Domain Event
       page: ''
@@ -1700,6 +1746,11 @@ concepts:
       expected: 'yes'
       provenance: inferred
       citations:
+      - work: evans2015
+        section: Domain Events
+        page: '13'
+        excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+          that happened in the domain.
       - work: fowler-domain-event
         section: Domain Event
         page: ''
@@ -1707,7 +1758,19 @@ concepts:
     relations:
       specializes: []
       incompatible:
+      - target: application_service
+        provenance: inferred
+        basis: Both concept definitions
       - target: command
+        provenance: inferred
+        basis: Both concept definitions
+      - target: domain_service
+        provenance: inferred
+        basis: Both concept definitions
+      - target: query
+        provenance: inferred
+        basis: Both concept definitions
+      - target: use_case
         provenance: inferred
         basis: Both concept definitions
       can_realize: []
@@ -1861,6 +1924,9 @@ concepts:
       specializes: []
       incompatible:
       - target: application_service
+        provenance: inferred
+        basis: Both concept definitions
+      - target: domain_event
         provenance: inferred
         basis: Both concept definitions
       can_realize: []
@@ -2227,7 +2293,8 @@ concepts:
     - work: evans2015
       section: Aggregates
       page: '16'
-      paraphrase: Changes must preserve the consistency of the aggregate as a whole.
+      excerpt: Define properties and invariants for the aggregate as a whole and give enforcement responsibility
+        to the root or some designated framework mechanism.
     - work: vernon-iddd-sample-pages
       section: Model True Invariants in Consistency Boundaries
       page: '353'
@@ -2251,7 +2318,8 @@ concepts:
       - work: evans2015
         section: Aggregates
         page: '16'
-        paraphrase: Changes must preserve the consistency of the aggregate as a whole.
+        excerpt: Define properties and invariants for the aggregate as a whole and give enforcement responsibility
+          to the root or some designated framework mechanism.
       - work: vernon-iddd-sample-pages
         section: Model True Invariants in Consistency Boundaries
         page: '353'
@@ -2292,10 +2360,14 @@ concepts:
           provenance: convention
           basis: ranking
         observations:
-        - ask: obs_hard_never_allow_rule
+        - ask: obs_domain_problem_rule
+          answer: 'no'
+          implies: 'no'
+          rule: bridge_domain_rule_no
+        - ask: obs_domain_problem_rule
           answer: 'yes'
           implies: 'yes'
-          rule: bridge_prohib_rule
+          rule: bridge_domain_rule_yes
         review: Separate business meaning from the mechanics of the application.
       - key: observable
         prompt: Must the rule hold in every valid state that observers can see?
@@ -2942,6 +3014,9 @@ concepts:
       - target: command
         provenance: inferred
         basis: Both concept definitions
+      - target: domain_event
+        provenance: inferred
+        basis: Both concept definitions
       can_realize:
       - target: use_case
         provenance: inferred
@@ -2974,10 +3049,6 @@ concepts:
           answer: 'yes'
           implies: 'yes'
           rule: bridge_state_yes
-        - ask: obs_readonly_screen_or_preview
-          answer: 'no'
-          implies: 'yes'
-          rule: bridge_non_ro_mutates
         - ask: obs_readonly_screen_or_preview
           answer: 'yes'
           implies: 'no'
@@ -3412,11 +3483,11 @@ concepts:
     summary: A business-specific subdomain that supports the core without being the differentiator.
     provenance: inferred
     citations:
-    - work: vernon2013
-      section: Chapter 2
-      page: ''
-      paraphrase: Supporting Subdomains are specialized to the business but are not the core competitive
-        differentiator.
+    - work: evans2015
+      section: Generic Subdomains
+      page: '41'
+      excerpt: details that belong to specialties which are not your primary focus but play a supporting
+        role
     criteria:
     - predicate: subject_area
       role: test
@@ -3433,21 +3504,21 @@ concepts:
       expected: 'no'
       provenance: inferred
       citations:
-      - work: vernon2013
-        section: Chapter 2
-        page: ''
-        paraphrase: Unlike Generic Subdomains, Supporting Subdomains require custom specialization for
-          the business.
+      - work: evans2015
+        section: Generic Subdomains
+        page: '41'
+        excerpt: details that belong to specialties which are not your primary focus but play a supporting
+          role
     - predicate: project_motivation
       role: test
       expected: 'no'
       provenance: inferred
       citations:
-      - work: vernon2013
-        section: Chapter 2
-        page: ''
-        paraphrase: Supporting Subdomains are specialized to the business but are not the core competitive
-          differentiator.
+      - work: evans2015
+        section: Generic Subdomains
+        page: '41'
+        excerpt: details that belong to specialties which are not your primary focus but play a supporting
+          role
     - predicate: supports_core
       role: discuss
       expected: 'yes'
@@ -3456,8 +3527,7 @@ concepts:
       - work: evans2015
         section: Core Domain
         page: '40'
-        paraphrase: Justify investment in any other part of the system by how it supports the distilled
-          core.
+        excerpt: Justify investment in any other part by how it supports the distilled core.
     relations:
       specializes:
       - target: domain
@@ -3692,7 +3762,10 @@ concepts:
         excerpt: a single use case flow or user story
     relations:
       specializes: []
-      incompatible: []
+      incompatible:
+      - target: domain_event
+        provenance: inferred
+        basis: Both concept definitions
       can_realize: []
       can_contain: []
       can_cause:
@@ -3836,6 +3909,9 @@ concepts:
     relations:
       specializes: []
       incompatible:
+      - target: aggregate
+        provenance: inferred
+        basis: Both concept definitions
       - target: entity
         provenance: inferred
         basis: Both concept definitions
@@ -3980,6 +4056,71 @@ implications:
     changes_state: 'no'
   provenance: inferred
   citations:
+  - work: evans2015
+    section: Domain Events
+    page: '13'
+    excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+      that happened in the domain.
+  - work: fowler-domain-event
+    section: Domain Event
+    page: ''
+    excerpt: Captures the memory of something interesting which affects the domain
+- if:
+    happened: 'yes'
+  then:
+    returns_information: 'no'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Domain Events
+    page: '13'
+    excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+      that happened in the domain.
+  - work: fowler-domain-event
+    section: Domain Event
+    page: ''
+    excerpt: Captures the memory of something interesting which affects the domain
+- if:
+    happened: 'yes'
+  then:
+    standalone: 'no'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Domain Events
+    page: '13'
+    excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+      that happened in the domain.
+  - work: fowler-domain-event
+    section: Domain Event
+    page: ''
+    excerpt: Captures the memory of something interesting which affects the domain
+- if:
+    happened: 'yes'
+  then:
+    use_case_flow: 'no'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Domain Events
+    page: '13'
+    excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+      that happened in the domain.
+  - work: fowler-domain-event
+    section: Domain Event
+    page: ''
+    excerpt: Captures the memory of something interesting which affects the domain
+- if:
+    happened: 'yes'
+  then:
+    user_goal: 'no'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Domain Events
+    page: '13'
+    excerpt: A domain event is a full-fledged part of the domain model, a representation of something
+      that happened in the domain.
   - work: fowler-domain-event
     section: Domain Event
     page: ''
@@ -3995,6 +4136,20 @@ implications:
     page: vi
     excerpt: within which a particular model is defined and applicable
 - if:
+    one_root: 'yes'
+  then:
+    identity: 'yes'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Aggregates
+    page: '16'
+    excerpt: Choose one entity to be the root of each aggregate
+  - work: fowler-aggregate
+    section: DDD Aggregate
+    page: ''
+    excerpt: Any references from outside the aggregate should only go to the aggregate root.
+- if:
     open_protocol: 'yes'
   then:
     connected: 'yes'
@@ -4034,6 +4189,24 @@ implications:
     section: Customer/Supplier Development
     page: '32'
     excerpt: downstream priorities factor into upstream planning
+- if:
+    root_entity: 'yes'
+  then:
+    identity: 'yes'
+  provenance: inferred
+  citations:
+  - work: evans2015
+    section: Aggregates
+    page: '16'
+    excerpt: Choose one entity to be the root of each aggregate
+  - work: fowler-aggregate
+    section: DDD Aggregate
+    page: ''
+    excerpt: Any references from outside the aggregate should only go to the aggregate root.
+  - work: vernon-iddd-sample-pages
+    section: Create a Root Entity with Unique Identity
+    page: '380'
+    excerpt: Model one Entity as the Aggregate Root.
 - if:
     shared_language: 'yes'
   then:
@@ -4288,6 +4461,22 @@ conventions:
       cost_basis:
         provenance: convention
         basis: ranking
+    obs_domain_problem_rule:
+      key: obs_domain_problem_rule
+      prompt: Would a domain expert state this rule as part of the business problem even if no software
+        existed?
+      participant: domain_expert
+      participant_basis:
+        provenance: convention
+        basis: observable
+      space: problem_space
+      space_basis:
+        provenance: inferred
+        basis: Vernon 2013, chapter 2, Problem Space and Solution Space
+      ask_cost: 8
+      cost_basis:
+        provenance: convention
+        basis: ranking
     obs_duplicate_identity_policy:
       key: obs_duplicate_identity_policy
       prompt: If two uploads or records arrive with the exact same date and dollar amount, should the
@@ -4322,8 +4511,8 @@ conventions:
         basis: ranking
     obs_external_schema_translation:
       key: obs_external_schema_translation
-      prompt: Does an external system use different IDs, account codes, or part numbers than our business,
-        so we need a translation layer to keep our internal terms clean (sending out, pulling in, or both)?
+      prompt: Does integrating with this external system require translating between different models
+        to keep your own model's terms isolated from the external model (inbound, outbound, or bidirectional)?
       participant: domain_expert
       participant_basis:
         provenance: convention
@@ -4338,8 +4527,8 @@ conventions:
         basis: ranking
     obs_hard_never_allow_rule:
       key: obs_hard_never_allow_rule
-      prompt: Is this a strict 'must never happen' business prohibition that the system must reject in
-        every valid state?
+      prompt: Must this condition hold in every valid state that observers can see, even when no operation
+        is running?
       participant: domain_expert
       participant_basis:
         provenance: convention

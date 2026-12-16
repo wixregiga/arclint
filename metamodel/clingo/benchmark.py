@@ -393,13 +393,13 @@ def build_markdown_report(
     diffs: list[dict[str, Any]],
 ) -> list[str]:
     lines = [
-        "# Clingo (ASP) vs Excel DDD Classifier — 52-Candidate PM Benchmark",
+        "# Clingo (ASP) vs Excel DDD Classifier: 52-Candidate PM Benchmark",
         "",
-        "## Aggregate Totals (52 Candidates / 108 Candidate–Concept Assessments)",
+        "## Aggregate Totals (52 Candidates / 108 Candidate-Concept Assessments)",
         "",
         "| Engine | Supported | Plausible | Deferred | Open | Contradicted | Conflict |",
         "|---|---:|---:|---:|---:|---:|---:|",
-        f"| Excel (`classification.xlsx`) | {summary['excel_counts']['Supported']} | — | — | {summary['excel_counts']['Open']} | {summary['excel_counts']['Contradicted']} | — |",
+        f"| Excel (`classification.xlsx`) | {summary['excel_counts']['Supported']} | - | - | {summary['excel_counts']['Open']} | {summary['excel_counts']['Contradicted']} | - |",
         f"| Clingo (`metamodel/clingo/`) | {summary['clingo_counts']['Supported']} | {summary['clingo_counts']['Plausible']} | {summary['clingo_counts']['Deferred']} | {summary['clingo_counts']['Open']} | {summary['clingo_counts']['Contradicted']} | {summary['clingo_counts']['Conflict']} |",
         "",
         f"- **Matrix!F70 false Command explanations remaining:** `{len(summary['f70_false_reasons_remaining'])}` (was 3 in Excel: `Y16`, `S11`, `S17`).",
@@ -421,7 +421,7 @@ def build_markdown_report(
         q_str = (
             f"`{top_q['key']}` ({top_q['respondent']}, score {top_q['score']})"
             if top_q
-            else "— (settled)"
+            else "none (settled)"
         )
         lines.append(f"| {idx} | {label} | {e_str} | {c_str} | {q_str} |")
 
@@ -441,7 +441,7 @@ def build_markdown_report(
         e_str = " · ".join(f"{e_rev[r][0]} {e_rev[r][1]}" for r in roles)
         c_str = " · ".join(format_clingo_verdict(c_res["verdicts"][r]) for r in roles)
         top_q = c_res["next_questions"][0] if c_res["next_questions"] else None
-        q_str = f"`{top_q['key']}` ({top_q['respondent']})" if top_q else "—"
+        q_str = f"`{top_q['key']}` ({top_q['respondent']})" if top_q else "-"
         lines.append(f"| {idx} | {project} | {label} | {e_str} | {c_str} | {q_str} |")
 
     return lines

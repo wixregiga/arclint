@@ -217,8 +217,12 @@ obs_question(obs_completes_business_outcome,
     "Does this interaction complete a concrete business transaction or state change for the user (rather than only displaying read-only information)?",
     domain_expert, 8).
 
+obs_question(obs_domain_problem_rule,
+    "Would a domain expert state this rule as part of the business problem even if no software existed?",
+    domain_expert, 8).
+
 obs_question(obs_hard_never_allow_rule,
-    "Is this a strict 'must never happen' business prohibition that the system must reject in every valid state?",
+    "Must this condition hold in every valid state that observers can see, even when no operation is running?",
     domain_expert, 8).
 
 obs_question(obs_owner_signed_off_policy,
@@ -230,7 +234,7 @@ obs_question(obs_eligibility_matching_rule,
     domain_expert, 8).
 
 obs_question(obs_external_schema_translation,
-    "Does an external system use different IDs, account codes, or part numbers than our business, so we need a translation layer to keep our internal terms clean (sending out, pulling in, or both)?",
+    "Does integrating with this external system require translating between different models to keep your own model's terms isolated from the external model (inbound, outbound, or bidirectional)?",
     domain_expert, 8).
 
 obs_question(obs_teams_use_word_differently,
