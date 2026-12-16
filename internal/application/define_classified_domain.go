@@ -1,6 +1,8 @@
 package application
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +29,12 @@ type (
 	}
 	// DefineBatch groups project, entries, links, and relations for gated recording.
 	DefineBatch struct {
-		Project   *DefineProjectRequest
-		Items     []DefineEntryInput
-		Links     []CandidateLink
-		Relations []DefineRelationInput
+		ExpectedRevision string
+		Digest           string
+		Project          *DefineProjectRequest
+		Items            []DefineEntryInput
+		Links            []CandidateLink
+		Relations        []DefineRelationInput
 	}
 	// DefineRefusal explains why an entry or relation was not authorized to record.
 	DefineRefusal struct {
@@ -46,6 +50,10 @@ type (
 	DefineResult struct {
 		Source   string               `json:"source"`
 		Applied  bool                 `json:"applied"`
+		Status   string               `json:"status,omitempty"`
+		Revision string               `json:"revision,omitempty"`
+		Digest   string               `json:"digest,omitempty"`
+		Diff     *vocab.LanguageDiff  `json:"diff,omitempty"`
 		Refusals []DefineRefusal      `json:"refusals,omitempty"`
 		Errors   []string             `json:"errors,omitempty"`
 		Planned  []DomainDefineResult `json:"planned,omitempty"`
@@ -101,11 +109,18 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 	if err != nil {
 		return DefineResult{}, fmt.Errorf("define classified domain: %w", err)
 	}
-	res := DefineResult{Source: uc.knowledge.Recording().Path()}
+	liveRev := lang.Revision()
+	res := DefineResult{Source: uc.knowledge.Recording().Path(), Revision: liveRev}
+	if exp := strings.TrimSpace(batch.ExpectedRevision); exp != "" && exp != liveRev {
+		res.Status = "stale_revision"
+		res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", exp, liveRev)}
+		return res, nil
+	}
 	if res.Refusals, err = uc.gateBatch(batch, lang); err != nil || len(res.Refusals) > 0 {
 		if err != nil {
 			return DefineResult{}, fmt.Errorf("define classified domain: %w", err)
 		}
+		res.Status = "not_recordable"
 		return res, nil
 	}
 	staged := &stagedRepo{rec: uc.knowledge.Recording(), lang: lang, found: found}
@@ -114,11 +129,24 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		return DefineResult{}, fmt.Errorf("define classified domain: %w", err)
 	}
 	res.Planned, res.Errors = stageAll(stager, staged, batch)
+	diff := lang.SummaryDiff(staged.lang)
+	res.Diff = &diff
 	valErrs, err := uc.validateLanguage(staged.lang)
 	if err != nil {
 		return DefineResult{}, fmt.Errorf("define classified domain: %w", err)
 	}
-	if res.Errors = append(res.Errors, valErrs...); len(res.Errors) > 0 || !apply {
+	if res.Errors = append(res.Errors, valErrs...); len(res.Errors) > 0 {
+		res.Status = "validation_failed"
+		return res, nil
+	}
+	res.Digest = computeDefineDigest(batch, liveRev, diff)
+	if expDigest := strings.TrimSpace(batch.Digest); expDigest != "" && expDigest != res.Digest {
+		res.Status = "review_changed"
+		res.Errors = append(res.Errors, fmt.Sprintf("review changed: expected digest %s, computed %s", expDigest, res.Digest))
+		return res, nil
+	}
+	if !apply {
+		res.Status = "dry_run"
 		return res, nil
 	}
 	if staged.dirty {
@@ -127,6 +155,8 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		}
 	}
 	res.Applied = true
+	res.Status = "applied"
+	res.Revision = staged.lang.Revision()
 	return res, nil
 }
 
@@ -341,6 +371,27 @@ func findAggregate(lang vocab.UbiquitousLanguage, ctxName, aggName string) (voca
 		}
 	}
 	return vocab.Aggregate{}, false
+}
+
+func computeDefineDigest(batch DefineBatch, liveRev string, diff vocab.LanguageDiff) string {
+	payload := struct {
+		Revision  string                `json:"revision"`
+		Project   *DefineProjectRequest `json:"project,omitempty"`
+		Items     []DefineEntryInput    `json:"items,omitempty"`
+		Links     []CandidateLink       `json:"links,omitempty"`
+		Relations []DefineRelationInput `json:"relations,omitempty"`
+		Diff      vocab.LanguageDiff    `json:"diff"`
+	}{
+		Revision:  liveRev,
+		Project:   batch.Project,
+		Items:     batch.Items,
+		Links:     batch.Links,
+		Relations: batch.Relations,
+		Diff:      diff,
+	}
+	raw, _ := json.Marshal(payload)
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func (s *stagedRepo) Recording() vocab.DomainRecording { return s.rec }

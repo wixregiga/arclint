@@ -61,15 +61,16 @@ func (c *Classifier) loadMeta() (*metamodel, error) {
 
 // Schema returns the black-box classification schema derived directly from Clingo.
 func (c *Classifier) Schema() (application.SchemaDocument, error) {
+	return c.ConceptSchema(nil)
+}
+
+// ConceptSchema returns progressive schema details scoped to concepts and their canonical neighbors.
+func (c *Classifier) ConceptSchema(concepts []string) (application.SchemaDocument, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
 		return application.SchemaDocument{}, err
 	}
-	preds := make([]application.SchemaPredicate, 0, len(meta.questions))
-	for _, k := range slices.Sorted(maps.Keys(meta.questions)) {
-		preds = append(preds, meta.questions[k])
-	}
-	return application.SchemaDocument{Concepts: slices.Clone(meta.conceptKeys), LinkKinds: meta.linkKindDocs(), Predicates: preds}, nil
+	return meta.conceptSchema(concepts)
 }
 
 // NewSession opens warm #external control pools for repeated streaming calls.
@@ -117,6 +118,10 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
+	audience, err := validateAudience(batch.Audience)
+	if err != nil {
+		return application.ClassificationReport{}, err
+	}
 	toASP, fromASP, err := mapAndValidateBatch(batch, meta)
 	if err != nil {
 		return application.ClassificationReport{}, err
@@ -149,7 +154,7 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 			probePool = c.poolFor(meta, false)
 			defer func() { _ = probePool.Close() }()
 		}
-		if err := c.rankQuestions(batch.Items, states, statuses, reports, meta, probePool, batch.Compact); err != nil {
+		if err := c.rankQuestions(batch.Items, states, statuses, reports, meta, probePool, batch.Compact, audience); err != nil {
 			return application.ClassificationReport{}, err
 		}
 	}

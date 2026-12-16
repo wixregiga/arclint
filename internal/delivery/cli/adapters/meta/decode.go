@@ -97,7 +97,9 @@ func (Codec) DecodeBatch(raw []byte) (application.ClassificationBatch, error) {
 // DecodeDefine strictly parses a JSON or YAML `arclint meta define` batch.
 func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	var doc struct {
-		Project *struct {
+		ExpectedRevision string `yaml:"expected_revision"`
+		Digest           string `yaml:"digest"`
+		Project          *struct {
 			Name        string `yaml:"name"`
 			Description string `yaml:"description"`
 		} `yaml:"project"`
@@ -117,7 +119,12 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	if doc.Project == nil && len(doc.Items) == 0 && len(doc.Relations) == 0 {
 		return application.DefineBatch{}, fmt.Errorf("define input is empty; supply project, items, or relations")
 	}
-	out := application.DefineBatch{Links: doc.Links, Items: make([]application.DefineEntryInput, len(doc.Items))}
+	out := application.DefineBatch{
+		ExpectedRevision: strings.TrimSpace(doc.ExpectedRevision),
+		Digest:           strings.TrimSpace(doc.Digest),
+		Links:            doc.Links,
+		Items:            make([]application.DefineEntryInput, len(doc.Items)),
+	}
 	if p := doc.Project; p != nil {
 		setName, setDesc := strings.TrimSpace(p.Name) != "", strings.TrimSpace(p.Description) != ""
 		if !setName && !setDesc {

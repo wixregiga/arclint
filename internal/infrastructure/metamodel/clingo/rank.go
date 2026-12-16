@@ -16,22 +16,42 @@ import (
 )
 
 type metamodel struct {
-	concepts    map[string]bool
-	conceptKeys []string
-	criteria    map[string][]struct{ pred, role, expected string }
-	questions   map[string]application.SchemaPredicate
-	weight      map[string]int
-	turnOrder   map[string]int
-	linkKinds   map[string]bool
-	transfers   []struct{ kind, dir, targetPred, ruleID string }
-	inputs      map[[2]string][]string
+	concepts       map[string]bool
+	conceptKeys    []string
+	conceptSummary map[string]string
+	criteria       map[string][]struct{ pred, role, expected string }
+	questions      map[string]application.SchemaPredicate
+	weight         map[string]int
+	turnOrder      map[string]int
+	linkKinds      map[string]bool
+	transfers      []struct{ kind, dir, targetPred, ruleID string }
+	inputs         map[[2]string][]string
+	specializes    map[string][]string
+	specializedBy  map[string][]string
+	incompatible   map[string][]string
+	canRealize     map[string][]string
+	realizedBy     map[string][]string
+	canContain     map[string][]string
+	canCause       map[string][]string
 }
 
 func parseMetamodel(atoms []string) *metamodel {
 	m := &metamodel{
-		concepts: map[string]bool{}, criteria: map[string][]struct{ pred, role, expected string }{},
-		questions: map[string]application.SchemaPredicate{}, weight: map[string]int{},
-		turnOrder: map[string]int{}, linkKinds: map[string]bool{linkHomonymSplits: true}, inputs: map[[2]string][]string{},
+		concepts:       map[string]bool{},
+		conceptSummary: map[string]string{},
+		criteria:       map[string][]struct{ pred, role, expected string }{},
+		questions:      map[string]application.SchemaPredicate{},
+		weight:         map[string]int{},
+		turnOrder:      map[string]int{},
+		linkKinds:      map[string]bool{linkHomonymSplits: true},
+		inputs:         map[[2]string][]string{},
+		specializes:    map[string][]string{},
+		specializedBy:  map[string][]string{},
+		incompatible:   map[string][]string{},
+		canRealize:     map[string][]string{},
+		realizedBy:     map[string][]string{},
+		canContain:     map[string][]string{},
+		canCause:       map[string][]string{},
 	}
 	spaces, sorted := map[string]string{}, slices.Clone(atoms)
 	sort.Strings(sorted)
@@ -40,6 +60,9 @@ func parseMetamodel(atoms []string) *metamodel {
 		switch pred {
 		case "concept":
 			m.concepts[args[0]] = true
+			if len(args) >= 5 {
+				m.conceptSummary[args[0]] = args[4]
+			}
 		case "effective_criterion":
 			m.criteria[args[0]] = append(m.criteria[args[0]], struct{ pred, role, expected string }{args[1], args[2], args[3]})
 		case "formal_question":
@@ -56,6 +79,29 @@ func parseMetamodel(atoms []string) *metamodel {
 			m.transfers = append(m.transfers, struct{ kind, dir, targetPred, ruleID string }{args[0], args[1], args[2], args[3]})
 		case "transfer_input":
 			m.inputs[[2]string{args[0], args[1]}] = append(m.inputs[[2]string{args[0], args[1]}], args[2]+"="+args[3])
+		case "specializes":
+			if len(args) >= 2 {
+				m.specializes[args[0]] = appendUnique(m.specializes[args[0]], args[1])
+				m.specializedBy[args[1]] = appendUnique(m.specializedBy[args[1]], args[0])
+			}
+		case "incompatible":
+			if len(args) >= 2 {
+				m.incompatible[args[0]] = appendUnique(m.incompatible[args[0]], args[1])
+				m.incompatible[args[1]] = appendUnique(m.incompatible[args[1]], args[0])
+			}
+		case "can_realize":
+			if len(args) >= 2 {
+				m.canRealize[args[0]] = appendUnique(m.canRealize[args[0]], args[1])
+				m.realizedBy[args[1]] = appendUnique(m.realizedBy[args[1]], args[0])
+			}
+		case "can_contain":
+			if len(args) >= 2 {
+				m.canContain[args[0]] = appendUnique(m.canContain[args[0]], args[1])
+			}
+		case "can_cause":
+			if len(args) >= 2 {
+				m.canCause[args[0]] = appendUnique(m.canCause[args[0]], args[1])
+			}
 		}
 	}
 	for k, q := range m.questions {
@@ -63,7 +109,145 @@ func parseMetamodel(atoms []string) *metamodel {
 		m.questions[k] = q
 	}
 	m.conceptKeys = slices.Sorted(maps.Keys(m.concepts))
+	sortStringSlices(m.specializes, m.specializedBy, m.incompatible, m.canRealize, m.realizedBy, m.canContain, m.canCause)
 	return m
+}
+
+func appendUnique(xs []string, v string) []string {
+	if slices.Contains(xs, v) {
+		return xs
+	}
+	return append(xs, v)
+}
+
+func sortStringSlices(ms ...map[string][]string) {
+	for _, m := range ms {
+		for k, xs := range m {
+			sort.Strings(xs)
+			m[k] = xs
+		}
+	}
+}
+
+func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocument, error) {
+	norm := make([]string, 0, len(requested))
+	for _, raw := range requested {
+		k := strings.ToLower(strings.TrimSpace(raw))
+		if k == "" {
+			continue
+		}
+		if k == "relation" {
+			k = "context_relation"
+		}
+		if !m.concepts[k] {
+			return application.SchemaDocument{}, fmt.Errorf("unknown concept %q", raw)
+		}
+		norm = appendUnique(norm, k)
+	}
+	scoped := len(norm) > 0
+	scopeSet := map[string]bool{}
+	if !scoped {
+		for _, k := range m.conceptKeys {
+			scopeSet[k] = true
+		}
+	} else {
+		for _, k := range norm {
+			scopeSet[k] = true
+			for _, nb := range m.incompatible[k] {
+				scopeSet[nb] = true
+			}
+			for _, nb := range m.canRealize[k] {
+				scopeSet[nb] = true
+			}
+			for _, nb := range m.realizedBy[k] {
+				scopeSet[nb] = true
+			}
+			if k == "context_relation" {
+				for _, child := range m.specializedBy[k] {
+					scopeSet[child] = true
+				}
+			}
+		}
+	}
+	keys := slices.Sorted(maps.Keys(scopeSet))
+	details := make([]application.ConceptSpec, 0, len(keys))
+	predSet := map[string]bool{}
+	for _, k := range keys {
+		spec := application.ConceptSpec{
+			Key:          k,
+			Summary:      m.conceptSummary[k],
+			ArclintKind:  application.ArclintKind(k),
+			Specializes:  slices.Clone(m.specializes[k]),
+			Incompatible: slices.Clone(m.incompatible[k]),
+			CanRealize:   slices.Clone(m.canRealize[k]),
+			CanContain:   slices.Clone(m.canContain[k]),
+			CanCause:     slices.Clone(m.canCause[k]),
+		}
+		for _, cr := range m.criteria[k] {
+			predSet[cr.pred] = true
+			entry := cr.pred + "=" + cr.expected
+			if cr.role == "discuss" {
+				spec.Discuss = appendUnique(spec.Discuss, entry)
+			} else {
+				spec.Tests = appendUnique(spec.Tests, entry)
+			}
+		}
+		sort.Strings(spec.Tests)
+		sort.Strings(spec.Discuss)
+		details = append(details, spec)
+	}
+	var predKeys []string
+	if scoped {
+		predKeys = slices.Sorted(maps.Keys(predSet))
+	} else {
+		predKeys = slices.Sorted(maps.Keys(m.questions))
+	}
+	preds := make([]application.SchemaPredicate, 0, len(predKeys))
+	for _, pk := range predKeys {
+		if q, ok := m.questions[pk]; ok {
+			preds = append(preds, q)
+		}
+	}
+	doc := application.SchemaDocument{
+		Concepts:       keys,
+		ConceptsDetail: details,
+		Predicates:     preds,
+	}
+	if !scoped {
+		doc.LinkKinds = m.linkKindDocs()
+	}
+	return doc, nil
+}
+
+const (
+	participantDomainExpert = "domain_expert"
+	participantTeam         = "team"
+	participantDeveloper    = "developer"
+)
+
+func validateAudience(audience string) (string, error) {
+	a := strings.ToLower(strings.TrimSpace(audience))
+	switch a {
+	case "", "all", "owner", participantTeam, participantDeveloper:
+		return a, nil
+	default:
+		return "", fmt.Errorf("unknown audience %q (allowed: all, owner, team, developer)", audience)
+	}
+}
+
+func audienceAllows(audience, participant string) bool {
+	switch audience {
+	case "", "all":
+		return true
+	case "owner":
+		return participant == participantDomainExpert
+	case participantTeam:
+		return participant == participantDomainExpert || participant == participantTeam
+	case participantDeveloper:
+		return participant == participantDeveloper
+	default:
+		return false
+	}
 }
 
 func (m *metamodel) linkKindDocs() map[string][]string {
@@ -78,9 +262,7 @@ func (m *metamodel) linkKindDocs() map[string][]string {
 	return out
 }
 
-// rankQuestions scores candidate predicates in canonical participant-tier order
-// across a bounded worker pool and stops probing later tiers once >=limit settle a concept.
-func (c *Classifier) rankQuestions(items []application.CandidateInput, states map[string]*candState, statuses map[[2]string]vocab.VerdictStatus, reports []application.ItemReport, meta *metamodel, prober *ctrlPool, compact bool) error {
+func (c *Classifier) rankQuestions(items []application.CandidateInput, states map[string]*candState, statuses map[[2]string]vocab.VerdictStatus, reports []application.ItemReport, meta *metamodel, prober *ctrlPool, compact bool, audience string) error {
 	wMin, wExp, wSpl, wProg := float64(meta.weight["minimax"])/4, float64(meta.weight["expected"])/4, float64(meta.weight["split"])/4, float64(meta.weight["progress"])/4
 	limit := 5
 	if compact {
@@ -106,7 +288,10 @@ func (c *Classifier) rankQuestions(items []application.CandidateInput, states ma
 				}
 				seenNeed[cr.pred] = true
 				fq := meta.questions[cr.pred]
-				if archDef && fq.Participant == "domain_expert" {
+				if !audienceAllows(audience, fq.Participant) {
+					continue
+				}
+				if archDef && fq.Participant == participantDomainExpert {
 					continue
 				}
 				tier := meta.turnOrder[fq.Participant]

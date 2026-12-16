@@ -117,6 +117,14 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	if !strings.Contains(openMD, "\n5. `") {
 		t.Fatalf("expected all top-5 questions in Markdown output:\n%s", openMD)
 	}
+	compactOut := runMetaBin(t, dir, "items: [{id: agg, check: [aggregate], facts: {invariant_boundary: true, immediate_exclusivity_required: true}}]\n", 0, "meta", "classify", "--compact", "--audience", "owner", "--format", "json", "-")
+	if !strings.Contains(compactOut, `"status":"Deferred"`) || strings.Contains(compactOut, `"next_questions"`) {
+		t.Fatalf("expected compact owner classify to preserve Deferred and omit developer questions:\n%s", compactOut)
+	}
+	scopedSchema := runMetaBin(t, dir, "", 0, "meta", "schema", "--concepts", "entity,invariant", "--format", "json")
+	if !strings.Contains(scopedSchema, `"value_object"`) || strings.Contains(scopedSchema, `"big_ball_of_mud"`) {
+		t.Fatalf("expected scoped concept schema:\n%s", scopedSchema)
+	}
 
 	// P1 #1: leading --format json and --no-color before meta intake <otherDir> reads <otherDir>!
 	otherDir := t.TempDir()
@@ -292,7 +300,27 @@ relations:
 	if afterDry, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterDry) {
 		t.Fatalf("dry-run must leave domain.arclint.yaml untouched")
 	}
-	runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--apply", "-")
+	dryJSON := runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	var dryOut struct {
+		Status   string `json:"status"`
+		Revision string `json:"revision"`
+		Digest   string `json:"digest"`
+		Diff     struct {
+			Created []string `json:"created"`
+		} `json:"diff"`
+	}
+	if err := json.Unmarshal([]byte(dryJSON), &dryOut); err != nil || dryOut.Status != "dry_run" || dryOut.Revision == "" || dryOut.Digest == "" || len(dryOut.Diff.Created) == 0 {
+		t.Fatalf("unexpected dry-run JSON: err=%v out=%s", err, dryJSON)
+	}
+	runMetaBin(t, dir, goodDefine, 1, "meta", "define", "--expected-revision", "sha256:bad", "--apply", "-")
+	runMetaBin(t, dir, goodDefine, 1, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", "sha256:bad", "--apply", "-")
+	if afterGuard, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterGuard) {
+		t.Fatalf("failed revision/digest guard modified domain.arclint.yaml")
+	}
+	applyOut := runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
+	if !strings.Contains(applyOut, "Created:") || !strings.Contains(applyOut, "Revision:") {
+		t.Fatalf("expected structured diff and revision in apply output:\n%s", applyOut)
+	}
 
 	saved, err := os.ReadFile(domainPath)
 	if err != nil {

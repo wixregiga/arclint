@@ -19,6 +19,10 @@ func (s stubClassifier) Schema() (application.SchemaDocument, error) {
 	return application.SchemaDocument{}, nil
 }
 
+func (s stubClassifier) ConceptSchema(_ []string) (application.SchemaDocument, error) {
+	return application.SchemaDocument{}, nil
+}
+
 func (s stubClassifier) Classify(batch application.ClassificationBatch) (application.ClassificationReport, error) {
 	out := make([]application.ItemReport, len(batch.Items))
 	for i, it := range batch.Items {
@@ -94,8 +98,8 @@ func TestIntakeDomainPreservesUnknownCanonicalAnswersAndQuestions(t *testing.T) 
 	if err != nil {
 		t.Fatalf("execute intake: %v", err)
 	}
-	if !res.Found || len(res.Batch.Links) != 2 || !res.Batch.Compact {
-		t.Fatalf("expected found=true, 2 links, compact=true; got %+v", res)
+	if !res.Found || res.Revision == "" || len(res.Batch.Links) != 2 || !res.Batch.Compact {
+		t.Fatalf("expected found=true, non-empty revision, 2 links, compact=true; got %+v", res)
 	}
 	if len(res.OpenQuestions) != 1 || res.OpenQuestions[0].Key != "grace-period" {
 		t.Fatalf("expected recorded open question in intake, got %+v", res.OpenQuestions)
@@ -265,11 +269,27 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		}},
 	}
 	dry, err := uc.Execute(validBatch, false)
-	if err != nil || len(dry.Refusals) != 0 || len(dry.Errors) != 0 || dry.Applied || repo.saves != 0 || len(dry.Planned) != 7 {
+	if err != nil || len(dry.Refusals) != 0 || len(dry.Errors) != 0 || dry.Applied || repo.saves != 0 || len(dry.Planned) != 7 || dry.Status != "dry_run" || dry.Digest == "" || dry.Diff == nil || len(dry.Diff.Created) == 0 {
 		t.Fatalf("dry-run mismatch: res=%+v err=%v saves=%d", dry, err, repo.saves)
 	}
-	applied, err := uc.Execute(validBatch, true)
-	if err != nil || len(applied.Refusals) != 0 || len(applied.Errors) != 0 || !applied.Applied || repo.saves != 1 {
+	staleBatch := validBatch
+	staleBatch.ExpectedRevision = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	stale, err := uc.Execute(staleBatch, true)
+	if err != nil || stale.Status != "stale_revision" || stale.Applied || repo.saves != 0 || len(stale.Errors) == 0 {
+		t.Fatalf("expected stale_revision refusal, got res=%+v err=%v saves=%d", stale, err, repo.saves)
+	}
+	tamperedBatch := validBatch
+	tamperedBatch.ExpectedRevision = dry.Revision
+	tamperedBatch.Digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	tampered, err := uc.Execute(tamperedBatch, true)
+	if err != nil || tampered.Status != "review_changed" || tampered.Applied || repo.saves != 0 || len(tampered.Errors) == 0 {
+		t.Fatalf("expected review_changed refusal, got res=%+v err=%v saves=%d", tampered, err, repo.saves)
+	}
+	guardedBatch := validBatch
+	guardedBatch.ExpectedRevision = dry.Revision
+	guardedBatch.Digest = dry.Digest
+	applied, err := uc.Execute(guardedBatch, true)
+	if err != nil || len(applied.Refusals) != 0 || len(applied.Errors) != 0 || !applied.Applied || applied.Status != "applied" || applied.Revision == dry.Revision || repo.saves != 1 {
 		t.Fatalf("apply mismatch: res=%+v err=%v saves=%d", applied, err, repo.saves)
 	}
 	// Verify standalone repository & factory attached cleanly without clobbering Definition/Identity.

@@ -57,7 +57,25 @@ func (Codec) ValidateFormat(subcmd, format string) error {
 // WriteSchema writes the executable black-box schema in md or json.
 func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error {
 	return render(w, doc, format, false, func(b *strings.Builder) {
-		b.WriteString("# ArcLint Meta Contract\n\nCommands: `meta schema`, `meta classify [file|-] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply]` (`--format md|json`, plus `yaml` on classify).\n\n" + schemaExamples + "\n## Link Kinds (from canonical transfer rules)\n")
+		if len(doc.LinkKinds) == 0 && len(doc.ConceptsDetail) > 0 {
+			b.WriteString("# ArcLint Meta Concept Schema\n\n")
+			for _, spec := range doc.ConceptsDetail {
+				fmt.Fprintf(b, "## `%s` (`%s`)\n", spec.Key, spec.ArclintKind)
+				if spec.Summary != "" {
+					fmt.Fprintf(b, "%s\n", spec.Summary)
+				}
+				writeTagList(b, "Tests", spec.Tests)
+				writeTagList(b, "Discuss", spec.Discuss)
+				writeTagList(b, "Incompatible", spec.Incompatible)
+				writeTagList(b, "Specializes", spec.Specializes)
+				writeTagList(b, "Can realize", spec.CanRealize)
+				writeTagList(b, "Can contain", spec.CanContain)
+				b.WriteByte('\n')
+			}
+			writePredicatesMD(b, doc.Predicates)
+			return
+		}
+		b.WriteString("# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta classify [file|-] [--compact] [--audience all|owner|team|developer] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n" + schemaExamples + "\n## Link Kinds (from canonical transfer rules)\n")
 		for _, k := range slices.Sorted(maps.Keys(doc.LinkKinds)) {
 			fmt.Fprintf(b, "- `%s`: %s\n", k, strings.Join(doc.LinkKinds[k], "; "))
 		}
@@ -75,20 +93,34 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 				groups["rec"] = append(groups["rec"], "`"+key+"`")
 			}
 		}
-		fmt.Fprintf(b, "\n## Concepts -> arclint_kind\n- Recordable: %s\n- Aggregate props: %s\n- Relations (`relation.<kind>`): %s\n- Not recorded: %s\n\n## Predicates (`[P]` problem_space, `[S]` solution_space)\n",
+		fmt.Fprintf(b, "\n## Concepts -> arclint_kind\n- Recordable: %s\n- Aggregate props: %s\n- Relations (`relation.<kind>`): %s\n- Not recorded: %s\n\n",
 			strings.Join(groups["rec"], ", "), strings.Join(groups["prop"], ", "), strings.Join(groups["rel"], ", "), strings.Join(groups["excl"], ", "))
-		byRole := map[string][]string{}
-		for _, p := range doc.Predicates {
-			sp := "P"
-			if p.Space == "solution_space" {
-				sp = "S"
-			}
-			byRole[p.Participant] = append(byRole[p.Participant], fmt.Sprintf("`%s`[%s] %s", p.Key, sp, p.Prompt))
+		writePredicatesMD(b, doc.Predicates)
+	})
+}
+
+func writeTagList(b *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "- %s: `%s`\n", label, strings.Join(items, "`, `"))
+}
+
+func writePredicatesMD(b *strings.Builder, predicates []application.SchemaPredicate) {
+	b.WriteString("## Predicates (`[P]` problem_space, `[S]` solution_space)\n")
+	byRole := map[string][]string{}
+	for _, p := range predicates {
+		sp := "P"
+		if p.Space == "solution_space" {
+			sp = "S"
 		}
-		for _, role := range []string{"domain_expert", "team", "developer"} {
+		byRole[p.Participant] = append(byRole[p.Participant], fmt.Sprintf("`%s`[%s] %s", p.Key, sp, p.Prompt))
+	}
+	for _, role := range []string{"domain_expert", "team", "developer"} {
+		if len(byRole[role]) > 0 {
 			fmt.Fprintf(b, "**%s:** %s\n\n", role, strings.Join(byRole[role], "; "))
 		}
-	})
+	}
 }
 
 // WriteReport writes a classification report in md, json, or yaml.
@@ -128,6 +160,26 @@ func (Codec) WriteDefine(w io.Writer, res application.DefineResult, format strin
 			mode = "Applied"
 		}
 		fmt.Fprintf(b, "# Meta Define (%s): `%s`\n\n", mode, res.Source)
+		if res.Revision != "" {
+			fmt.Fprintf(b, "- Revision: `%s`\n", res.Revision)
+		}
+		if res.Digest != "" {
+			fmt.Fprintf(b, "- Digest: `%s`\n", res.Digest)
+		}
+		if res.Diff != nil && !res.Diff.Empty() {
+			if len(res.Diff.Created) > 0 {
+				fmt.Fprintf(b, "- Created: %s\n", strings.Join(res.Diff.Created, ", "))
+			}
+			if len(res.Diff.Updated) > 0 {
+				fmt.Fprintf(b, "- Updated: %s\n", strings.Join(res.Diff.Updated, ", "))
+			}
+			if len(res.Diff.Removed) > 0 {
+				fmt.Fprintf(b, "- Removed: %s\n", strings.Join(res.Diff.Removed, ", "))
+			}
+			for _, ch := range res.Diff.Changes {
+				fmt.Fprintf(b, "  - `%s.%s`: %q -> %q\n", ch.Path, ch.Field, ch.Before, ch.After)
+			}
+		}
 		for _, r := range res.Refusals {
 			fmt.Fprintf(b, "- Refused `%s` as `%s` (**%s**): %s\n", r.ID, r.Concept, r.Status, r.Reason)
 			if len(r.Missing) > 0 {

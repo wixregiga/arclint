@@ -16,6 +16,7 @@ type (
 	// ConceptClassifier evaluates candidate evidence against the canonical meta-model.
 	ConceptClassifier interface {
 		Schema() (SchemaDocument, error)
+		ConceptSchema(concepts []string) (SchemaDocument, error)
 		Classify(batch ClassificationBatch) (ClassificationReport, error)
 		NewSession() (ClassificationSession, error)
 	}
@@ -51,6 +52,7 @@ type (
 		Items                  []CandidateInput `json:"items"`
 		Links                  []CandidateLink  `json:"links,omitempty"`
 		Rank, ShowAll, Compact bool             `json:"-"`
+		Audience               string           `json:"-"`
 	}
 	// PredVal pairs one predicate name with its yes/no value.
 	PredVal struct {
@@ -135,11 +137,25 @@ type (
 		Space       string `json:"space"`
 		Cost        int    `json:"cost"`
 	}
+	// ConceptSpec describes one canonical concept's criteria and typed relationships.
+	ConceptSpec struct {
+		Key          string   `json:"key"`
+		Summary      string   `json:"summary,omitempty"`
+		ArclintKind  string   `json:"arclint_kind"`
+		Tests        []string `json:"tests,omitempty"`
+		Discuss      []string `json:"discuss,omitempty"`
+		Specializes  []string `json:"specializes,omitempty"`
+		Incompatible []string `json:"incompatible,omitempty"`
+		CanRealize   []string `json:"can_realize,omitempty"`
+		CanContain   []string `json:"can_contain,omitempty"`
+		CanCause     []string `json:"can_cause,omitempty"`
+	}
 	// SchemaDocument describes the black-box classification contract.
 	SchemaDocument struct {
-		Concepts   []string            `json:"concepts"`
-		LinkKinds  map[string][]string `json:"link_kinds"`
-		Predicates []SchemaPredicate   `json:"predicates"`
+		Concepts       []string            `json:"concepts"`
+		ConceptsDetail []ConceptSpec       `json:"concepts_detail,omitempty"`
+		LinkKinds      map[string][]string `json:"link_kinds,omitempty"`
+		Predicates     []SchemaPredicate   `json:"predicates"`
 	}
 	// ClassifyDomain coordinates black-box classification over ConceptClassifier.
 	ClassifyDomain struct{ classifier ConceptClassifier }
@@ -202,6 +218,15 @@ func (uc ClassifyDomain) Schema() (SchemaDocument, error) {
 	doc, err := uc.classifier.Schema()
 	if err != nil {
 		return SchemaDocument{}, fmt.Errorf("classify domain schema: %w", err)
+	}
+	return doc, nil
+}
+
+// ConceptSchema returns progressive schema details scoped to requested concepts and canonical neighbors.
+func (uc ClassifyDomain) ConceptSchema(concepts []string) (SchemaDocument, error) {
+	doc, err := uc.classifier.ConceptSchema(concepts)
+	if err != nil {
+		return SchemaDocument{}, fmt.Errorf("classify domain concept schema: %w", err)
 	}
 	return doc, nil
 }

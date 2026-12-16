@@ -18,6 +18,7 @@ type (
 		Source        string                `json:"source"`
 		Project       string                `json:"project,omitempty"`
 		Found         bool                  `json:"found"`
+		Revision      string                `json:"revision,omitempty"`
 		Batch         ClassificationBatch   `json:"batch"`
 		OpenQuestions []IntakeQuestion      `json:"open_questions,omitempty"`
 		Report        *ClassificationReport `json:"report,omitempty"`
@@ -43,7 +44,7 @@ func (uc IntakeDomain) Execute(classify, showAll bool) (IntakeResult, error) {
 	if err != nil {
 		return IntakeResult{}, fmt.Errorf("intake domain: %w", err)
 	}
-	res := IntakeResult{Source: uc.knowledge.Recording().Path(), Project: lang.Project, Found: found, Batch: ClassificationBatch{Rank: true, ShowAll: showAll, Compact: !showAll}}
+	res := IntakeResult{Source: uc.knowledge.Recording().Path(), Project: lang.Project, Found: found, Revision: lang.Revision(), Batch: ClassificationBatch{Rank: true, ShowAll: showAll, Compact: !showAll}}
 	if !found {
 		return res, nil
 	}
