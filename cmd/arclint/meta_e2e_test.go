@@ -27,6 +27,11 @@ func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
 		t.Fatalf("leading --no-color before meta intake lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
+	// P1 #1: leading --format before meta define --apply -- - must forward --format before --.
+	r, rest, err = resolvePresentation([]string{"--format", "bogus", "meta", "define", "--apply", "--", "-"}, "", true)
+	if err != nil || r != cli.RendererPlain || strings.Join(rest, " ") != "meta define --format bogus --apply -- -" {
+		t.Fatalf("leading --format before -- lost flag: r=%s rest=%v err=%v", r, rest, err)
+	}
 	r, rest, err = resolvePresentation([]string{"check", "--format", "json", "."}, "", true)
 	if err != nil || r != cli.RendererJSON || len(rest) != 2 {
 		t.Fatalf("non-meta check --format json must stay unchanged: r=%s rest=%v err=%v", r, rest, err)
@@ -48,11 +53,19 @@ func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 		t.Fatalf("schema output must not contain em dashes")
 	}
 	classifyYAML := extractYAMLBlock(t, schemaMD, "## Classify Example")
+	conflictYAML := extractYAMLBlock(t, schemaMD, "## Conflict Encoding")
 	defineYAML := extractYAMLBlock(t, schemaMD, "## Define Example")
+	if !strings.Contains(schemaMD, "`aggregate`: `context`, `name`, `definition`, `identity`") {
+		t.Fatalf("expected schema required-fields table to mark aggregate identity as required when creating:\n%s", schemaMD)
+	}
 
 	clsOut := runMetaBin(t, dir, classifyYAML, 0, "meta", "classify", "--format", "md", "-")
 	if !strings.Contains(clsOut, "Active book loan") {
 		t.Fatalf("expected Label preserved in Markdown output:\n%s", clsOut)
+	}
+	confOut := runMetaBin(t, dir, conflictYAML, 0, "meta", "classify", "--format", "md", "-")
+	if !strings.Contains(confOut, "**Conflict**") || !strings.Contains(confOut, "Stakeholder A") || !strings.Contains(confOut, "Stakeholder B") {
+		t.Fatalf("expected Conflict with both stakeholder quotes from schema Conflict Encoding example:\n%s", confOut)
 	}
 	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--dry-run", "-")
 	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--apply", "-")
@@ -69,16 +82,24 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	domainPath := filepath.Join(dir, "domain.arclint.yaml")
 	before, _ := os.ReadFile(domainPath)
 
-	// P0 #6: bogus --format fails BEFORE writing disk!
+	// P0 #6 & P1 #1: bogus --format (trailing OR leading before `--`) fails BEFORE writing disk!
 	validOne := `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`
 	runMetaBin(t, dir, validOne, 2, "meta", "define", "--apply", "--format", "bogus", "-")
+	runMetaBin(t, dir, validOne, 2, "--format", "bogus", "meta", "define", "--apply", "--", "-")
 	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
-		t.Fatalf("define --apply --format bogus wrote disk!")
+		t.Fatalf("define --apply with bogus --format wrote disk!")
 	}
-	// P0 #6: unknown field typo fails strictly; empty batch fails strictly.
+	// P0 #6 & P1 #2: unknown field typo, empty batch, trailing YAML doc, empty project, and relation kind under items fail strictly.
 	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "define", "--apply", "-")
 	runMetaBin(t, dir, "{}\n", 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, "project: {}\n", 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, validOne+"\n---\nitmes: []\n", 2, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, `items: [{id: r1, concept: conformist, name: r1, facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}]`, 2, "meta", "define", "--apply", "-")
 	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "classify", "-")
+	runMetaBin(t, dir, "items: [{id: x}]\n---\nitmes: []\n", 2, "meta", "classify", "-")
+	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
+		t.Fatalf("rejected define inputs wrote disk!")
+	}
 
 	// P1 #4: --stream with positional file path reads from that file!
 	streamFile := filepath.Join(dir, "batches.ndjson")
@@ -236,6 +257,10 @@ links:
 		"root-without-aggregate": `items:
   - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
   - {id: Loan, concept: aggregate_root, context: lending, name: Loan, definition: Checkout., facts: {identity: true, continuity: true, root_entity: true}}`,
+		"root-unverified-repo-on-new-aggregate": `items:
+  - {id: lending, concept: bounded_context, name: lending, definition: Loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}
+  - {id: LoanAgg, concept: aggregate, context: lending, name: Loan, definition: Checkout., identity: LoanID, facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true, immediate_exclusivity_required: true, invariant_boundary: true}}
+  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, facts: {identity: true, continuity: true, root_entity: true}}`,
 	} {
 		runMetaBin(t, dir, badYAML, 1, "meta", "define", "--apply", "-")
 		if after, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, after) {
@@ -275,6 +300,13 @@ relations:
 	}
 	if strings.ContainsRune(string(saved), '\u2014') || !strings.Contains(string(saved), "LoanRepository") || !strings.Contains(string(saved), "LoanFactory") {
 		t.Fatalf("unexpected saved domain file:\n%s", string(saved))
+	}
+	// P0 #1: Supported aggregate_root trying to overwrite repository/factory on an EXISTING aggregate must be refused without touching disk!
+	rootBypassExisting := `items:
+  - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, facts: {identity: true, continuity: true, root_entity: true}}`
+	runMetaBin(t, dir, rootBypassExisting, 1, "meta", "define", "--apply", "-")
+	if afterRootBypass, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterRootBypass) {
+		t.Fatalf("aggregate_root unverified repo/factory on existing aggregate wrote disk!")
 	}
 	yamlIntake := runMetaBin(t, dir, "", 0, "meta", "intake", "--format", "json")
 	if !strings.Contains(yamlIntake, `"governs_boundary"`) || !strings.Contains(yamlIntake, `"open_questions"`) || !strings.Contains(yamlIntake, `"grace-period-days"`) {

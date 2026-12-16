@@ -12,9 +12,10 @@ import (
 
 type (
 	warmCtrl struct {
-		lib  *clingoLib
-		ctrl uintptr
-		lits map[string]int32
+		lib      *clingoLib
+		ctrl     uintptr
+		lits     map[string]int32
+		poisoned bool
 	}
 	ctrlPool struct {
 		lib    *clingoLib
@@ -60,28 +61,44 @@ func newWarmCtrl(lib *clingoLib, prog string, terms []string, opts ...[2]string)
 		}
 		lits[term] = lit
 	}
-	return &warmCtrl{lib, ctrl, lits}, nil
+	return &warmCtrl{lib: lib, ctrl: ctrl, lits: lits}, nil
 }
 
-func (w *warmCtrl) resetLit(lit int32) error {
-	if w.lib.controlAssignExternal(w.ctrl, lit, truthFalse) == 0 {
+// invalidate poisons and frees the native control at most once.
+// Caller must hold runtime.LockOSThread().
+func (w *warmCtrl) invalidate() {
+	w.poisoned = true
+	if w.ctrl != 0 {
 		w.lib.controlFree(w.ctrl)
 		w.ctrl = 0
-		return w.lib.lastErr("reset external")
+	}
+}
+
+func (w *warmCtrl) assignLit(lit, truth int32, label string) error {
+	if w.poisoned || w.ctrl == 0 {
+		return fmt.Errorf("%s: warm control is invalidated", label)
+	}
+	if w.lib.controlAssignExternal(w.ctrl, lit, truth) == 0 {
+		err := w.lib.lastErr(label)
+		w.invalidate()
+		return err
 	}
 	return nil
 }
 
 func (w *warmCtrl) withAssigned(terms []string, fn func() error) (retErr error) {
-	if w.ctrl == 0 {
-		return fmt.Errorf("warm control is closed")
+	if w.poisoned || w.ctrl == 0 {
+		return fmt.Errorf("warm control is invalidated")
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	touched, seen := make([]int32, 0, len(terms)), make(map[int32]bool, len(terms))
 	defer func() {
 		for _, lit := range touched {
-			if err := w.resetLit(lit); err != nil {
+			if w.poisoned || w.ctrl == 0 {
+				return
+			}
+			if err := w.assignLit(lit, truthFalse, "reset external"); err != nil {
 				if retErr == nil {
 					retErr = err
 				}
@@ -91,10 +108,14 @@ func (w *warmCtrl) withAssigned(terms []string, fn func() error) (retErr error) 
 	}()
 	for _, t := range terms {
 		lit, ok := w.lits[t]
-		if !ok || (!seen[lit] && w.lib.controlAssignExternal(w.ctrl, lit, truthTrue) == 0) {
-			return fmt.Errorf("assign external %s", t)
+		if !ok {
+			w.invalidate()
+			return fmt.Errorf("unknown external %s", t)
 		}
 		if !seen[lit] {
+			if err := w.assignLit(lit, truthTrue, "assign external "+t); err != nil {
+				return err
+			}
 			seen[lit], touched = true, append(touched, lit)
 		}
 	}
@@ -120,18 +141,18 @@ func (p *ctrlPool) withCtrl(fn func(*warmCtrl) error) error {
 	}
 	err := fn(c)
 	p.mu.Lock()
-	if p.closed || c.ctrl == 0 {
+	if p.closed || err != nil || c.poisoned || c.ctrl == 0 {
 		p.mu.Unlock()
 		if c.ctrl != 0 {
 			runtime.LockOSThread()
-			c.lib.controlFree(c.ctrl)
+			c.invalidate()
 			runtime.UnlockOSThread()
 		}
 		return err
 	}
 	p.idle = append(p.idle, c)
 	p.mu.Unlock()
-	return err
+	return nil
 }
 
 func (p *ctrlPool) warm() error { return p.withCtrl(func(*warmCtrl) error { return nil }) }
@@ -176,18 +197,25 @@ func (p *ctrlPool) probeWhatIf(baseFacts []application.Evidence, preds []string)
 			for _, pred := range preds {
 				for _, v := range []string{valYes, valNo} {
 					t := extFactTerm(pred, v)
-					lit := w.lits[t]
-					if !seen[t] && w.lib.controlAssignExternal(w.ctrl, lit, truthTrue) == 0 {
-						return fmt.Errorf("assign probe external %s", t)
+					lit, ok := w.lits[t]
+					if !ok {
+						w.invalidate()
+						return fmt.Errorf("unknown probe external %s", t)
 					}
-					atoms, err := w.lib.runLastModel(w.ctrl, "warm probe")
 					if !seen[t] {
-						if rerr := w.resetLit(lit); rerr != nil {
-							return rerr
+						if err := w.assignLit(lit, truthTrue, "assign probe external "+t); err != nil {
+							return err
 						}
 					}
+					atoms, err := w.lib.runLastModel(w.ctrl, "warm probe")
 					if err != nil {
+						w.invalidate()
 						return err
+					}
+					if !seen[t] {
+						if rerr := w.assignLit(lit, truthFalse, "reset probe external "+t); rerr != nil {
+							return rerr
+						}
 					}
 					out[pred+"="+v] = atoms
 				}
@@ -205,9 +233,7 @@ func (p *ctrlPool) Close() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	for _, c := range idle {
-		if c.ctrl != 0 {
-			c.lib.controlFree(c.ctrl)
-		}
+		c.invalidate()
 	}
 	return nil
 }

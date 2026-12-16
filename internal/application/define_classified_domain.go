@@ -83,6 +83,20 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 	if batch.Project == nil && len(batch.Items) == 0 && len(batch.Relations) == 0 {
 		return DefineResult{}, fmt.Errorf("define classified domain: empty definition batch")
 	}
+	if batch.Project != nil && !batch.Project.SetName && !batch.Project.SetDescription {
+		return DefineResult{}, fmt.Errorf("define classified domain: project requires name or description")
+	}
+	for _, it := range batch.Items {
+		if c := strings.TrimSpace(it.Req.Concept); c != "" {
+			if _, err := vocab.ParseRelationKind(c); err == nil {
+				label := strings.TrimSpace(it.ID)
+				if label == "" {
+					label = strings.TrimSpace(it.Req.Name)
+				}
+				return DefineResult{}, fmt.Errorf("define classified domain: item %q uses relation kind %q under items; define context relations under relations instead", label, c)
+			}
+		}
+	}
 	lang, found, err := uc.knowledge.RecordedLanguage()
 	if err != nil {
 		return DefineResult{}, fmt.Errorf("define classified domain: %w", err)
@@ -190,18 +204,26 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 		if !ok || v.Status != vocab.VerdictSupported {
 			continue
 		}
-		agg, exists := findAggregate(existing, it.Req.Context, it.Req.Name)
-		if it.Req.Concept == string(vocab.ConceptAggregateRoot) && !exists && !supAgg[[2]string{it.Req.Context, it.Req.Name}] {
-			cl, _ := vocab.NewClassification(it.Req.Concept, v.Status)
-			refuse(it.ID, it.Req.Concept, v, rep, cl.CanCreateAggregate().Error())
+		cl, err := vocab.NewClassification(it.Req.Concept, v.Status)
+		if err != nil || !cl.MutatesAggregate() {
+			continue
 		}
-		if it.Req.Concept == string(vocab.ConceptAggregate) {
-			for _, p := range []struct {
-				k, val, cur string
-				set         bool
-			}{{conceptRepository, it.Req.Change.Repository, agg.Repository, it.Req.Change.SetRepository}, {conceptFactory, it.Req.Change.Factory, agg.Factory, it.Req.Change.SetFactory}} {
-				if p.set && strings.TrimSpace(p.val) != "" && p.val != p.cur && !supProp[[4]string{p.k, it.Req.Context, it.Req.Name, strings.TrimSpace(p.val)}] {
-					refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, fmt.Sprintf("%s %q on aggregate %q requires its own Supported %s classification", p.k, p.val, it.Req.Name, p.k))
+		agg, exists := findAggregate(existing, it.Req.Context, it.Req.Name)
+		if !exists && !supAgg[[2]string{it.Req.Context, it.Req.Name}] {
+			if err := cl.CanCreateAggregate(); err != nil {
+				refuse(it.ID, it.Req.Concept, v, rep, err.Error())
+			}
+		}
+		for _, p := range []struct {
+			k, val, cur string
+			set         bool
+		}{
+			{conceptRepository, strings.TrimSpace(it.Req.Change.Repository), agg.Repository, it.Req.Change.SetRepository},
+			{conceptFactory, strings.TrimSpace(it.Req.Change.Factory), agg.Factory, it.Req.Change.SetFactory},
+		} {
+			if p.set && p.val != "" && p.val != p.cur {
+				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, it.Req.Context, it.Req.Name, p.val}]); err != nil {
+					refuse(it.ID, p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, err.Error())
 				}
 			}
 		}

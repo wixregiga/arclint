@@ -87,6 +87,26 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		t.Fatalf("CanCreateAggregate(aggregate, Open) = %v, want ErrClassificationRefused", err)
 	}
 
+	// P0 #1: aggregate property mutation requires independent Supported classification
+	// on BOTH aggregate and aggregate_root classifications.
+	entCls, _ := NewClassification("entity", VerdictSupported)
+	if !aggCls.MutatesAggregate() || !rootCls.MutatesAggregate() || entCls.MutatesAggregate() {
+		t.Fatalf("MutatesAggregate mismatch: agg=%v root=%v ent=%v", aggCls.MutatesAggregate(), rootCls.MutatesAggregate(), entCls.MutatesAggregate())
+	}
+	for _, cls := range []Classification{aggCls, rootCls} {
+		for _, prop := range []string{"repository", "factory"} {
+			if err := cls.CanMutateAggregateProperty(prop, false); !errors.Is(err, ErrClassificationRefused) {
+				t.Fatalf("CanMutateAggregateProperty(%s, %s, false) = %v, want ErrClassificationRefused", cls.ConceptKey(), prop, err)
+			}
+			if err := cls.CanMutateAggregateProperty(prop, true); err != nil {
+				t.Fatalf("CanMutateAggregateProperty(%s, %s, true) = %v, want nil", cls.ConceptKey(), prop, err)
+			}
+		}
+	}
+	if err := entCls.CanMutateAggregateProperty("repository", true); !errors.Is(err, ErrClassificationRefused) {
+		t.Fatalf("CanMutateAggregateProperty(entity, repository, true) = %v, want ErrClassificationRefused", err)
+	}
+
 	if _, err := NewClassification("", VerdictSupported); !errors.Is(err, ErrClassificationConcept) {
 		t.Fatalf("empty concept key error = %v, want ErrClassificationConcept", err)
 	}

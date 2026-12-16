@@ -98,3 +98,23 @@ func (c Classification) CanCreateAggregate() error {
 	}
 	return nil
 }
+
+// MutatesAggregate reports whether this classification targets an aggregate entry.
+func (c Classification) MutatesAggregate() bool {
+	return c.conceptKey == string(ConceptAggregate) || c.conceptKey == string(ConceptAggregateRoot)
+}
+
+// CanMutateAggregateProperty enforces that introducing or changing an aggregate's
+// repository or factory requires an independent Supported classification for that property.
+func (c Classification) CanMutateAggregateProperty(propKind string, independentlySupported bool) error {
+	if err := c.CanRecord(); err != nil {
+		return err
+	}
+	if !c.MutatesAggregate() {
+		return fmt.Errorf("%w: %q cannot mutate aggregate %s", ErrClassificationRefused, c.conceptKey, propKind)
+	}
+	if !independentlySupported {
+		return fmt.Errorf("%w: setting %s on an aggregate via %q requires an independent Supported %s classification", ErrClassificationRefused, propKind, c.conceptKey, propKind)
+	}
+	return nil
+}

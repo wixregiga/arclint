@@ -286,24 +286,29 @@ func runPool(n, limit int, fn func(int) error) error {
 	if n == 0 {
 		return nil
 	}
+	workers := min(max(1, limit), n)
+	jobs := make(chan int, n)
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
-	sem := make(chan struct{}, min(limit, n))
-	for i := range n {
+	for range workers {
 		wg.Add(1)
-		go func(idx int) {
+		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if err := fn(idx); err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = err
+			for idx := range jobs {
+				if err := fn(idx); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
 				}
-				mu.Unlock()
 			}
-		}(i)
+		}()
 	}
 	wg.Wait()
 	return firstErr

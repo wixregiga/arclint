@@ -65,6 +65,13 @@ func decodeStrict(raw []byte, dst any) error {
 		}
 		return fmt.Errorf("parse input: %w", err)
 	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return fmt.Errorf("parse trailing document: %w", err)
+		}
+		return fmt.Errorf("unexpected trailing YAML document")
+	}
 	return nil
 }
 
@@ -112,7 +119,11 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	}
 	out := application.DefineBatch{Links: doc.Links, Items: make([]application.DefineEntryInput, len(doc.Items))}
 	if p := doc.Project; p != nil {
-		out.Project = &application.DefineProjectRequest{SetName: strings.TrimSpace(p.Name) != "", Name: p.Name, SetDescription: strings.TrimSpace(p.Description) != "", Description: p.Description}
+		setName, setDesc := strings.TrimSpace(p.Name) != "", strings.TrimSpace(p.Description) != ""
+		if !setName && !setDesc {
+			return application.DefineBatch{}, fmt.Errorf("define input: project requires name or description")
+		}
+		out.Project = &application.DefineProjectRequest{SetName: setName, Name: p.Name, SetDescription: setDesc, Description: p.Description}
 	}
 	for i, w := range doc.Items {
 		out.Items[i] = application.DefineEntryInput{

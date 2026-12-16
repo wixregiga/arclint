@@ -127,6 +127,7 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		"catalog":                     {"bounded_context": vocab.VerdictSupported},
 		"lending":                     {"bounded_context": vocab.VerdictSupported},
 		"Loan":                        {"aggregate": vocab.VerdictSupported},
+		"LoanRoot":                    {"aggregate_root": vocab.VerdictSupported},
 		"LoanRootOnly":                {"aggregate_root": vocab.VerdictSupported, "aggregate": vocab.VerdictOpen},
 		"LoanRepository":              {"repository": vocab.VerdictSupported},
 		"LoanFactory":                 {"factory": vocab.VerdictSupported},
@@ -161,9 +162,17 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("new define: %v", err)
 	}
 
-	// P0 #6: empty batch returns error.
+	// P0 #6 & P1 #2: empty batch, empty project, and relation kind under items return errors.
 	if _, err := uc.Execute(application.DefineBatch{}, true); err == nil {
 		t.Fatalf("expected error on empty define batch")
+	}
+	if _, err := uc.Execute(application.DefineBatch{Project: &application.DefineProjectRequest{}}, true); err == nil {
+		t.Fatalf("expected error on empty project: {}")
+	}
+	if _, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "rel-item", Req: application.DefineDomainRequest{Concept: "conformist", Name: "rel-item"}},
+	}}, true); err == nil || !strings.Contains(err.Error(), "relations") {
+		t.Fatalf("expected relation-under-items error directing to relations, got %v", err)
 	}
 
 	// Non-Supported and non-domain concepts are all refused without touching disk.
@@ -201,13 +210,21 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected aggregate_root creation refusal, got %+v err=%v", rootOnly, err)
 	}
 
-	// P0 #3: aggregate setting repository/factory without independent Supported items is refused.
+	// P0 #3 & P0 #1: aggregate AND aggregate_root setting repository/factory without independent Supported items are refused.
 	unverifiedProp, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
 		{ID: "Loan", Req: application.DefineDomainRequest{Concept: "aggregate", Context: "lending", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Loan.", SetRepository: true, Repository: "FakeRepo", SetFactory: true, Factory: "FakeFactory"}}},
 	}}, true)
 	if err != nil || len(unverifiedProp.Refusals) != 2 || repo.saves != 0 {
-		t.Fatalf("expected 2 refusals for unverified repository/factory, got %+v err=%v", unverifiedProp, err)
+		t.Fatalf("expected 2 refusals for unverified repository/factory on aggregate, got %+v err=%v", unverifiedProp, err)
+	}
+	unverifiedRootNew, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
+		{ID: "Loan", Req: application.DefineDomainRequest{Concept: "aggregate", Context: "lending", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Loan.", SetIdentity: true, Identity: "LoanID"}}},
+		{ID: "LoanRoot", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "Loan", Change: vocab.Change{SetRepository: true, Repository: "NotARepo", SetFactory: true, Factory: "NotAFactory"}}},
+	}}, true)
+	if err != nil || len(unverifiedRootNew.Refusals) != 2 || repo.saves != 0 {
+		t.Fatalf("expected 2 refusals for unverified repository/factory on new aggregate via aggregate_root, got %+v err=%v", unverifiedRootNew, err)
 	}
 
 	// P1 #2: non-ErrNotExist ruleset error is surfaced loudly.
@@ -259,5 +276,13 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 	loan := repo.lang.Contexts[1].Aggregates[0]
 	if loan.Definition != "Active checkout." || loan.Identity != "LoanID" || loan.Repository != "LoanRepository" || loan.Factory != "LoanFactory" {
 		t.Fatalf("aggregate properties not preserved/attached cleanly: %+v", loan)
+	}
+
+	// P0 #1: aggregate_root mutating repository/factory on an EXISTING aggregate without independent support is refused.
+	unverifiedRootExisting, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
+		{ID: "LoanRoot", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "Loan", Change: vocab.Change{SetRepository: true, Repository: "NotARepo", SetFactory: true, Factory: "NotAFactory"}}},
+	}}, true)
+	if err != nil || len(unverifiedRootExisting.Refusals) != 2 || repo.saves != 1 {
+		t.Fatalf("expected 2 refusals for unverified repository/factory on existing aggregate via aggregate_root, got %+v err=%v saves=%d", unverifiedRootExisting, err, repo.saves)
 	}
 }

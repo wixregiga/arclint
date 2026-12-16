@@ -42,28 +42,73 @@ func isASPAtom(s string) bool {
 	return true
 }
 
-func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP, fromASP, cueDisp map[string]string, lp string, hasFacts, hasCues bool, err error) {
+func mapAndValidateBatch(batch application.ClassificationBatch, meta *metamodel) (toASP, fromASP map[string]string, err error) {
 	if len(batch.Items) == 0 {
-		return nil, nil, nil, "", false, false, fmt.Errorf("supply at least one candidate item")
+		return nil, nil, fmt.Errorf("supply at least one candidate item")
 	}
-	toASP, fromASP, cueDisp = make(map[string]string, len(batch.Items)), make(map[string]string, len(batch.Items)), map[string]string{}
-	var b strings.Builder
-	cueIdx := 0
-	for i, it := range batch.Items {
+	toASP = make(map[string]string, len(batch.Items))
+	fromASP = make(map[string]string, len(batch.Items))
+	seen := make(map[string]bool, len(batch.Items))
+	for _, it := range batch.Items {
 		id := strings.TrimSpace(it.ID)
-		if id == "" || toASP[id] != "" {
-			return nil, nil, nil, "", false, false, fmt.Errorf("invalid or duplicate candidate id %q", id)
+		if id == "" || seen[id] {
+			return nil, nil, fmt.Errorf("invalid or duplicate candidate id %q", id)
 		}
-		cid := id
-		if !isASPAtom(cid) || fromASP[cid] != "" {
-			cid = fmt.Sprintf("item_%d", i)
+		seen[id] = true
+		if isASPAtom(id) {
+			toASP[it.ID], fromASP[id] = id, it.ID
 		}
-		toASP[id], fromASP[cid] = cid, id
 		for _, k := range it.Check {
 			if !meta.concepts[k] {
-				return nil, nil, nil, "", false, false, fmt.Errorf("unknown concept %q for %q", k, id)
+				return nil, nil, fmt.Errorf("unknown concept %q for %q", k, id)
 			}
 		}
+		for _, f := range it.Facts {
+			if _, ok := meta.questions[f.Predicate]; !ok {
+				return nil, nil, fmt.Errorf("unknown predicate %q for %q", f.Predicate, id)
+			}
+		}
+		for _, q := range it.Cues {
+			if _, ok := meta.questions[q.Predicate]; !ok {
+				return nil, nil, fmt.Errorf("unknown cue predicate %q for %q", q.Predicate, id)
+			}
+		}
+	}
+	next := 0
+	for _, it := range batch.Items {
+		if toASP[it.ID] != "" {
+			continue
+		}
+		for {
+			cid := fmt.Sprintf("item_%d", next)
+			next++
+			if fromASP[cid] == "" {
+				toASP[it.ID], fromASP[cid] = cid, it.ID
+				break
+			}
+		}
+	}
+	for _, l := range batch.Links {
+		if toASP[l.From] == "" || toASP[l.To] == "" || !meta.linkKinds[l.Kind] {
+			return nil, nil, fmt.Errorf("invalid link %s %s %s", l.From, l.Kind, l.To)
+		}
+	}
+	return toASP, fromASP, nil
+}
+
+func compileComponent(cp application.ClassificationBatch, toASP map[string]string, meta *metamodel) (cueDisp map[string]string, lp string, hasFacts, hasCues bool) {
+	cueDisp, usedCue := map[string]string{}, map[string]bool{}
+	for _, it := range cp.Items {
+		for _, q := range it.Cues {
+			if aspCue := strings.TrimSpace(q.RuleID); isASPAtom(aspCue) {
+				usedCue[aspCue] = true
+			}
+		}
+	}
+	var b strings.Builder
+	cueIdx := 0
+	for _, it := range cp.Items {
+		cid := toASP[it.ID]
 		for _, k := range orAll(it.Check, meta.conceptKeys) {
 			fmt.Fprintf(&b, "focus_concept(%s,%s).\n", cid, k)
 		}
@@ -72,20 +117,21 @@ func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP,
 			fmt.Fprintf(&b, "candidate_context(%s, %s).\n", cid, aspQuote(it.Context))
 		}
 		for _, f := range it.Facts {
-			if _, ok := meta.questions[f.Predicate]; !ok {
-				return nil, nil, nil, "", false, false, fmt.Errorf("unknown predicate %q for %q", f.Predicate, id)
-			}
 			hasFacts = true
 			fmt.Fprintf(&b, "direct_fact(%s, %s, %s, %s).\n", cid, f.Predicate, boolYesNo(f.Value), aspQuote(f.Source))
 		}
 		for _, q := range it.Cues {
-			if _, ok := meta.questions[q.Predicate]; !ok {
-				return nil, nil, nil, "", false, false, fmt.Errorf("unknown cue predicate %q for %q", q.Predicate, id)
-			}
 			hasCues = true
 			aspCue := strings.TrimSpace(q.RuleID)
 			if !isASPAtom(aspCue) {
-				aspCue, cueIdx = fmt.Sprintf("cue_%d", cueIdx), cueIdx+1
+				for {
+					cand := fmt.Sprintf("cue_%d", cueIdx)
+					cueIdx++
+					if !usedCue[cand] {
+						aspCue, usedCue[cand] = cand, true
+						break
+					}
+				}
 			}
 			if cueDisp[aspCue] = aspCue; strings.TrimSpace(q.RuleID) != "" {
 				cueDisp[aspCue] = q.RuleID
@@ -93,13 +139,10 @@ func compileCase(batch application.ClassificationBatch, meta *metamodel) (toASP,
 			fmt.Fprintf(&b, "cue(%s, %s, %s, %s, %s).\n", cid, q.Predicate, boolYesNo(q.Value), aspCue, aspQuote(q.Source))
 		}
 	}
-	for _, l := range batch.Links {
-		if toASP[l.From] == "" || toASP[l.To] == "" || !meta.linkKinds[l.Kind] {
-			return nil, nil, nil, "", false, false, fmt.Errorf("invalid link %s %s %s", l.From, l.Kind, l.To)
-		}
+	for _, l := range cp.Links {
 		fmt.Fprintf(&b, "candidate_link(%s, %s, %s).\n", toASP[l.From], l.Kind, toASP[l.To])
 	}
-	return toASP, fromASP, cueDisp, b.String(), hasFacts, hasCues, nil
+	return cueDisp, b.String(), hasFacts, hasCues
 }
 
 func ingestAtoms(cautious, brave, cued []string, states map[string]*candState, fromASP, cueDisp map[string]string) error {
@@ -276,10 +319,11 @@ func buildConflictQuotes(it application.CandidateInput, p *candState, trace map[
 		}
 	}
 	for _, f := range it.Facts {
+		src := normalizeSource(f.Source)
 		if f.Value {
-			add(yesSrc, f.Predicate, f.Source)
+			add(yesSrc, f.Predicate, src)
 		} else {
-			add(noSrc, f.Predicate, f.Source)
+			add(noSrc, f.Predicate, src)
 		}
 	}
 	for key, edges := range trace {
@@ -318,8 +362,8 @@ func parseTraceGraph(atoms []string, fromASP, cueDisp map[string]string, warmFac
 		if warmFacts != nil && rule == "direct" && args[6] == "direct" {
 			var srcs []string
 			for _, f := range warmFacts {
-				if f.Predicate == args[3] && boolYesNo(f.Value) == args[4] && !slices.Contains(srcs, f.Source) {
-					srcs = append(srcs, f.Source)
+				if src := normalizeSource(f.Source); f.Predicate == args[3] && boolYesNo(f.Value) == args[4] && !slices.Contains(srcs, src) {
+					srcs = append(srcs, src)
 				}
 			}
 			if len(srcs) > 0 {

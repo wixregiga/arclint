@@ -104,10 +104,105 @@ func TestAdversarialEvidenceCollisionNoFalseAuthorization(t *testing.T) {
 	}
 }
 
+// P0 #2 regression: input IDs like "item_1" alongside non-ASP IDs like "Bad" must
+// allocate collision-free ASP atoms in every ordering with identical verdicts.
+func TestCandidateIDCollisionInBothOrders(t *testing.T) {
+	t.Parallel()
+	c := NewClassifier()
+	item1 := application.CandidateInput{
+		ID:    "item_1",
+		Facts: []application.Evidence{{Predicate: "expert_interest", Value: true, Source: "partial"}},
+	}
+	bad := application.CandidateInput{
+		ID: "Bad",
+		Facts: []application.Evidence{
+			{Predicate: "happened", Value: true, Source: "event happened"},
+			{Predicate: "expert_interest", Value: true, Source: "domain expert cares"},
+		},
+	}
+	item0 := application.CandidateInput{
+		ID:    "item_0",
+		Facts: []application.Evidence{{Predicate: "immutable", Value: true, Source: "never mutates"}},
+	}
+
+	rFwd, err := c.Classify(application.ClassificationBatch{ShowAll: true, Items: []application.CandidateInput{item1, bad}})
+	if err != nil {
+		t.Fatalf("classify [item_1, Bad]: %v", err)
+	}
+	rRev, err := c.Classify(application.ClassificationBatch{ShowAll: true, Items: []application.CandidateInput{bad, item1}})
+	if err != nil {
+		t.Fatalf("classify [Bad, item_1]: %v", err)
+	}
+	rThree, err := c.Classify(application.ClassificationBatch{ShowAll: true, Items: []application.CandidateInput{item0, item1, bad}})
+	if err != nil {
+		t.Fatalf("classify [item_0, item_1, Bad]: %v", err)
+	}
+
+	byID := func(rep application.ClassificationReport) map[string]application.ItemReport {
+		m := make(map[string]application.ItemReport, len(rep.Items))
+		for _, it := range rep.Items {
+			m[it.ID] = it
+		}
+		return m
+	}
+	fwd, rev, three := byID(rFwd), byID(rRev), byID(rThree)
+	assertSameStatuses := func(label string, a, b application.ItemReport) {
+		t.Helper()
+		if len(a.Verdicts) != len(b.Verdicts) {
+			t.Fatalf("%s verdict count mismatch: %d vs %d", label, len(a.Verdicts), len(b.Verdicts))
+		}
+		for i := range a.Verdicts {
+			va, vb := a.Verdicts[i], b.Verdicts[i]
+			if va.Concept != vb.Concept || va.Status != vb.Status || va.Action != vb.Action || va.ArclintKind != vb.ArclintKind {
+				t.Fatalf("%s verdict[%d] mismatch: %+v vs %+v", label, i, va, vb)
+			}
+			assertExactJSONEqual(t, label+"."+va.Concept+".why", va.Why, vb.Why)
+		}
+		assertExactJSONEqual(t, label+".conflicts", a.Conflicts, b.Conflicts)
+		assertExactJSONEqual(t, label+".derived", a.DerivedFacts, b.DerivedFacts)
+	}
+	assertSameStatuses("item_1 fwd vs rev", fwd["item_1"], rev["item_1"])
+	assertSameStatuses("Bad fwd vs rev", fwd["Bad"], rev["Bad"])
+	assertSameStatuses("Bad fwd vs three", fwd["Bad"], three["Bad"])
+	if v, ok := fwd["item_1"].Verdict("domain_event"); !ok || v.Status != vocab.VerdictOpen {
+		t.Fatalf("item_1 domain_event = %+v (ok=%v), want Open", v, ok)
+	}
+	if v, ok := rev["item_1"].Verdict("domain_event"); !ok || v.Status != vocab.VerdictOpen {
+		t.Fatalf("rev item_1 domain_event = %+v (ok=%v), want Open", v, ok)
+	}
+	if v, ok := fwd["Bad"].Verdict("domain_event"); !ok || v.Status != vocab.VerdictSupported {
+		t.Fatalf("Bad domain_event = %+v (ok=%v), want Supported", v, ok)
+	}
+	if v, ok := rev["Bad"].Verdict("domain_event"); !ok || v.Status != vocab.VerdictSupported {
+		t.Fatalf("rev Bad domain_event = %+v (ok=%v), want Supported", v, ok)
+	}
+
+	// Verify bijection directly on mapAndValidateBatch.
+	meta, err := c.loadMeta()
+	if err != nil {
+		t.Fatalf("loadMeta: %v", err)
+	}
+	for _, items := range [][]application.CandidateInput{{item1, bad}, {bad, item1}, {item0, item1, bad}} {
+		toASP, fromASP, err := mapAndValidateBatch(application.ClassificationBatch{Items: items}, meta)
+		if err != nil {
+			t.Fatalf("mapAndValidateBatch: %v", err)
+		}
+		if len(toASP) != len(items) || len(fromASP) != len(items) {
+			t.Fatalf("non-bijective ID map: toASP=%v fromASP=%v", toASP, fromASP)
+		}
+		for orig, asp := range toASP {
+			if fromASP[asp] != orig {
+				t.Fatalf("roundtrip mismatch for %q -> %q -> %q", orig, asp, fromASP[asp])
+			}
+		}
+	}
+}
+
 type pyOracleOutput struct {
 	TruthCases map[string]map[string]pyCandidate `json:"truth_cases"`
 	Benchmark  []pyBenchItem                     `json:"benchmark"`
 	Multi5     map[string]pyCandidate            `json:"multi5"`
+	Multiline  pyCandidate                       `json:"multiline"`
 }
 
 type pyBenchItem struct {
@@ -168,9 +263,12 @@ func TestPythonOracleParityTruthAndBenchmark(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve metamodel/clingo: %v", err)
 	}
-	evalDir := "/tmp/classifier-eval"
+	evalDir := strings.TrimSpace(os.Getenv("ARCLINT_CLINGO_BENCH_DIR"))
 	hasEval := false
-	if _, err := os.Stat(filepath.Join(evalDir, "cases.py")); err == nil {
+	if evalDir != "" {
+		if _, err := os.Stat(filepath.Join(evalDir, "cases.py")); err != nil {
+			t.Fatalf("ARCLINT_CLINGO_BENCH_DIR=%q missing cases.py: %v", evalDir, err)
+		}
 		hasEval = true
 	}
 
@@ -209,6 +307,16 @@ multi5_cands = [
 ]
 multi5_out = classifier.evaluate_candidates(multi5_cands, meta=meta, rank_questions=True)
 
+multiline_cand = classifier.CandidateInput(
+    cid="ml1",
+    focus_concepts=["domain_event"],
+    direct_facts=[
+        ("happened", "yes", "Zulu\nLine"),
+        ("expert_interest", "yes", "Alpha\nSecond"),
+    ],
+)
+multiline_out = classifier.evaluate_candidates([multiline_cand], meta=meta, rank_questions=True)["ml1"]
+
 bench_out = []
 if len(sys.argv) > 2 and sys.argv[2]:
     sys.path.insert(0, sys.argv[2])
@@ -226,7 +334,7 @@ if len(sys.argv) > 2 and sys.argv[2]:
     with ThreadPoolExecutor(max_workers=16) as ex:
         bench_out = list(ex.map(run_bench, sorted(eval_cases.cases.items())))
 
-json.dump({"truth_cases": truth_out, "benchmark": bench_out, "multi5": multi5_out}, sys.stdout)
+json.dump({"truth_cases": truth_out, "benchmark": bench_out, "multi5": multi5_out, "multiline": multiline_out}, sys.stdout)
 `
 	args := []string{"-c", script, clingoDir}
 	if hasEval {
@@ -277,15 +385,26 @@ json.dump({"truth_cases": truth_out, "benchmark": bench_out, "multi5": multi5_ou
 		assertItemMatchesPython(t, "multi5/"+item.ID, item, nil, oracle.Multi5[item.ID])
 	}
 
-	// Cold vs warm session exact JSON parity on focused AND unfocused single items.
+	// Cold vs warm session exact JSON parity on focused, unfocused, AND multiline testimony items (P1 #3).
 	sess, err := native.NewSession()
 	if err != nil {
 		t.Fatalf("new warm session: %v", err)
 	}
 	defer func() { _ = sess.Close() }()
+	mlBatch := application.ClassificationBatch{
+		Rank: true, ShowAll: true,
+		Items: []application.CandidateInput{{
+			ID: "ml1", Check: []string{"domain_event"},
+			Facts: []application.Evidence{
+				{Predicate: "happened", Value: true, Source: "Zulu\nLine"},
+				{Predicate: "expert_interest", Value: true, Source: "Alpha\nSecond"},
+			},
+		}},
+	}
 	for _, b := range []application.ClassificationBatch{
 		{Rank: true, ShowAll: true, Items: []application.CandidateInput{multi5Batch.Items[1]}},
 		{Rank: true, ShowAll: true, Items: []application.CandidateInput{{ID: "u1", Check: []string{"value_object", "entity"}, Facts: multi5Batch.Items[1].Facts}}},
+		mlBatch,
 	} {
 		coldRep, err := native.Classify(b)
 		if err != nil {
@@ -296,6 +415,10 @@ json.dump({"truth_cases": truth_out, "benchmark": bench_out, "multi5": multi5_ou
 			t.Fatalf("warm classify: %v", err)
 		}
 		assertExactJSONEqual(t, "cold-vs-warm", coldRep, warmRep)
+		if b.Items[0].ID == "ml1" {
+			assertItemMatchesPython(t, "multiline/cold", coldRep.Items[0], b.Items[0].Check, oracle.Multiline)
+			assertItemMatchesPython(t, "multiline/warm", warmRep.Items[0], b.Items[0].Check, oracle.Multiline)
+		}
 	}
 
 	if hasEval {

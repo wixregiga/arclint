@@ -117,7 +117,7 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
-	toASP, fromASP, _, _, _, _, err := compileCase(batch, meta)
+	toASP, fromASP, err := mapAndValidateBatch(batch, meta)
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
@@ -125,7 +125,7 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	for _, it := range batch.Items {
 		states[it.ID] = newCandState()
 	}
-	strictTrace, cueTrace, err := c.evalComponents(batch, meta, evalPool, states)
+	strictTrace, cueTrace, err := c.evalComponents(batch, meta, evalPool, toASP, fromASP, states)
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
@@ -156,7 +156,7 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	return application.ClassificationReport{Items: reports}, nil
 }
 
-func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta *metamodel, evalPool *ctrlPool, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
+func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta *metamodel, evalPool *ctrlPool, toASP, fromASP map[string]string, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
 	comps := splitComponents(batch)
 	if evalPool == nil && len(comps) > 1 {
 		evalPool = c.poolFor(meta, true)
@@ -179,10 +179,7 @@ func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta 
 			traces[i] = [2]map[[2]string][]application.TraceEdge{tr, tr}
 			return nil
 		}
-		_, fromASP, cueDisp, baseProg, hasFacts, hasCues, err := compileCase(cp, meta)
-		if err != nil {
-			return err
-		}
+		cueDisp, baseProg, hasFacts, hasCues := compileComponent(cp, toASP, meta)
 		prog := c.progs.model + c.progs.engine
 		if hasFacts || hasCues {
 			prog += c.progs.trace

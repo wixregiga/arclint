@@ -18,6 +18,7 @@ const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
 	"  - {id: lending/one-active-loan, context: lending, check: [invariant], facts: {expert_rule: true, observable: true, immediate_exclusivity_required: true}}\n" +
 	"  - {id: lending/Loan#boundary, context: lending, check: [aggregate], facts: {cluster: true, one_root: true, atomic_change: true, temporary_reference: true, enforcement: true}}\n" +
 	"links:\n  - [lending/one-active-loan, governs_boundary, lending/Loan#boundary]\n  - [lending/one-active-loan, exclusivity_for, lending/Loan#boundary]\n  - [lending/Loan, root_candidate_of, lending/Loan#boundary]\n```\n\n" +
+	"## Conflict Encoding\n```yaml\nitems:\n  - id: lending/Copy\n    facts:\n      identity:\n        - [true, \"Stakeholder A: tracked by copy barcode\"]\n        - [false, \"Stakeholder B: interchangeable copies\"]\n```\n\n" +
 	"## Define Example\n```yaml\nproject: {name: library, description: Community catalog and lending system.}\nitems:\n" +
 	"  - {id: catalog, concept: bounded_context, name: catalog, definition: Bibliographic titles and holdings., facts: {model_boundary: true, setting: true, consistent_terms: true}}\n" +
 	"  - {id: lending, concept: bounded_context, name: lending, definition: Member loans and fines., facts: {model_boundary: true, setting: true, consistent_terms: true}}\n" +
@@ -35,7 +36,7 @@ const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
 	"  - {id: lending/grace-period-days, concept: question, context: lending, name: grace-period-days, text: \"Does a three-day grace period apply before fines accrue?\"}\n" +
 	"relations:\n  - {from: catalog, to: lending, kind: conformist, description: Lending adopts catalog titles as published., facts: {one_relationship: true, connected: true, adopts_model: true, translation: false, shared_subset: false, shared_language: false}}\n```\n\n" +
 	"## Required Fields (meta define)\n" +
-	"- `bounded_context`: `name`, `definition` | `aggregate`: `context`, `name`, `definition` (optional `identity`, `aliases`; `repository`/`factory` need own Supported items)\n" +
+	"- `bounded_context`: `name`, `definition` | `aggregate`: `context`, `name`, `definition`, `identity` (when creating; optional `aliases`; `repository`/`factory` need own Supported items)\n" +
 	"- `repository`/`factory`: `context`, `owner` (aggregate), `name` | `entity`: `context`, `owner` (aggregate), `name`, `definition`\n" +
 	"- `value_object`/`domain_event`/`domain_service`/`specification`: `context`, `name`, `definition`\n" +
 	"- `invariant`: `context`, `owner`, `name` (kebab-case), `statement` | `assertion`: adds `on`\n" +

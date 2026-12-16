@@ -121,7 +121,8 @@ func normalizeMetaArgs(args []string) ([]string, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			return append(rest, args[i:]...), nil
+			rest = append(rest, args[i:]...)
+			break
 		}
 		switch {
 		case a == flagNoColor:
@@ -143,8 +144,12 @@ func normalizeMetaArgs(args []string) ([]string, error) {
 			rest = append(rest, a)
 		}
 	}
-	if leadFmt != "" && !hasSubFmt && len(rest) >= 2 {
-		return append(append(append([]string(nil), rest[:2]...), flagFormat, leadFmt), rest[2:]...), nil
+	if leadFmt != "" && !hasSubFmt && len(rest) >= 1 {
+		insertAt := 1
+		if len(rest) >= 2 && rest[1] != "--" {
+			insertAt = 2
+		}
+		return append(append(append([]string(nil), rest[:insertAt]...), flagFormat, leadFmt), rest[insertAt:]...), nil
 	}
 	return rest, nil
 }

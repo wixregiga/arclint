@@ -70,8 +70,12 @@ func loadEmbeddedPrograms() (embeddedPrograms, error) {
 	return embeddedPrograms{model, p[0], pb.String(), p[1], p[2], model + p[3]}, nil
 }
 
+func normalizeSource(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+}
+
 func aspQuote(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\r", " ", "\n", " ").Replace(s) + `"`
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(normalizeSource(s)) + `"`
 }
 
 func parseAtom(atom string) (string, []string) {
