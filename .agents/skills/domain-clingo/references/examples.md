@@ -119,8 +119,8 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
         {
           "source_kind": "owner_answer",
           "source": "Operations Owner",
-          "quote": "On-time returns incur zero fine when CalculateFine runs, rather than being a stored state constraint.",
-          "no": ["observable"]
+          "quote": "On-time returns always incur zero fine.",
+          "yes": ["expert_rule"]
         },
         {
           "source_kind": "developer_decision",
