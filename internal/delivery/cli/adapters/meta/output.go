@@ -65,6 +65,7 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 					fmt.Fprintf(b, "%s\n", spec.Summary)
 				}
 				writeTagList(b, "Tests", spec.Tests)
+				writeTagList(b, "Any of", spec.AnyOf)
 				writeTagList(b, "Discuss", spec.Discuss)
 				writeTagList(b, "Incompatible", spec.Incompatible)
 				writeTagList(b, "Specializes", spec.Specializes)
@@ -156,6 +157,7 @@ func (Codec) WriteDiscover(w io.Writer, res application.DiscoverResult, format s
 					fmt.Fprintf(b, "%s\n", spec.Summary)
 				}
 				writeTagList(b, "Tests", spec.Tests)
+				writeTagList(b, "Any of", spec.AnyOf)
 				writeTagList(b, "Discuss", spec.Discuss)
 				writeTagList(b, "Incompatible", spec.Incompatible)
 				writeTagList(b, "Specializes", spec.Specializes)

@@ -498,4 +498,46 @@ func TestEvidenceSourceCompatibilityEndToEnd(t *testing.T) {
 			t.Fatalf("expected guarded apply to succeed: res=%+v err=%v", applied, err)
 		}
 	})
+
+	t.Run("assertion_schema_separates_any_of_and_settled_assertion_omits_phantom_questions", func(t *testing.T) {
+		doc, err := clingo.NewClassifier().ConceptSchema([]string{"assertion"})
+		if err != nil {
+			t.Fatalf("concept schema: %v", err)
+		}
+		var assertionSpec *application.ConceptSpec
+		for i := range doc.ConceptsDetail {
+			if doc.ConceptsDetail[i].Key == "assertion" {
+				assertionSpec = &doc.ConceptsDetail[i]
+				break
+			}
+		}
+		if assertionSpec == nil {
+			t.Fatalf("missing assertion concept spec")
+		}
+		if !slices.Equal(assertionSpec.Tests, []string{"explicit_guarantee=yes"}) {
+			t.Fatalf("assertion Tests=%v, want [explicit_guarantee=yes]", assertionSpec.Tests)
+		}
+		if !slices.Equal(assertionSpec.AnyOf, []string{"observable=yes", "operation_guarantee=yes"}) {
+			t.Fatalf("assertion AnyOf=%v, want [observable=yes operation_guarantee=yes]", assertionSpec.AnyOf)
+		}
+		res, err := eval.Execute(application.EvaluateRequest{
+			Items: []application.EvaluateItem{{
+				ID: "billing/approve-once", Context: "billing", Owner: "Invoice", On: "Approve", Name: "approve-once",
+				Claim: "assertion", Statement: "Approve succeeds at most once.",
+				Evidence: []application.EvidenceBlock{
+					{SourceKind: "owner_answer", Source: "Owner", Quote: "Must never be approved twice.", Yes: []string{"expert_rule"}},
+					{SourceKind: "developer_decision", Source: "Design", Quote: "Approve guarantees single approval.", Yes: []string{"explicit_guarantee", "operation_guarantee"}},
+				},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("evaluate assertion: %v", err)
+		}
+		if res.Status != "ready_to_define" {
+			t.Fatalf("expected ready_to_define, got %s (errors=%v)", res.Status, res.Errors)
+		}
+		if len(res.Questions) != 0 {
+			t.Fatalf("settled assertion must not emit phantom follow-up questions, got %+v", res.Questions)
+		}
+	})
 }

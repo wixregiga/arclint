@@ -186,13 +186,17 @@ func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocumen
 		for _, cr := range m.criteria[k] {
 			predSet[cr.pred] = true
 			entry := cr.pred + "=" + cr.expected
-			if cr.role == "discuss" {
+			switch cr.role {
+			case "discuss":
 				spec.Discuss = appendUnique(spec.Discuss, entry)
-			} else {
+			case criterionRoleAny:
+				spec.AnyOf = appendUnique(spec.AnyOf, entry)
+			default:
 				spec.Tests = appendUnique(spec.Tests, entry)
 			}
 		}
 		sort.Strings(spec.Tests)
+		sort.Strings(spec.AnyOf)
 		sort.Strings(spec.Discuss)
 		details = append(details, spec)
 	}
@@ -224,6 +228,7 @@ const (
 	participantDomainExpert = "domain_expert"
 	participantTeam         = "team"
 	participantDeveloper    = "developer"
+	criterionRoleAny        = "any"
 )
 
 func validateAudience(audience string) (string, error) {

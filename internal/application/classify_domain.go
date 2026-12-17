@@ -146,6 +146,7 @@ type (
 		Summary      string   `json:"summary,omitempty"`
 		ArclintKind  string   `json:"arclint_kind"`
 		Tests        []string `json:"tests,omitempty"`
+		AnyOf        []string `json:"any_of,omitempty"`
 		Discuss      []string `json:"discuss,omitempty"`
 		Specializes  []string `json:"specializes,omitempty"`
 		Incompatible []string `json:"incompatible,omitempty"`

@@ -252,17 +252,19 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 		return res, nil
 	}
 	reports := map[string]ItemReport{}
+	var repItems []ItemReport
 	if len(clsBatch.Items) > 0 {
 		rep, err := uc.classifier.Classify(clsBatch)
 		if err != nil {
 			return EvaluateResult{}, fmt.Errorf("evaluate domain classify: %w", err)
 		}
-		res.Questions = groupRankedQuestions(rep.Items)
+		repItems = rep.Items
 		for _, r := range rep.Items {
 			reports[r.ID] = r
 		}
 	}
 	resolvedItems := slices.Clone(items)
+	settledIDs := map[string]bool{}
 	for i, it := range items {
 		if it.Claim == string(vocab.ConceptQuestion) {
 			continue
@@ -283,6 +285,18 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 		if modelStatus == evalStatusSupportedChange {
 			res.RequiredChanges = append(res.RequiredChanges, it.ID)
 		}
+		if modelStatus == evalStatusSupportedChange || modelStatus == evalStatusAlreadySatisfied || modelStatus == evalStatusExcludedNonDomain {
+			settledIDs[it.ID] = true
+		}
+	}
+	if len(repItems) > 0 {
+		unsettled := make([]ItemReport, 0, len(repItems))
+		for _, r := range repItems {
+			if !settledIDs[r.ID] {
+				unsettled = append(unsettled, r)
+			}
+		}
+		res.Questions = groupRankedQuestions(unsettled)
 	}
 	res.Items = focusItems
 	res.Status = summarizeEvaluateStatus(focusItems, req.Project != nil)

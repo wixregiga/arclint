@@ -230,7 +230,7 @@ func buildItemReport(it application.CandidateInput, p *candState, meta *metamode
 		case vocab.VerdictConflict:
 			cSet, mSet := map[string]bool{}, map[string]bool{}
 			for _, cr := range meta.criteria[k] {
-				if cr.role == "test" || cr.role == "any" {
+				if cr.role == "test" || cr.role == criterionRoleAny {
 					if p.conf[cr.pred] {
 						cSet[cr.pred] = true
 					}
