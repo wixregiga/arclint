@@ -10,7 +10,24 @@ import (
 // satisfy every rule the meta-model states about itself.
 func TestDDDValidates(t *testing.T) {
 	if err := DDD().Validate(); err != nil {
-		t.Fatalf("metamodel.arclint.yaml does not validate:\n%v", err)
+		t.Fatalf("generated DDD meta-model does not validate:\n%v", err)
+	}
+}
+
+func TestDDDCriterionRolesArePublished(t *testing.T) {
+	m := DDD()
+	if len(m.Criteria) == 0 || len(m.CriterionRoles) == 0 {
+		t.Fatalf("expected non-empty canonical criteria and criterion roles")
+	}
+	for _, cr := range m.Criteria {
+		if !m.HasCriterionRole(cr.Role) {
+			t.Errorf("criterion %s/%s carries unpublished role %q", cr.Concept, cr.Predicate, cr.Role)
+		}
+	}
+	bad := DDD()
+	bad.Criteria[0].Role = "unsupported_role"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported_role") {
+		t.Fatalf("expected Validate to reject unpublished criterion role, got %v", err)
 	}
 }
 

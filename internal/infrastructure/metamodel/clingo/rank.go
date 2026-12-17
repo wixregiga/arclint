@@ -130,14 +130,12 @@ func sortStringSlices(ms ...map[string][]string) {
 }
 
 func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocument, error) {
+	model := vocab.DDD()
 	norm := make([]string, 0, len(requested))
 	for _, raw := range requested {
-		k := strings.ToLower(strings.TrimSpace(raw))
+		k := model.ResolveConceptAlias(raw)
 		if k == "" {
 			continue
-		}
-		if k == "relation" {
-			k = "context_relation"
 		}
 		if !m.concepts[k] {
 			return application.SchemaDocument{}, fmt.Errorf("unknown concept %q", raw)
@@ -184,15 +182,20 @@ func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocumen
 			CanCause:     slices.Clone(m.canCause[k]),
 		}
 		for _, cr := range m.criteria[k] {
+			if !model.HasCriterionRole(cr.role) {
+				return application.SchemaDocument{}, fmt.Errorf("unknown criterion role %q for concept %q predicate %q", cr.role, k, cr.pred)
+			}
 			predSet[cr.pred] = true
 			entry := cr.pred + "=" + cr.expected
 			switch cr.role {
-			case "discuss":
-				spec.Discuss = appendUnique(spec.Discuss, entry)
+			case criterionRoleTest:
+				spec.Tests = appendUnique(spec.Tests, entry)
 			case criterionRoleAny:
 				spec.AnyOf = appendUnique(spec.AnyOf, entry)
+			case criterionRoleDiscuss:
+				spec.Discuss = appendUnique(spec.Discuss, entry)
 			default:
-				spec.Tests = appendUnique(spec.Tests, entry)
+				return application.SchemaDocument{}, fmt.Errorf("unhandled criterion role %q for concept %q predicate %q", cr.role, k, cr.pred)
 			}
 		}
 		sort.Strings(spec.Tests)
@@ -226,35 +229,10 @@ func (m *metamodel) conceptSchema(requested []string) (application.SchemaDocumen
 
 const (
 	participantDomainExpert = "domain_expert"
-	participantTeam         = "team"
-	participantDeveloper    = "developer"
+	criterionRoleTest       = "test"
 	criterionRoleAny        = "any"
+	criterionRoleDiscuss    = "discuss"
 )
-
-func validateAudience(audience string) (string, error) {
-	a := strings.ToLower(strings.TrimSpace(audience))
-	switch a {
-	case "", "all", "owner", participantTeam, participantDeveloper:
-		return a, nil
-	default:
-		return "", fmt.Errorf("unknown audience %q (allowed: all, owner, team, developer)", audience)
-	}
-}
-
-func audienceAllows(audience, participant string) bool {
-	switch audience {
-	case "", "all":
-		return true
-	case "owner":
-		return participant == participantDomainExpert
-	case participantTeam:
-		return participant == participantDomainExpert || participant == participantTeam
-	case participantDeveloper:
-		return participant == participantDeveloper
-	default:
-		return false
-	}
-}
 
 func (m *metamodel) linkTargetPredicates() map[string][]string {
 	out := map[string][]string{}
@@ -304,7 +282,7 @@ func (c *Classifier) rankQuestions(items []application.CandidateInput, states ma
 				}
 				seenNeed[cr.pred] = true
 				fq := meta.questions[cr.pred]
-				if !audienceAllows(audience, fq.Participant) {
+				if !vocab.AudienceAllows(audience, fq.Participant) {
 					continue
 				}
 				if archDef && fq.Participant == participantDomainExpert {

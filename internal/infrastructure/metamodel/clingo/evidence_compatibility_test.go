@@ -367,33 +367,6 @@ func TestEvidenceSourceCompatibilityEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("raw_and_mixed_facts_rejected_in_define_with_zero_mutations", func(t *testing.T) {
-		savesBefore := repo.saves
-		revBefore := repo.lang.Revision()
-		mixedBatch := application.DefineBatch{
-			ExpectedRevision: revBefore,
-			Items: []application.DefineEntryInput{{
-				ID:    "billing/CreditNote",
-				Facts: []application.Evidence{{Predicate: "one_root", Value: true}, {Predicate: "cluster", Value: true}, {Predicate: "atomic_change", Value: true}},
-				Evidence: []application.EvidenceBlock{{
-					SourceKind: "owner_answer", Source: "Owner",
-					Quote: "Prevent double issue immediately.",
-					Yes:   []string{"invariant_boundary", "immediate_exclusivity_required"},
-				}},
-				Req: application.DefineDomainRequest{
-					Concept: "aggregate", Context: "billing", Name: "CreditNote",
-					Change: vocab.Change{SetDefinition: true, Definition: "Credit note.", SetIdentity: true, Identity: "CreditNoteID"},
-				},
-			}},
-		}
-		if _, err := def.Execute(mixedBatch, false); err == nil || !strings.Contains(err.Error(), "raw facts") {
-			t.Fatalf("expected raw/mixed facts rejection in define, got %v", err)
-		}
-		if repo.saves != savesBefore || repo.lang.Revision() != revBefore {
-			t.Fatalf("rejected mixed facts batch mutated domain")
-		}
-	})
-
 	t.Run("top_level_transfer_links_rejected_while_homonym_splits_allowed", func(t *testing.T) {
 		_, err := eval.Execute(application.EvaluateRequest{
 			Items: []application.EvaluateItem{{

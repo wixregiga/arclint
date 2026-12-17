@@ -1,0 +1,13 @@
+rule: "delivery/meta-codec-composition-only"
+files:
+  go.mod: |
+    module fixture
+
+    go 1.26
+  cmd/arclint/compose.go: |
+    package main
+
+    import _ "fixture/internal/delivery/cli/adapters/meta"
+  internal/delivery/cli/adapters/meta/decode.go: |
+    package metaadapter
+expect: []

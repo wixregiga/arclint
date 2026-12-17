@@ -76,6 +76,9 @@ zones:
   lipgloss_report:
     paths: "internal/delivery/cli/adapters/report/lipgloss/**"
     description: "The only package permitted to import Lipgloss."
+  meta_codec_adapter:
+    paths: "internal/delivery/cli/adapters/meta/**"
+    description: "The YAML/JSON codec and formatter adapter for meta CLI commands."
   mcp_interface:
     paths: "internal/delivery/mcp/*.go"
     description: "Framework-neutral MCP tool definitions, schemas, and server adapter port."
@@ -488,6 +491,12 @@ rules:
     imports:
       internal: [delivery, application, domain]
 
+  delivery/meta-codec-sealed:
+    rationale: "The meta CLI codec adapter imports delivery, application, and domain."
+    on: meta_codec_adapter
+    imports:
+      internal: [delivery, application, domain]
+
   delivery/mcp-seal-present:
     rationale: "The MCP seal is complete."
     on: delivery
@@ -525,7 +534,7 @@ rules:
     rationale: "Composition imports every Zone it wires except the sealed report renderers and MCP SDK adapter."
     on: composition
     imports:
-      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, mcp_interface, mcp_factory]
+      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, meta_codec_adapter, mcp_interface, mcp_factory]
 
   composition/main-present:
     rationale: "The arclint binary has a main."
@@ -690,6 +699,11 @@ rules:
     rationale: "Only the MCP factory imports the Go MCP SDK adapter."
     on: mcp_sdk_adapter
     imported_by: [mcp_factory]
+
+  delivery/meta-codec-composition-only:
+    rationale: "Only composition imports the meta CLI codec adapter."
+    on: meta_codec_adapter
+    imported_by: [composition]
 
   # cli_interface, cli_factory, cobra_adapter, report_factory, and the
   # report adapters are excluded: their paths nest inside delivery's,

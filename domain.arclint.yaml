@@ -165,6 +165,13 @@ contexts:
             verified_by:
               - internal/domain/vocab/metamodel_test.go:TestValidateAcceptsGroundedGuidanceAndLabelledConventions
               - internal/domain/vocab/metamodel_test.go:TestValidateRejects
+          lossless-criterion-roles:
+            statement: >-
+              Every canonical MetaModel criterion carries a published role
+              (test, any, or discuss), and unrecognized criterion roles fail
+              closed instead of defaulting silently.
+            verified_by:
+              - internal/domain/vocab/metamodel_test.go:TestDDDCriterionRolesArePublished
       UbiquitousLanguage:
         definition: >-
           Validated project Ubiquitous Language holding the project name,
@@ -244,6 +251,13 @@ contexts:
             verified_by:
               - internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceCompatibilityMatrix
               - internal/domain/vocab/evidence_source_test.go:TestParseEvidenceSourceRejectsAssumptionAndUnknown
+          evidence-authority-matches-metamodel:
+            statement: >-
+              EvidenceSource validates predicate participants and spaces
+              strictly against the MetaModel's published participant and space
+              vocabularies.
+            verified_by:
+              - internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceAuthorityMatchesMetaModel
   rule:
     definition: >-
       The rule bounded context: the Rule aggregate's home, holding everything a

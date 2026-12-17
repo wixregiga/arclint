@@ -46,10 +46,7 @@ func RecordableConcept(key string) (Concept, bool) {
 
 // IsRecordableKey reports whether key names a recordable concept, repository/factory, or relation.
 func IsRecordableKey(key string) bool {
-	k := strings.TrimSpace(key)
-	_, ok := RecordableConcept(k)
-	_, relErr := ParseRelationKind(k)
-	return ok || k == propRepository || k == propFactory || relErr == nil
+	return dddSnapshot.RecordingKind(key) != RecordingKindNotRecorded
 }
 
 // Classification pairs a concept key with its verdict status to gate recording.

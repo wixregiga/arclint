@@ -1,47 +1,40 @@
-// Command genmetamodel generates the Go table of the Domain-Driven Design
-// meta-model from metamodel.arclint.yaml. The YAML is the source the
-// language is written in; the table is what the binary carries, so the
-// domain package stays stdlib-only and no YAML is parsed at run time. The
-// transcription is faithful and strict: an unknown key, a key recorded
-// twice, or a value of the wrong shape refuses generation, and the
-// semantic rules of the meta-model (citations resolve, ids are prefixed
-// by their block, milestones and invariants name each other) are judged
-// by the domain package's own validation, which a test applies to the
-// generated table.
+// Command genmetamodel generates the compiled Go DDD meta-model table from Clingo ASP sources.
 package main
 
 import (
 	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"go/format"
 	"log"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 func main() {
-	in := flag.String("in", "metamodel.arclint.yaml", "meta-model YAML to transcribe")
+	dir := flag.String("dir", filepath.Join("..", "..", "..", "metamodel", "clingo"), "Clingo metamodel directory")
 	out := flag.String("out", "metamodel_gen.go", "output file")
 	pkg := flag.String("pkg", "vocab", "package name")
 	flag.Parse()
 
-	src, err := os.ReadFile(*in)
+	files, err := collectPrograms(*dir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	table, err := render(src, filepath.Base(*in), *pkg)
+	table, err := renderFromFiles(files, *pkg)
 	if err != nil {
-		log.Fatalf("%s: %v", *in, err)
+		log.Fatalf("%s: %v", *dir, err)
 	}
-	// go generate runs in the package directory and the table lives beside
-	// its YAML; the write is confined to that directory so no -out value can
-	// reach outside the package.
 	pkgDir, err := os.OpenRoot(".")
 	if err != nil {
 		log.Fatal(err)
@@ -52,25 +45,115 @@ func main() {
 	if err := pkgDir.Close(); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("wrote %s from %s\n", *out, *in)
+	fmt.Printf("wrote %s from %s\n", *out, *dir)
 }
 
-// render transcribes the meta-model YAML into the Go source of the table.
-func render(src []byte, sourceName, pkg string) ([]byte, error) {
-	doc, err := parse(src)
+func collectPrograms(dir string) ([]string, error) {
+	patterns := []string{
+		filepath.Join(dir, "canonical", "*.lp"),
+		filepath.Join(dir, "conventions", "*.lp"),
+		filepath.Join(dir, "engine", "reasoning.lp"),
+		filepath.Join(dir, "arclint", "*.lp"),
+	}
+	var files []string
+	for _, pat := range patterns {
+		matches, err := filepath.Glob(pat)
+		if err != nil {
+			return nil, fmt.Errorf("glob %s: %w", pat, err)
+		}
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("no Clingo files matched %s", pat)
+		}
+		sort.Strings(matches)
+		files = append(files, matches...)
+	}
+	return files, nil
+}
+
+func findClingo() (string, error) {
+	if p, err := exec.LookPath("clingo"); err == nil {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate clingo: %w", err)
+	}
+	matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "mise", "installs", "conda-clingo", "*", "bin", "clingo"))
+	if err != nil {
+		return "", fmt.Errorf("glob clingo: %w", err)
+	}
+	sort.Strings(matches)
+	if len(matches) > 0 {
+		return matches[len(matches)-1], nil
+	}
+	return "", errors.New("clingo binary not found on PATH or mise conda-clingo install")
+}
+
+func solveAtoms(files []string) ([]string, error) {
+	bin, err := findClingo()
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{"--outf=2", "--quiet=1,2", "--warn=no-atom-undefined"}, files...)
+	cmd := exec.CommandContext(context.Background(), bin, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || (exitErr.ExitCode() != 10 && exitErr.ExitCode() != 30) {
+			return nil, fmt.Errorf("clingo failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+	}
+	var parsed struct {
+		Result string `json:"Result"`
+		Call   []struct {
+			Witnesses []struct {
+				Value []string `json:"Value"`
+			} `json:"Witnesses"`
+		} `json:"Call"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		return nil, fmt.Errorf("decode clingo json: %w", err)
+	}
+	if parsed.Result != "SATISFIABLE" || len(parsed.Call) == 0 || len(parsed.Call[0].Witnesses) == 0 {
+		return nil, fmt.Errorf("clingo result %q produced no model", parsed.Result)
+	}
+	return parsed.Call[0].Witnesses[0].Value, nil
+}
+
+func renderFromFiles(files []string, pkg string) ([]byte, error) {
+	atoms, err := solveAtoms(files)
+	if err != nil {
+		return nil, err
+	}
+	return renderAtoms(atoms, pkg)
+}
+
+func renderAtoms(atoms []string, pkg string) ([]byte, error) {
+	doc, err := buildDocument(atoms)
 	if err != nil {
 		return nil, err
 	}
 	var b bytes.Buffer
 	e := emitter{w: &b}
-	e.printf("// Code generated by tools/genmetamodel from %s; DO NOT EDIT.\n\n", sourceName)
+	e.printf("// Code generated by tools/genmetamodel from the canonical metamodel; DO NOT EDIT.\n\n")
 	e.printf("package %s\n\n", pkg)
-	e.printf("// ddd is the generated Domain-Driven Design meta-model; DDD returns it.\n")
 	e.printf("func ddd() MetaModel {\n")
 	e.printf("return MetaModel{\n")
-	e.printf("Name: %q,\n", doc.Name)
-	e.printf("Title: %q,\n", doc.Title)
-	e.printf("Description: %q,\n", doc.Description)
+	e.str("Name", doc.Name)
+	e.str("Title", doc.Title)
+	e.str("Description", doc.Description)
+	e.strings("Participants", doc.Participants)
+	e.strings("Spaces", doc.Spaces)
+	e.strings("CriterionRoles", doc.CriterionRoles)
+	e.canonicalConcepts(doc.CanonicalConcepts)
+	e.predicates(doc.Predicates)
+	e.criteria(doc.Criteria)
+	e.conceptAliases(doc.ConceptAliases)
+	e.strings("ClaimChooser", doc.ClaimChooser)
+	e.strings("DefineOrder", doc.DefineOrder)
 	e.works(doc.Works)
 	e.facts(doc.Facts)
 	e.milestones(doc.Milestones)
@@ -85,227 +168,164 @@ func render(src []byte, sourceName, pkg string) ([]byte, error) {
 	return formatted, nil
 }
 
-// The document mirrors metamodel.arclint.yaml key for key. Sections that
-// the file writes as maps keyed by name decode through ordered, which
-// keeps file order and refuses a key written twice.
-
-type document struct {
-	Version     int                `yaml:"version"`
-	Name        string             `yaml:"name"`
-	Title       string             `yaml:"title"`
-	Description string             `yaml:"description"`
-	Works       ordered[work]      `yaml:"works"`
-	Facts       ordered[fact]      `yaml:"facts"`
-	Milestones  ordered[milestone] `yaml:"milestones"`
-	Phases      []phase            `yaml:"phases"`
-	Blocks      []block            `yaml:"building_blocks"`
-	Declined    []declined         `yaml:"declined"`
-}
-
-type work struct {
-	Title        string   `yaml:"title"`
-	Author       string   `yaml:"author"`
-	Authors      []string `yaml:"authors"`
-	Publisher    string   `yaml:"publisher"`
-	Year         int      `yaml:"year"`
-	Date         string   `yaml:"date"`
-	ISBN         string   `yaml:"isbn"`
-	URL          string   `yaml:"url"`
-	License      string   `yaml:"license"`
-	Verification string   `yaml:"verification"`
-	Tier         tier     `yaml:"tier"`
-}
-
-type fact struct {
-	Definition string    `yaml:"definition"`
-	Languages  languages `yaml:"languages"`
-}
-
-type milestone struct {
-	Needs   string   `yaml:"needs"`
-	Unlocks []string `yaml:"unlocks"`
-}
-
-type phase struct {
-	Name       string  `yaml:"name"`
-	Title      string  `yaml:"title"`
-	Definition meaning `yaml:"definition"`
-}
-
-type meaning struct {
-	Text        string     `yaml:"text"`
-	Sources     []citation `yaml:"sources"`
-	Conventions []string   `yaml:"conventions"`
-}
-
-type citation struct {
-	Work         string `yaml:"work"`
-	Chapter      int    `yaml:"chapter"`
-	Page         string `yaml:"page"`
-	Section      string `yaml:"section"`
-	Note         string `yaml:"note"`
-	Illustrative bool   `yaml:"illustrative"`
-}
-
-type block struct {
-	Term       string      `yaml:"term"`
-	Title      string      `yaml:"title"`
-	Phase      string      `yaml:"phase"`
-	Definition meaning     `yaml:"definition"`
-	Records    recording   `yaml:"records"`
-	Invariants []invariant `yaml:"invariants"`
-	Guidance   []guidance  `yaml:"guidance"`
-}
-
-type recording struct {
-	Section    string     `yaml:"section"`
-	Note       string     `yaml:"note"`
-	Properties []property `yaml:"properties"`
-	Kinds      []kind     `yaml:"kinds"`
-}
-
-type property struct {
-	Name       string     `yaml:"name"`
-	Required   bool       `yaml:"required"`
-	Definition string     `yaml:"definition"`
-	Sources    []citation `yaml:"sources"`
-}
-
-type kind struct {
-	Name       string     `yaml:"name"`
-	Definition string     `yaml:"definition"`
-	Sources    []citation `yaml:"sources"`
-}
-
-type invariant struct {
-	ID          string      `yaml:"id"`
-	Statement   string      `yaml:"statement"`
-	Sources     []citation  `yaml:"sources"`
-	Conventions []string    `yaml:"conventions"`
-	Enforcement enforcement `yaml:"enforcement"`
-}
-
-type enforcement struct {
-	By          string    `yaml:"by"`
-	Facts       []string  `yaml:"facts"`
-	Languages   languages `yaml:"languages"`
-	Needs       string    `yaml:"needs"`
-	Severity    string    `yaml:"severity"`
-	Limitations []string  `yaml:"limitations"`
-}
-
-type declined struct {
-	ID        string     `yaml:"id"`
-	Statement string     `yaml:"statement"`
-	Reason    string     `yaml:"reason"`
-	Sources   []citation `yaml:"sources"`
-	Decision  string     `yaml:"decision"`
-}
-
-type guidance struct {
-	Text        string     `yaml:"text"`
-	Fundamental bool       `yaml:"fundamental"`
-	Sources     []citation `yaml:"sources"`
-	Conventions []string   `yaml:"conventions"`
-}
-
-// tier is a work's tier, written as a YAML integer. A float such as 1.9
-// or a quoted "1" is refused rather than converted, so no value outside
-// the published tiers can acquire a tier's authority.
-type tier int
-
-func (t *tier) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind != yaml.ScalarNode || value.ShortTag() != "!!int" {
-		return fmt.Errorf("line %d: tier must be the integer 1, 2, or 3, got %q", value.Line, value.Value)
+type (
+	seqItem[T any] struct {
+		Seq int
+		Val T
 	}
-	n, err := strconv.Atoi(value.Value)
-	if err != nil {
-		return fmt.Errorf("line %d: tier must be the integer 1, 2, or 3, got %q", value.Line, value.Value)
+	document struct {
+		Name              string
+		Title             string
+		Description       string
+		Participants      []string
+		Spaces            []string
+		CriterionRoles    []string
+		CanonicalConcepts []canonicalConcept
+		Predicates        []canonicalPredicate
+		Criteria          []canonicalCriterion
+		ConceptAliases    []conceptAlias
+		ClaimChooser      []string
+		DefineOrder       []string
+		Works             []work
+		Facts             []fact
+		Milestones        []milestone
+		Phases            []phase
+		Blocks            []block
+		Declined          []declined
 	}
-	*t = tier(n)
-	return nil
-}
-
-// languages is the scalar `all` or a sequence of language names.
-type languages struct {
-	All   bool
-	Names []string
-}
-
-func (l *languages) UnmarshalYAML(value *yaml.Node) error {
-	switch value.Kind {
-	case yaml.ScalarNode:
-		if value.Value != "all" {
-			return fmt.Errorf("line %d: languages must be all or a list of languages, got %q", value.Line, value.Value)
-		}
-		*l = languages{All: true}
-		return nil
-	case yaml.SequenceNode:
-		var names []string
-		if err := value.Decode(&names); err != nil {
-			return fmt.Errorf("line %d: languages: %w", value.Line, err)
-		}
-		*l = languages{Names: names}
-		return nil
-	default:
-		return fmt.Errorf("line %d: languages must be all or a list of languages", value.Line)
+	canonicalConcept struct {
+		Key           string
+		Title         string
+		Group         string
+		Phase         string
+		Summary       string
+		RecordingKind string
 	}
-}
-
-// ordered is a YAML mapping decoded in file order with duplicate keys
-// refused and unknown fields in every value refused.
-type ordered[T any] struct {
-	Keys   []string
-	Values map[string]T
-}
-
-func (o *ordered[T]) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind != yaml.MappingNode {
-		return fmt.Errorf("line %d: expected a mapping keyed by name", value.Line)
+	canonicalPredicate struct {
+		Key         string
+		Prompt      string
+		Participant string
+		Space       string
+		Cost        int
 	}
-	o.Values = map[string]T{}
-	for i := 0; i+1 < len(value.Content); i += 2 {
-		keyNode, valueNode := value.Content[i], value.Content[i+1]
-		key := keyNode.Value
-		if _, dup := o.Values[key]; dup {
-			return fmt.Errorf("line %d: key %q already recorded", keyNode.Line, key)
-		}
-		var v T
-		if err := decodeStrict(valueNode, &v); err != nil {
-			return fmt.Errorf("%q: %w", key, err)
-		}
-		o.Keys = append(o.Keys, key)
-		o.Values[key] = v
+	canonicalCriterion struct {
+		Concept   string
+		Predicate string
+		Role      string
+		Expected  string
 	}
-	return nil
-}
+	conceptAlias struct {
+		Alias     string
+		Canonical string
+	}
+	work struct {
+		Key          string
+		Title        string
+		Authors      []string
+		Publisher    string
+		Year         int
+		Date         string
+		ISBN         string
+		URL          string
+		License      string
+		Verification string
+		Tier         int
+	}
+	fact struct {
+		Name       string
+		Definition string
+		Languages  languages
+	}
+	milestone struct {
+		Key     string
+		Needs   string
+		Unlocks []string
+	}
+	phase struct {
+		Name       string
+		Title      string
+		Definition meaning
+	}
+	meaning struct {
+		Text        string
+		Sources     []citation
+		Conventions []string
+	}
+	citation struct {
+		Work         string
+		Chapter      int
+		Page         string
+		Section      string
+		Note         string
+		Illustrative bool
+	}
+	block struct {
+		Term       string
+		Title      string
+		Phase      string
+		Definition meaning
+		Records    recording
+		Invariants []invariant
+		Guidance   []guidance
+	}
+	recording struct {
+		Section    string
+		Note       string
+		Properties []property
+		Kinds      []kind
+	}
+	property struct {
+		Name       string
+		Required   bool
+		Definition string
+		Sources    []citation
+	}
+	kind struct {
+		Name       string
+		Definition string
+		Sources    []citation
+	}
+	invariant struct {
+		ID          string
+		Statement   string
+		Sources     []citation
+		Conventions []string
+		Enforcement enforcement
+	}
+	enforcement struct {
+		By          string
+		Facts       []string
+		Languages   languages
+		Needs       string
+		Severity    string
+		Limitations []string
+	}
+	languages struct {
+		All   bool
+		Names []string
+	}
+	guidance struct {
+		Text        string
+		Fundamental bool
+		Sources     []citation
+		Conventions []string
+	}
+	declined struct {
+		ID        string
+		Statement string
+		Reason    string
+		Sources   []citation
+		Decision  string
+	}
+)
 
-// decodeStrict decodes one node with unknown fields refused. A Node's own
-// Decode has no KnownFields switch, so the node is re-encoded and read
-// back through a strict decoder.
-func decodeStrict(node *yaml.Node, out any) error {
-	raw, err := yaml.Marshal(node)
-	if err != nil {
-		return fmt.Errorf("line %d: %w", node.Line, err)
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	dec.KnownFields(true)
-	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("line %d: %w", node.Line, err)
-	}
-	return nil
-}
-
-// The closed vocabularies the file writes as words and the table writes
-// as the vocab package's identifiers, so the table carries no repeated
-// literal and a word outside the set refuses generation.
 var (
 	verifications = map[string]string{
 		"text":    "VerifiedText",
 		"fetched": "VerifiedFetched",
 		"carried": "VerifiedCarried",
 	}
-	tiers = map[tier]string{
+	tiers = map[int]string{
 		1: "TierCanonical",
 		2: "TierPublished",
 		3: "TierPractitioner",
@@ -337,48 +357,487 @@ var (
 	}
 )
 
-func parse(src []byte) (document, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(src))
-	dec.KnownFields(true)
-	var doc document
-	if err := dec.Decode(&doc); err != nil {
-		return document{}, fmt.Errorf("meta-model: %w", err)
-	}
-	if doc.Version != 1 {
-		return document{}, fmt.Errorf("version %d is not the meta-model version this generator transcribes (1)", doc.Version)
-	}
-	var problems []error
-	for _, key := range doc.Works.Keys {
-		w := doc.Works.Values[key]
-		if w.Author != "" && len(w.Authors) > 0 {
-			problems = append(problems, fmt.Errorf("works %q: write author or authors, not both", key))
-		}
-		if _, ok := verifications[w.Verification]; !ok {
-			problems = append(problems, fmt.Errorf("works %q: verification %q is not text, fetched, or carried", key, w.Verification))
-		}
-		if _, ok := tiers[w.Tier]; !ok {
-			problems = append(problems, fmt.Errorf("works %q: tier %d is not 1, 2, or 3", key, w.Tier))
-		}
-	}
-	for _, b := range doc.Blocks {
-		if _, ok := sections[b.Records.Section]; !ok {
-			problems = append(problems, fmt.Errorf("building block %s: records.section %q is not a published section, top, or none", b.Term, b.Records.Section))
-		}
-		for _, inv := range b.Invariants {
-			if _, ok := severities[inv.Enforcement.Severity]; !ok {
-				problems = append(problems, fmt.Errorf("invariant %s: severity %q is not error or warning", inv.ID, inv.Enforcement.Severity))
+func buildDocument(atoms []string) (document, error) {
+	var (
+		doc           document
+		issues        []string
+		problems      []error
+		modelCount    int
+		turnOrders    []seqItem[string]
+		spaces        = map[string]bool{}
+		roles         = map[string]bool{}
+		predSpaces    = map[string]string{}
+		rawConcepts   = map[string]canonicalConcept{}
+		targets       = map[string]string{}
+		rawPreds      = map[string]canonicalPredicate{}
+		criteria      []canonicalCriterion
+		aliases       []conceptAlias
+		claimChooser  []seqItem[string]
+		defineOrder   []seqItem[string]
+		works         []seqItem[work]
+		workAuthors   = map[string][]seqItem[string]{}
+		facts         []seqItem[fact]
+		factLangs     = map[string][]seqItem[string]{}
+		milestones    []seqItem[milestone]
+		msUnlocks     = map[string][]seqItem[string]{}
+		phases        []seqItem[phase]
+		blocks        []seqItem[block]
+		props         = map[string][]seqItem[property]{}
+		kinds         = map[string][]seqItem[kind]{}
+		invs          = map[string][]seqItem[invariant]{}
+		invFacts      = map[string][]seqItem[string]{}
+		invLangs      = map[string][]seqItem[string]{}
+		invLims       = map[string][]seqItem[string]{}
+		guidances     = map[string][]seqItem[guidance]{}
+		declineds     []seqItem[declined]
+		citations     = map[string][]seqItem[citation]{}
+		conventions   = map[string][]seqItem[string]{}
+		consumedCites = map[string]bool{}
+		consumedConvs = map[string]bool{}
+	)
+
+	sorted := slices.Clone(atoms)
+	sort.Strings(sorted)
+	for _, atom := range sorted {
+		pred, args := parseAtom(atom)
+		switch pred {
+		case "arclint_issue":
+			issues = append(issues, args[0])
+		case "arclint_model":
+			modelCount++
+			doc.Name, doc.Title, doc.Description = args[0], args[1], args[2]
+		case "turn_order":
+			order, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("turn_order %s: %w", atom, err))
+				continue
 			}
-			if by := inv.Enforcement.By; by != "" {
-				if _, ok := evaluators[by]; !ok {
-					problems = append(problems, fmt.Errorf("invariant %s: evaluator %q is not published", inv.ID, by))
+			turnOrders = append(turnOrders, seqItem[string]{order, args[0]})
+		case "arclint_valid_space":
+			spaces[args[0]] = true
+		case "arclint_valid_role":
+			roles[args[0]] = true
+		case "concept":
+			rawConcepts[args[0]] = canonicalConcept{Key: args[0], Title: args[1], Group: args[2], Phase: args[3], Summary: args[4]}
+		case "arclint_concept_target":
+			switch args[1] {
+			case "direct":
+				targets[args[0]] = args[2]
+			case "aggregate_property":
+				targets[args[0]] = "aggregate." + args[2]
+			case "relation_kind":
+				targets[args[0]] = "relation." + args[2]
+			case "not_recorded":
+				targets[args[0]] = "not_recorded"
+			default:
+				problems = append(problems, fmt.Errorf("arclint_concept_target %s: unknown target kind %q", args[0], args[1]))
+			}
+		case "formal_question":
+			cost, err := strconv.Atoi(args[3])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("formal_question %s: %w", atom, err))
+				continue
+			}
+			rawPreds[args[0]] = canonicalPredicate{Key: args[0], Prompt: args[1], Participant: args[2], Cost: cost}
+		case "space":
+			predSpaces[args[0]] = args[1]
+		case "effective_criterion":
+			criteria = append(criteria, canonicalCriterion{Concept: args[0], Predicate: args[1], Role: args[2], Expected: args[3]})
+		case "arclint_concept_alias":
+			aliases = append(aliases, conceptAlias{Alias: args[0], Canonical: args[1]})
+		case "arclint_claim_chooser":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_claim_chooser %s: %w", atom, err))
+				continue
+			}
+			claimChooser = append(claimChooser, seqItem[string]{seq, args[1]})
+		case "arclint_define_order":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_define_order %s: %w", atom, err))
+				continue
+			}
+			defineOrder = append(defineOrder, seqItem[string]{seq, args[1]})
+		case "arclint_work":
+			seq, err1 := strconv.Atoi(args[0])
+			year, err2 := strconv.Atoi(args[4])
+			tier, err3 := strconv.Atoi(args[9])
+			if err := errors.Join(err1, err2, err3); err != nil {
+				problems = append(problems, fmt.Errorf("arclint_work %s: %w", atom, err))
+				continue
+			}
+			if _, ok := tiers[tier]; !ok {
+				problems = append(problems, fmt.Errorf("works %q: tier %d is not 1, 2, or 3", args[1], tier))
+			}
+			if _, ok := verifications[args[10]]; !ok {
+				problems = append(problems, fmt.Errorf("works %q: verification %q is not text, fetched, or carried", args[1], args[10]))
+			}
+			works = append(works, seqItem[work]{seq, work{
+				Key: args[1], Title: args[2], Publisher: args[3], Year: year, Date: args[5],
+				ISBN: args[6], URL: args[7], License: args[8], Tier: tier, Verification: args[10],
+			}})
+		case "arclint_work_author":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_work_author %s: %w", atom, err))
+				continue
+			}
+			workAuthors[args[0]] = append(workAuthors[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_fact":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_fact %s: %w", atom, err))
+				continue
+			}
+			facts = append(facts, seqItem[fact]{seq, fact{Name: args[1], Definition: args[2]}})
+		case "arclint_fact_lang":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_fact_lang %s: %w", atom, err))
+				continue
+			}
+			factLangs[args[0]] = append(factLangs[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_milestone":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_milestone %s: %w", atom, err))
+				continue
+			}
+			milestones = append(milestones, seqItem[milestone]{seq, milestone{Key: args[1], Needs: args[2]}})
+		case "arclint_milestone_unlock":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_milestone_unlock %s: %w", atom, err))
+				continue
+			}
+			msUnlocks[args[0]] = append(msUnlocks[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_phase":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_phase %s: %w", atom, err))
+				continue
+			}
+			phases = append(phases, seqItem[phase]{seq, phase{Name: args[1], Title: args[2], Definition: meaning{Text: args[3]}}})
+		case "arclint_block":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_block %s: %w", atom, err))
+				continue
+			}
+			if _, ok := sections[args[5]]; !ok {
+				problems = append(problems, fmt.Errorf("building block %s: records.section %q is not a published section, top, or none", args[1], args[5]))
+			}
+			blocks = append(blocks, seqItem[block]{seq, block{
+				Term: args[1], Title: args[2], Phase: args[3],
+				Definition: meaning{Text: args[4]},
+				Records:    recording{Section: args[5], Note: args[6]},
+			}})
+		case "arclint_property":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_property %s: %w", atom, err))
+				continue
+			}
+			req, err := parseASPBool(args[3])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_property %s: %w", atom, err))
+				continue
+			}
+			props[args[0]] = append(props[args[0]], seqItem[property]{seq, property{Name: args[2], Required: req, Definition: args[4]}})
+		case "arclint_kind":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_kind %s: %w", atom, err))
+				continue
+			}
+			kinds[args[0]] = append(kinds[args[0]], seqItem[kind]{seq, kind{Name: args[2], Definition: args[3]}})
+		case "arclint_invariant":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_invariant %s: %w", atom, err))
+				continue
+			}
+			if _, ok := severities[args[6]]; !ok {
+				problems = append(problems, fmt.Errorf("invariant %s: severity %q is not error or warning", args[2], args[6]))
+			}
+			if args[4] != "" {
+				if _, ok := evaluators[args[4]]; !ok {
+					problems = append(problems, fmt.Errorf("invariant %s: evaluator %q is not published", args[2], args[4]))
 				}
 			}
+			invs[args[0]] = append(invs[args[0]], seqItem[invariant]{seq, invariant{
+				ID: args[2], Statement: args[3],
+				Enforcement: enforcement{By: args[4], Needs: args[5], Severity: args[6]},
+			}})
+		case "arclint_invariant_fact":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_invariant_fact %s: %w", atom, err))
+				continue
+			}
+			invFacts[args[0]] = append(invFacts[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_invariant_lang":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_invariant_lang %s: %w", atom, err))
+				continue
+			}
+			invLangs[args[0]] = append(invLangs[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_invariant_limitation":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_invariant_limitation %s: %w", atom, err))
+				continue
+			}
+			invLims[args[0]] = append(invLims[args[0]], seqItem[string]{seq, args[2]})
+		case "arclint_guidance":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_guidance %s: %w", atom, err))
+				continue
+			}
+			fund, err := parseASPBool(args[2])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_guidance %s: %w", atom, err))
+				continue
+			}
+			guidances[args[0]] = append(guidances[args[0]], seqItem[guidance]{seq, guidance{Fundamental: fund, Text: args[3]}})
+		case "arclint_declined":
+			seq, err := strconv.Atoi(args[0])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_declined %s: %w", atom, err))
+				continue
+			}
+			declineds = append(declineds, seqItem[declined]{seq, declined{ID: args[1], Statement: args[2], Reason: args[3], Decision: args[4]}})
+		case "arclint_citation":
+			seq, err1 := strconv.Atoi(args[1])
+			chap, err2 := strconv.Atoi(args[3])
+			ill, err3 := parseASPBool(args[7])
+			if err := errors.Join(err1, err2, err3); err != nil {
+				problems = append(problems, fmt.Errorf("arclint_citation %s: %w", atom, err))
+				continue
+			}
+			citations[args[0]] = append(citations[args[0]], seqItem[citation]{seq, citation{
+				Work: args[2], Chapter: chap, Page: args[4], Section: args[5], Note: args[6], Illustrative: ill,
+			}})
+		case "arclint_convention":
+			seq, err := strconv.Atoi(args[1])
+			if err != nil {
+				problems = append(problems, fmt.Errorf("arclint_convention %s: %w", atom, err))
+				continue
+			}
+			conventions[args[0]] = append(conventions[args[0]], seqItem[string]{seq, args[2]})
 		}
 	}
+
+	if len(issues) > 0 {
+		sort.Strings(issues)
+		return document{}, fmt.Errorf("clingo metamodel audit failed with %d issue(s): %s", len(issues), strings.Join(issues, "; "))
+	}
+	if modelCount != 1 {
+		problems = append(problems, fmt.Errorf("expected exactly 1 arclint_model header, got %d", modelCount))
+	}
+
+	takeCites := func(target string) []citation {
+		consumedCites[target] = true
+		return orderedVals(citations[target])
+	}
+	takeConvs := func(target string) []string {
+		consumedConvs[target] = true
+		return orderedVals(conventions[target])
+	}
+
+	doc.Participants = orderedVals(turnOrders)
+	doc.Spaces = slices.Sorted(maps.Keys(spaces))
+	doc.CriterionRoles = slices.Sorted(maps.Keys(roles))
+	doc.ClaimChooser = orderedVals(claimChooser)
+	doc.DefineOrder = orderedVals(defineOrder)
+	slices.SortFunc(aliases, func(a, b conceptAlias) int { return cmp.Compare(a.Alias, b.Alias) })
+	doc.ConceptAliases = aliases
+
+	for _, k := range slices.Sorted(maps.Keys(rawConcepts)) {
+		cc := rawConcepts[k]
+		cc.RecordingKind = targets[k]
+		doc.CanonicalConcepts = append(doc.CanonicalConcepts, cc)
+	}
+	for _, k := range slices.Sorted(maps.Keys(rawPreds)) {
+		p := rawPreds[k]
+		p.Space = predSpaces[k]
+		doc.Predicates = append(doc.Predicates, p)
+	}
+	slices.SortFunc(criteria, func(a, b canonicalCriterion) int {
+		return cmp.Or(cmp.Compare(a.Concept, b.Concept), cmp.Compare(a.Predicate, b.Predicate), cmp.Compare(a.Role, b.Role), cmp.Compare(a.Expected, b.Expected))
+	})
+	doc.Criteria = criteria
+
+	for _, w := range orderedVals(works) {
+		w.Authors = orderedVals(workAuthors[w.Key])
+		doc.Works = append(doc.Works, w)
+	}
+	for _, f := range orderedVals(facts) {
+		f.Languages = buildLanguages(orderedVals(factLangs[f.Name]))
+		doc.Facts = append(doc.Facts, f)
+	}
+	for _, ms := range orderedVals(milestones) {
+		ms.Unlocks = orderedVals(msUnlocks[ms.Key])
+		doc.Milestones = append(doc.Milestones, ms)
+	}
+	for _, p := range orderedVals(phases) {
+		key := fmt.Sprintf("phase(%s)", p.Name)
+		p.Definition.Sources = takeCites(key)
+		p.Definition.Conventions = takeConvs(key)
+		doc.Phases = append(doc.Phases, p)
+	}
+	for _, b := range orderedVals(blocks) {
+		bKey := fmt.Sprintf("block(%s)", b.Term)
+		b.Definition.Sources = takeCites(bKey)
+		b.Definition.Conventions = takeConvs(bKey)
+		for _, pr := range orderedVals(props[b.Term]) {
+			pr.Sources = takeCites(fmt.Sprintf("property(%s,%s)", b.Term, pr.Name))
+			b.Records.Properties = append(b.Records.Properties, pr)
+		}
+		for _, kd := range orderedVals(kinds[b.Term]) {
+			kd.Sources = takeCites(fmt.Sprintf("kind(%s,%s)", b.Term, kd.Name))
+			b.Records.Kinds = append(b.Records.Kinds, kd)
+		}
+		for _, inv := range orderedVals(invs[b.Term]) {
+			iKey := fmt.Sprintf("invariant(%s)", strconv.Quote(inv.ID))
+			inv.Sources = takeCites(iKey)
+			inv.Conventions = takeConvs(iKey)
+			inv.Enforcement.Facts = orderedVals(invFacts[inv.ID])
+			inv.Enforcement.Languages = buildLanguages(orderedVals(invLangs[inv.ID]))
+			inv.Enforcement.Limitations = orderedVals(invLims[inv.ID])
+			b.Invariants = append(b.Invariants, inv)
+		}
+		gItems := slices.Clone(guidances[b.Term])
+		slices.SortFunc(gItems, func(a, b seqItem[guidance]) int { return cmp.Compare(a.Seq, b.Seq) })
+		for _, g := range gItems {
+			gKey := fmt.Sprintf("guidance(%s,%d)", b.Term, g.Seq)
+			g.Val.Sources = takeCites(gKey)
+			g.Val.Conventions = takeConvs(gKey)
+			b.Guidance = append(b.Guidance, g.Val)
+		}
+		doc.Blocks = append(doc.Blocks, b)
+	}
+	for _, d := range orderedVals(declineds) {
+		d.Sources = takeCites(fmt.Sprintf("declined(%s)", strconv.Quote(d.ID)))
+		doc.Declined = append(doc.Declined, d)
+	}
+
+	for target := range citations {
+		if !consumedCites[target] {
+			problems = append(problems, fmt.Errorf("unconsumed citation target %s", target))
+		}
+	}
+	for target := range conventions {
+		if !consumedConvs[target] {
+			problems = append(problems, fmt.Errorf("unconsumed convention target %s", target))
+		}
+	}
+
 	return doc, errors.Join(problems...)
 }
 
-// emitter writes the table's Go source; gofmt settles the indentation.
+func orderedVals[T any](items []seqItem[T]) []T {
+	cp := slices.Clone(items)
+	slices.SortFunc(cp, func(a, b seqItem[T]) int { return cmp.Compare(a.Seq, b.Seq) })
+	out := make([]T, len(cp))
+	for i, it := range cp {
+		out[i] = it.Val
+	}
+	return out
+}
+
+func buildLanguages(vals []string) languages {
+	if len(vals) == 1 && vals[0] == "all" {
+		return languages{All: true}
+	}
+	if len(vals) == 0 {
+		return languages{}
+	}
+	return languages{Names: vals}
+}
+
+func parseASPBool(s string) (bool, error) {
+	switch s {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("invalid bool %q", s)
+	}
+}
+
+func parseAtom(atom string) (string, []string) {
+	idx := strings.IndexByte(atom, '(')
+	if idx < 0 || !strings.HasSuffix(atom, ")") {
+		return atom, nil
+	}
+	body := atom[idx+1 : len(atom)-1]
+	var args []string
+	depth, inStr, esc, start := 0, false, false, 0
+	emit := func(end int) {
+		s := strings.TrimSpace(body[start:end])
+		if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+			s = unquoteASP(s[1 : len(s)-1])
+		}
+		args = append(args, s)
+		start = end + 1
+	}
+	for i := range len(body) {
+		switch ch := body[i]; {
+		case inStr:
+			if esc {
+				esc = false
+			} else if ch == '\\' {
+				esc = true
+			} else if ch == '"' {
+				inStr = false
+			}
+		case ch == ',' && depth == 0:
+			emit(i)
+		case ch == '"':
+			inStr = true
+		case ch == '(':
+			depth++
+		case ch == ')':
+			depth--
+		}
+	}
+	if start <= len(body) {
+		emit(len(body))
+	}
+	return atom[:idx], args
+}
+
+func unquoteASP(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			switch s[i] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case '"':
+				b.WriteByte('"')
+			case '\\':
+				b.WriteByte('\\')
+			default:
+				b.WriteByte('\\')
+				b.WriteByte(s[i])
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 type emitter struct {
 	w *bytes.Buffer
 }
@@ -405,18 +864,57 @@ func (e emitter) str(field, value string) {
 	e.printf("%s: %q,\n", field, value)
 }
 
-func (e emitter) works(ws ordered[work]) {
+func (e emitter) canonicalConcepts(cs []canonicalConcept) {
+	if len(cs) == 0 {
+		return
+	}
+	e.printf("CanonicalConcepts: []CanonicalConcept{\n")
+	for _, c := range cs {
+		e.printf("{Key: %q, Title: %q, Group: %q, Phase: %q, Summary: %q, RecordingKind: %q},\n", c.Key, c.Title, c.Group, c.Phase, c.Summary, c.RecordingKind)
+	}
+	e.printf("},\n")
+}
+
+func (e emitter) predicates(ps []canonicalPredicate) {
+	if len(ps) == 0 {
+		return
+	}
+	e.printf("Predicates: []CanonicalPredicate{\n")
+	for _, p := range ps {
+		e.printf("{Key: %q, Prompt: %q, Participant: %q, Space: %q, Cost: %d},\n", p.Key, p.Prompt, p.Participant, p.Space, p.Cost)
+	}
+	e.printf("},\n")
+}
+
+func (e emitter) criteria(cs []canonicalCriterion) {
+	if len(cs) == 0 {
+		return
+	}
+	e.printf("Criteria: []CanonicalCriterion{\n")
+	for _, c := range cs {
+		e.printf("{Concept: %q, Predicate: %q, Role: %q, Expected: %q},\n", c.Concept, c.Predicate, c.Role, c.Expected)
+	}
+	e.printf("},\n")
+}
+
+func (e emitter) conceptAliases(as []conceptAlias) {
+	if len(as) == 0 {
+		return
+	}
+	e.printf("ConceptAliases: []ConceptAlias{\n")
+	for _, a := range as {
+		e.printf("{Alias: %q, Canonical: %q},\n", a.Alias, a.Canonical)
+	}
+	e.printf("},\n")
+}
+
+func (e emitter) works(ws []work) {
 	e.printf("Works: []Work{\n")
-	for _, key := range ws.Keys {
-		w := ws.Values[key]
-		authors := w.Authors
-		if w.Author != "" {
-			authors = []string{w.Author}
-		}
+	for _, w := range ws {
 		e.printf("{\n")
-		e.str("Key", key)
+		e.str("Key", w.Key)
 		e.str("Title", w.Title)
-		e.strings("Authors", authors)
+		e.strings("Authors", w.Authors)
 		e.str("Publisher", w.Publisher)
 		if w.Year != 0 {
 			e.printf("Year: %d,\n", w.Year)
@@ -432,12 +930,11 @@ func (e emitter) works(ws ordered[work]) {
 	e.printf("},\n")
 }
 
-func (e emitter) facts(fs ordered[fact]) {
+func (e emitter) facts(fs []fact) {
 	e.printf("Facts: []FactDefinition{\n")
-	for _, key := range fs.Keys {
-		f := fs.Values[key]
+	for _, f := range fs {
 		e.printf("{\n")
-		e.str("Name", key)
+		e.str("Name", f.Name)
 		e.str("Definition", f.Definition)
 		e.languages(f.Languages)
 		e.printf("},\n")
@@ -445,12 +942,11 @@ func (e emitter) facts(fs ordered[fact]) {
 	e.printf("},\n")
 }
 
-func (e emitter) milestones(ms ordered[milestone]) {
+func (e emitter) milestones(ms []milestone) {
 	e.printf("Milestones: []Milestone{\n")
-	for _, key := range ms.Keys {
-		m := ms.Values[key]
+	for _, m := range ms {
 		e.printf("{\n")
-		e.str("Key", key)
+		e.str("Key", m.Key)
 		e.str("Needs", m.Needs)
 		e.strings("Unlocks", m.Unlocks)
 		e.printf("},\n")

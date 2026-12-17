@@ -2,6 +2,7 @@ package clingo
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/application"
@@ -85,5 +86,19 @@ func TestAudienceFilteringPreservesDeferredVerdict(t *testing.T) {
 	badBatch.Audience = "stranger"
 	if _, err := c.Classify(badBatch); err == nil {
 		t.Fatalf("expected invalid audience error")
+	}
+}
+
+func TestConceptSchemaRejectsUnknownCriterionRole(t *testing.T) {
+	t.Parallel()
+	m := parseMetamodel([]string{
+		`concept(entity,"Entity","Identity and values",tactical,"An object.")`,
+		`effective_criterion(entity,identity,unsupported_role,yes)`,
+		`formal_question(identity,"Distinguished by identity?",domain_expert,10)`,
+		`space(identity,problem_space)`,
+	})
+	_, err := m.conceptSchema([]string{"entity"})
+	if err == nil || !strings.Contains(err.Error(), "unknown criterion role") {
+		t.Fatalf("expected fail-closed unknown criterion role error, got %v", err)
 	}
 }

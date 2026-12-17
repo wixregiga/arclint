@@ -38,21 +38,103 @@ func ParseEvidenceSource(raw string) (EvidenceSource, error) {
 	}
 }
 
+const (
+	participantDomainExpert = "domain_expert"
+	participantTeam         = "team"
+	participantDeveloper    = "developer"
+	spaceProblem            = "problem_space"
+	spaceSolution           = "solution_space"
+	audienceAll             = "all"
+	audienceOwner           = "owner"
+	intentDomain            = string(EvaluatorDomain)
+	intentPresentation      = "presentation"
+	intentTechnical         = "technical"
+)
+
+// EvidenceSources returns all published evidence source kinds in canonical order.
+func EvidenceSources() []EvidenceSource {
+	return []EvidenceSource{
+		EvidenceCustomerQuote,
+		EvidenceOwnerAnswer,
+		EvidenceDeveloperDecision,
+		EvidenceRecording,
+		EvidenceCode,
+		EvidenceTest,
+	}
+}
+
+// Audiences returns all published question-filtering audience names.
+func Audiences() []string {
+	return []string{audienceAll, audienceOwner, participantTeam, participantDeveloper}
+}
+
+// ParseAudience validates and normalizes a question-filtering audience value.
+func ParseAudience(raw string) (string, error) {
+	a := strings.ToLower(strings.TrimSpace(raw))
+	if a == "" {
+		return "", nil
+	}
+	for _, allowed := range Audiences() {
+		if a == allowed {
+			return a, nil
+		}
+	}
+	return "", fmt.Errorf("unknown audience %q (allowed: %s)", raw, strings.Join(Audiences(), ", "))
+}
+
+// AudienceAllows reports whether participant is visible to audience.
+func AudienceAllows(audience, participant string) bool {
+	if !dddSnapshot.HasParticipant(participant) {
+		return false
+	}
+	switch audience {
+	case "", audienceAll:
+		return true
+	case audienceOwner:
+		return participant == participantDomainExpert
+	case participantTeam:
+		return participant == participantDomainExpert || participant == participantTeam
+	case participantDeveloper:
+		return participant == participantDeveloper
+	default:
+		return false
+	}
+}
+
+// ClassificationIntents returns all published evaluation intent names.
+func ClassificationIntents() []string {
+	return []string{intentDomain, intentPresentation, intentTechnical}
+}
+
+// ParseClassificationIntent validates and normalizes an evaluation intent value.
+func ParseClassificationIntent(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return intentDomain, nil
+	}
+	for _, allowed := range ClassificationIntents() {
+		if s == allowed {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("unknown intent %q (allowed: %s)", raw, strings.Join(ClassificationIntents(), ", "))
+}
+
 // AllowsPredicate enforces source-matches-participant-space against metamodel predicate metadata.
 func (s EvidenceSource) AllowsPredicate(participant, space string) error {
 	p := strings.ToLower(strings.TrimSpace(participant))
 	sp := strings.ToLower(strings.TrimSpace(space))
-	if !isCanonicalParticipant(p) || !isCanonicalSpace(sp) {
+	if !dddSnapshot.HasParticipant(p) || !dddSnapshot.HasSpace(sp) {
 		return fmt.Errorf("%w: missing or unknown metamodel authority (participant=%q, space=%q) for source_kind=%q", ErrEvidenceSourceIncompatible, participant, space, s)
 	}
 	switch s {
 	case EvidenceCustomerQuote, EvidenceOwnerAnswer:
-		if sp == "problem_space" && p != "developer" {
+		if sp == spaceProblem && p != participantDeveloper {
 			return nil
 		}
 		return fmt.Errorf("%w: source_kind=%q cannot assert participant=%s space=%s predicate (use developer_decision, code, test, or recording)", ErrEvidenceSourceIncompatible, s, p, sp)
 	case EvidenceDeveloperDecision:
-		if sp == "solution_space" && p != "domain_expert" {
+		if sp == spaceSolution && p != participantDomainExpert {
 			return nil
 		}
 		return fmt.Errorf("%w: source_kind=%q cannot assert participant=%s space=%s predicate (use owner_answer, customer_quote, code, test, or recording)", ErrEvidenceSourceIncompatible, s, p, sp)
@@ -61,12 +143,4 @@ func (s EvidenceSource) AllowsPredicate(participant, space string) error {
 	default:
 		return fmt.Errorf("%w: unrecognized source_kind=%q", ErrEvidenceSourceIncompatible, s)
 	}
-}
-
-func isCanonicalParticipant(p string) bool {
-	return p == "domain_expert" || p == "team" || p == "developer"
-}
-
-func isCanonicalSpace(sp string) bool {
-	return sp == "problem_space" || sp == "solution_space"
 }

@@ -9,17 +9,18 @@
     "base": "feat/clingo-ddd-classifier",
     "head": "feat/clingo-ddd-fast-auto"
   },
-  "branch": "feat/clingo-sot-1-live-drift-and-gates",
+  "branch": "feat/clingo-sot-2-clingo-single-source",
   "head_sha": "pending_commit",
-  "active_pr": "PR-S1",
+  "active_pr": "PR-S2",
   "completed_steps": [
     "audited_all_13_truth_and_generation_surfaces",
     "locked_clingo_out_single_source_architecture",
     "pushed_pr0_epic_checkpoint_a9aed861",
-    "implemented_and_verified_pr_s1"
+    "opened_draft_pr_s1_220",
+    "implemented_and_verified_pr_s2_clingo_single_source"
   ],
-  "in_progress_step": "commit_and_open_draft_pr_s1",
-  "next_exact_action": "Cut feat/clingo-sot-2-clingo-single-source off PR-S1 and execute PR-S2 (Clingo arclint/*.lp single source retiring metamodel.arclint.yaml).",
+  "in_progress_step": "commit_and_open_draft_pr_s2",
+  "next_exact_action": "Cut feat/clingo-sot-3-generated-mcp-cli-sdk off PR-S2 and execute PR-S3.",
   "frozen_read_only_paths": [
     "metamodel/clingo/canonical/*.lp",
     "metamodel/clingo/AGENTS.md",
@@ -46,9 +47,9 @@
       "id": "PR-S1",
       "branch": "feat/clingo-sot-1-live-drift-and-gates",
       "base": "feat/clingo-ddd-fast-auto",
-      "pr_number": null,
-      "pr_url": null,
-      "status": "opening_draft_pr"
+      "pr_number": 220,
+      "pr_url": "https://github.com/wixregiga/arclint/pull/220",
+      "status": "draft_open"
     },
     {
       "id": "PR-S2",
@@ -56,7 +57,7 @@
       "base": "feat/clingo-sot-1-live-drift-and-gates",
       "pr_number": null,
       "pr_url": null,
-      "status": "planned"
+      "status": "opening_draft_pr"
     },
     {
       "id": "PR-S3",

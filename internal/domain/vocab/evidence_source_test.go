@@ -101,3 +101,22 @@ func TestEvidenceSourceCompatibilityMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceSourceAuthorityMatchesMetaModel(t *testing.T) {
+	t.Parallel()
+	m := vocab.DDD()
+	if len(m.Participants) == 0 || len(m.Spaces) == 0 || len(m.Predicates) == 0 {
+		t.Fatalf("expected canonical participants, spaces, and predicates from DDD()")
+	}
+	for _, p := range m.Predicates {
+		if err := vocab.EvidenceRecording.AllowsPredicate(p.Participant, p.Space); err != nil {
+			t.Errorf("canonical predicate %s (%s, %s) rejected for recording evidence: %v", p.Key, p.Participant, p.Space, err)
+		}
+	}
+	if err := vocab.EvidenceRecording.AllowsPredicate("unlisted_participant", m.Spaces[0]); err == nil || !errors.Is(err, vocab.ErrEvidenceSourceIncompatible) {
+		t.Fatalf("expected unlisted participant rejection, got %v", err)
+	}
+	if err := vocab.EvidenceRecording.AllowsPredicate(m.Participants[0], "unlisted_space"); err == nil || !errors.Is(err, vocab.ErrEvidenceSourceIncompatible) {
+		t.Fatalf("expected unlisted space rejection, got %v", err)
+	}
+}

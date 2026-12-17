@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 85 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 87 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -51,7 +51,7 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 68 value objects, 100 invariants.
+7 contexts, 1 aggregates, 68 value objects, 102 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
 - **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification, EvidenceSource
@@ -109,6 +109,8 @@ A rule that selects several zones is stated once under Rules shared by several z
   - imports only: delivery, application, domain; external imports forbidden
 - **lipgloss_report**: The only package permitted to import Lipgloss. (paths internal/delivery/cli/adapters/report/lipgloss/**)
   - imports only: delivery, application, domain
+- **meta_codec_adapter**: The YAML/JSON codec and formatter adapter for meta CLI commands. (paths internal/delivery/cli/adapters/meta/**)
+  - imports only: delivery, application, domain
 - **mcp_interface**: Framework-neutral MCP tool definitions, schemas, and server adapter port. (paths internal/delivery/mcp/*.go)
   - imports only: application, domain; external imports forbidden
 - **mcp_factory**: Sealed MCP factory selecting an adapter by ArcLint-owned identity. (paths internal/delivery/mcp/factory/**)
@@ -116,7 +118,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - **mcp_sdk_adapter**: The only package permitted to import the Go MCP SDK. (paths internal/delivery/mcp/adapters/gosdk/**)
   - imports only: delivery, mcp_interface, application, domain
 - **composition**: Composition roots selecting and connecting concrete adapters: the binary and the generators. (paths cmd/** tools/**)
-  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, mcp_interface, mcp_factory
+  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, meta_codec_adapter, mcp_interface, mcp_factory
   - main-present: contains files matching ["cmd/arclint/main.go"] Rationale: The arclint binary has a main.
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
@@ -199,6 +201,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - delivery/json-report-factory-only: Zone "json_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the JSON renderer.
 - delivery/lipgloss-report-factory-only: Zone "lipgloss_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the Lipgloss renderer.
 - delivery/mcp-sdk-factory-only: Zone "mcp_sdk_adapter" is imported only by ["mcp_factory"] Rationale: Only the MCP factory imports the Go MCP SDK adapter.
+- delivery/meta-codec-composition-only: Zone "meta_codec_adapter" is imported only by ["composition"] Rationale: Only composition imports the meta CLI codec adapter.
 - dependencies/acyclic: dependencies among ["composition", "delivery", "infrastructure", "application", "domain"] contain no cycle Rationale: Dependencies among the top-level Zones contain no cycle.
 
 ### Extension rules

@@ -23,7 +23,6 @@ const (
 	evalStatusNeedsDetails      = "needs_details"
 	evalStatusReadyToDefine     = "ready_to_define"
 	evalStatusRecordableQ       = "recordable_question"
-	intentDomain                = "domain"
 )
 
 type (
@@ -155,9 +154,9 @@ func NewEvaluateDomain(knowledge vocab.Repository, classifier ConceptClassifier,
 
 // Execute evaluates candidate claims against the live recording and canonical Clingo model without writing to disk.
 func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
-	intent, err := parseIntent(req.Intent)
+	intent, err := vocab.ParseClassificationIntent(req.Intent)
 	if err != nil {
-		return EvaluateResult{}, err
+		return EvaluateResult{}, fmt.Errorf("evaluate domain: %w", err)
 	}
 	lang, _, err := uc.knowledge.RecordedLanguage()
 	if err != nil {
@@ -246,7 +245,7 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 	res.Homonyms = lang.Discover(vocab.DiscoveryQuery{Terms: allTerms, Level: 1}).Homonyms
 	if needsFocus {
 		res.Status = evalStatusNeedsFocus
-		res.CanonicalClaims = slices.Clone(canonicalClaimChooser)
+		res.CanonicalClaims = slices.Clone(vocab.DDD().ClaimChooser)
 		res.Items = focusItems
 		res.NextAction = "Set a canonical claim on each unfocused item and re-run domain_evaluate."
 		return res, nil
@@ -569,17 +568,6 @@ func (v evidenceValidator) checkPredicate(itemID string, idx int, srcKind vocab.
 	return nil
 }
 
-func parseIntent(raw string) (string, error) {
-	switch s := strings.ToLower(strings.TrimSpace(raw)); s {
-	case "", intentDomain:
-		return intentDomain, nil
-	case "presentation", "technical":
-		return s, nil
-	default:
-		return "", fmt.Errorf("unknown intent %q (allowed: domain, presentation, technical)", raw)
-	}
-}
-
 func normalizeEvaluateItems(items []EvaluateItem) []EvaluateItem {
 	out := make([]EvaluateItem, len(items))
 	for i, it := range items {
@@ -594,10 +582,7 @@ func normalizeEvaluateItem(it EvaluateItem) EvaluateItem {
 	it.Context = strings.TrimSpace(it.Context)
 	it.Owner = strings.TrimSpace(it.Owner)
 	it.Name = strings.TrimSpace(it.Name)
-	it.Claim = strings.ToLower(strings.TrimSpace(it.Claim))
-	if it.Claim == "relation" {
-		it.Claim = conceptContextRelation
-	}
+	it.Claim = vocab.DDD().ResolveConceptAlias(it.Claim)
 	if it.Name == "" {
 		if idx := strings.LastIndex(it.ID, "/"); idx >= 0 && idx+1 < len(it.ID) {
 			it.Name = it.ID[idx+1:]

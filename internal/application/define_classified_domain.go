@@ -19,15 +19,13 @@ type (
 	// DefineRelationInput describes a context relation to classify and record.
 	DefineRelationInput struct {
 		DefineRelationRequest
-		Facts    []Evidence
 		Evidence []EvidenceBlock
 	}
 	// DefineEntryInput pairs candidate evidence with a DefineDomainRequest.
 	DefineEntryInput struct {
-		ID          string
-		Facts, Cues []Evidence
-		Evidence    []EvidenceBlock
-		Req         DefineDomainRequest
+		ID       string
+		Evidence []EvidenceBlock
+		Req      DefineDomainRequest
 	}
 	// DefineBatch groups project, entries, links, and relations for gated recording.
 	DefineBatch struct {
@@ -75,11 +73,6 @@ type (
 	}
 )
 
-var defineOrder = []string{
-	"bounded_context", "aggregate", "aggregate_root", conceptRepository, conceptFactory,
-	"entity", "value_object", "domain_service", "domain_event", "specification", "invariant", "assertion", "question",
-}
-
 // NewDefineClassifiedDomain constructs DefineClassifiedDomain.
 func NewDefineClassifiedDomain(knowledge vocab.Repository, directory string, classifier ConceptClassifier, rules rule.Repository, extensions conformance.ExtensionEvaluator) (DefineClassifiedDomain, error) {
 	if knowledge == nil || directory == "" || classifier == nil {
@@ -97,13 +90,6 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		return DefineResult{}, fmt.Errorf("define classified domain: project requires name or description")
 	}
 	for _, it := range batch.Items {
-		if len(it.Facts) > 0 || len(it.Cues) > 0 {
-			label := strings.TrimSpace(it.ID)
-			if label == "" {
-				label = strings.TrimSpace(it.Req.Name)
-			}
-			return DefineResult{}, fmt.Errorf("define classified domain: item %q uses raw facts/cues; supply sourced evidence blocks instead (raw facts/cues are accepted only by meta classify)", label)
-		}
 		if c := strings.TrimSpace(it.Req.Concept); c != "" {
 			if _, err := vocab.ParseRelationKind(c); err == nil {
 				label := strings.TrimSpace(it.ID)
@@ -112,11 +98,6 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 				}
 				return DefineResult{}, fmt.Errorf("define classified domain: item %q uses relation kind %q under items; define context relations under relations instead", label, c)
 			}
-		}
-	}
-	for i, r := range batch.Relations {
-		if len(r.Facts) > 0 {
-			return DefineResult{}, fmt.Errorf("define classified domain: relation %s->%s#%d uses raw facts; supply sourced evidence blocks instead", r.From, r.To, i)
 		}
 	}
 	lang, found, err := uc.knowledge.RecordedLanguage()
@@ -340,7 +321,7 @@ func stageAll(stager DefineDomainDefinition, staged *stagedRepo, batch DefineBat
 		out, err := stager.ExecuteProject(*p)
 		rec("project", out, err)
 	}
-	for _, target := range defineOrder {
+	for _, target := range vocab.DDD().DefineOrder {
 		if target == string(vocab.ConceptAggregate) {
 			for _, r := range batch.Relations {
 				out, err := stager.ExecuteRelation(r.DefineRelationRequest)

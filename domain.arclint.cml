@@ -90,6 +90,8 @@ BoundedContext vocabulary {
       def void ensureCarriedPagesShownUnverified() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestReferenceShowsTierAndVerification,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDReferencesShowTheirVerification";
       "A MetaModel label naming arclint's own convention quotes words of the entry it labels, so a reader sees which words no cited source states."
       def void ensureConventionsQuoteTheirEntry() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateAcceptsGroundedGuidanceAndLabelledConventions,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
+      "Every canonical MetaModel criterion carries a published role (test, any, or discuss), and unrecognized criterion roles fail closed instead of defaulting silently."
+      def void ensureLosslessCriterionRoles() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDCriterionRolesArePublished";
     }
 
     "Validated project Ubiquitous Language holding the project name, bounded contexts, tactical entries, and context map relations."
@@ -122,6 +124,8 @@ BoundedContext vocabulary {
     ValueObject EvidenceSource {
       "Owner and customer evidence assert only problem-space predicates, developer decisions assert only solution-space predicates, and assumptions are always refused."
       def void ensureSourceMatchesParticipantSpace() hint = "arclint.verified_by=internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceCompatibilityMatrix,arclint.verified_by=internal/domain/vocab/evidence_source_test.go:TestParseEvidenceSourceRejectsAssumptionAndUnknown";
+      "EvidenceSource validates predicate participants and spaces strictly against the MetaModel's published participant and space vocabularies."
+      def void ensureEvidenceAuthorityMatchesMetamodel() hint = "arclint.verified_by=internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceAuthorityMatchesMetaModel";
     }
   }
 }

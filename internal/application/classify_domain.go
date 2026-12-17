@@ -2,7 +2,6 @@ package application
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
@@ -178,17 +177,7 @@ func (r ItemReport) Verdict(concept string) (ConceptVerdict, bool) {
 
 // ArclintKind maps a meta-model concept key to where it records in a domain file.
 func ArclintKind(conceptKey string) string {
-	k := strings.TrimSpace(conceptKey)
-	if c, ok := vocab.RecordableConcept(k); ok {
-		return string(c)
-	}
-	if k == conceptRepository || k == conceptFactory {
-		return "aggregate." + k
-	}
-	if _, err := vocab.ParseRelationKind(k); err == nil {
-		return "relation." + k
-	}
-	return arclintKindNotRecorded
+	return vocab.DDD().RecordingKind(conceptKey)
 }
 
 // VerdictAction maps a concept key and verdict status to its decision action.

@@ -118,9 +118,9 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	if err != nil {
 		return application.ClassificationReport{}, err
 	}
-	audience, err := validateAudience(batch.Audience)
+	audience, err := vocab.ParseAudience(batch.Audience)
 	if err != nil {
-		return application.ClassificationReport{}, err
+		return application.ClassificationReport{}, fmt.Errorf("classify: %w", err)
 	}
 	toASP, fromASP, err := mapAndValidateBatch(batch, meta)
 	if err != nil {

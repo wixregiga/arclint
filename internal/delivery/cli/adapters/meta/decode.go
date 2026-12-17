@@ -39,8 +39,6 @@ type (
 		ID         string                      `yaml:"id"`
 		Label      string                      `yaml:"label"`
 		Context    string                      `yaml:"context"`
-		Facts      flexEv                      `yaml:"facts"`
-		Cues       flexEv                      `yaml:"cues"`
 		Evidence   []application.EvidenceBlock `yaml:"evidence"`
 		Concept    string                      `yaml:"concept"`
 		Claim      string                      `yaml:"claim"`
@@ -142,7 +140,6 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 			To          string                      `yaml:"to"`
 			Kind        string                      `yaml:"kind"`
 			Description string                      `yaml:"description"`
-			Facts       flexEv                      `yaml:"facts"`
 			Evidence    []application.EvidenceBlock `yaml:"evidence"`
 		} `yaml:"relations"`
 	}
@@ -183,13 +180,12 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 		if from, to := strings.TrimSpace(w.From), strings.TrimSpace(w.To); from != "" || to != "" {
 			out.Relations = append(out.Relations, application.DefineRelationInput{
 				DefineRelationRequest: application.DefineRelationRequest{From: from, To: to, SetKind: concept != "", Kind: concept, SetDescription: strings.TrimSpace(w.Definition) != "", Description: w.Definition},
-				Facts:                 w.Facts,
 				Evidence:              w.Evidence,
 			})
 			continue
 		}
 		out.Items = append(out.Items, application.DefineEntryInput{
-			ID: strings.TrimSpace(w.ID), Facts: w.Facts, Cues: w.Cues, Evidence: w.Evidence,
+			ID: strings.TrimSpace(w.ID), Evidence: w.Evidence,
 			Req: application.DefineDomainRequest{
 				Concept: concept, Context: strings.TrimSpace(w.Context), Owner: strings.TrimSpace(w.Owner), Name: strings.TrimSpace(w.Name),
 				Change: vocab.Change{
@@ -205,7 +201,6 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	for _, r := range doc.Relations {
 		out.Relations = append(out.Relations, application.DefineRelationInput{
 			DefineRelationRequest: application.DefineRelationRequest{From: strings.TrimSpace(r.From), To: strings.TrimSpace(r.To), SetKind: strings.TrimSpace(r.Kind) != "", Kind: strings.TrimSpace(r.Kind), SetDescription: strings.TrimSpace(r.Description) != "", Description: r.Description},
-			Facts:                 r.Facts,
 			Evidence:              r.Evidence,
 		})
 	}

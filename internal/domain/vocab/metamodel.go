@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:generate go run ../../../tools/genmetamodel -in metamodel.arclint.yaml -out metamodel_gen.go -pkg vocab
+//go:generate go run ../../../tools/genmetamodel -out metamodel_gen.go -pkg vocab
 
 // MetaModel is the language arclint speaks about a project's domain:
 // the building blocks of Domain-Driven Design, each defined with its
@@ -18,18 +18,60 @@ import (
 // invariants arclint applies to every recorded instance, and the
 // guidance that is advice rather than a checkable proposition, and the
 // rules arclint deliberately declines to enforce. The one instance is
-// DDD, generated from metamodel.arclint.yaml; every
-// artifact that explains the language is derived from it.
+// DDD, generated from the canonical meta-model; every artifact that
+// explains the language is derived from it.
 type MetaModel struct {
-	Name        string
-	Title       string
-	Description string
-	Works       []Work
-	Facts       []FactDefinition
-	Milestones  []Milestone
-	Phases      []Phase
-	Blocks      []BuildingBlock
-	Declined    []DeclinedRule
+	Name              string
+	Title             string
+	Description       string
+	Participants      []string
+	Spaces            []string
+	CriterionRoles    []string
+	CanonicalConcepts []CanonicalConcept
+	Predicates        []CanonicalPredicate
+	Criteria          []CanonicalCriterion
+	ConceptAliases    []ConceptAlias
+	ClaimChooser      []string
+	DefineOrder       []string
+	Works             []Work
+	Facts             []FactDefinition
+	Milestones        []Milestone
+	Phases            []Phase
+	Blocks            []BuildingBlock
+	Declined          []DeclinedRule
+}
+
+// CanonicalConcept is one canonical domain concept with its recording target.
+type CanonicalConcept struct {
+	Key           string
+	Title         string
+	Group         string
+	Phase         string
+	Summary       string
+	RecordingKind string
+}
+
+// CanonicalPredicate is one canonical yes/no predicate with its prompt and authority.
+type CanonicalPredicate struct {
+	Key         string
+	Prompt      string
+	Participant string
+	Space       string
+	Cost        int
+}
+
+// CanonicalCriterion is one effective concept criterion with its published role and expected value.
+type CanonicalCriterion struct {
+	Concept   string
+	Predicate string
+	Role      string
+	Expected  string
+}
+
+// ConceptAlias maps an input alias to its canonical concept key.
+type ConceptAlias struct {
+	Alias     string
+	Canonical string
 }
 
 // Work is one entry of the meta-model's bibliography, the target of
@@ -652,13 +694,72 @@ func (m MetaModel) Phase(name string) (Phase, bool) {
 	return Phase{}, false
 }
 
+// HasParticipant reports whether participant is published by the meta-model.
+func (m MetaModel) HasParticipant(participant string) bool {
+	return slices.Contains(m.Participants, participant)
+}
+
+// HasSpace reports whether space is published by the meta-model.
+func (m MetaModel) HasSpace(space string) bool {
+	return slices.Contains(m.Spaces, space)
+}
+
+// HasCriterionRole reports whether role is a published canonical criterion role.
+func (m MetaModel) HasCriterionRole(role string) bool {
+	return slices.Contains(m.CriterionRoles, role)
+}
+
+// ResolveConceptAlias maps any published concept alias to its canonical key.
+func (m MetaModel) ResolveConceptAlias(raw string) string {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	for _, a := range m.ConceptAliases {
+		if a.Alias == k {
+			return a.Canonical
+		}
+	}
+	return k
+}
+
+// CanonicalConcept returns the canonical concept recorded under key.
+func (m MetaModel) CanonicalConcept(key string) (CanonicalConcept, bool) {
+	for _, c := range m.CanonicalConcepts {
+		if c.Key == key {
+			return c, true
+		}
+	}
+	return CanonicalConcept{}, false
+}
+
+// RecordingKindNotRecorded marks canonical concepts that do not record directly in a domain file.
+const RecordingKindNotRecorded = "not_recorded"
+
+// RecordingKind returns where conceptKey records in a domain file, or RecordingKindNotRecorded.
+func (m MetaModel) RecordingKind(conceptKey string) string {
+	if c, ok := m.CanonicalConcept(strings.TrimSpace(conceptKey)); ok && c.RecordingKind != "" {
+		return c.RecordingKind
+	}
+	return RecordingKindNotRecorded
+}
+
+// Predicate returns the canonical predicate metadata recorded under key.
+func (m MetaModel) Predicate(key string) (CanonicalPredicate, bool) {
+	for _, p := range m.Predicates {
+		if p.Key == key {
+			return p, true
+		}
+	}
+	return CanonicalPredicate{}, false
+}
+
 // DDD is the Domain-Driven Design meta-model this binary speaks,
-// generated from metamodel.arclint.yaml. Every call returns a fresh
+// generated from the canonical meta-model. Every call returns a fresh
 // value, so a caller may reorder or trim what it receives without
 // touching what the next caller sees.
 func DDD() MetaModel {
 	return ddd()
 }
+
+var dddSnapshot = ddd()
 
 // The structural phase is arclint's own vocabulary: its blocks cite
 // nothing because arclint is their source, and every other block
@@ -694,6 +795,7 @@ func (m MetaModel) Validate() error {
 	v.blocks()
 	v.milestonesUnlockRecordedInvariants()
 	v.declined()
+	v.canonicalSurface()
 	return errors.Join(v.failures...)
 }
 
@@ -1207,4 +1309,51 @@ func (v *metaModelValidation) declined() {
 func (v *metaModelValidation) paginatedBasis(c Citation) bool {
 	w, ok := v.model.Work(c.Work)
 	return ok && !c.Illustrative && strings.TrimSpace(c.Page) != "" && (w.Tier == TierCanonical || w.Tier == TierPublished)
+}
+
+func (v *metaModelValidation) canonicalSurface() {
+	if len(v.model.CanonicalConcepts) == 0 && len(v.model.Criteria) == 0 && len(v.model.Predicates) == 0 {
+		return
+	}
+	concepts := map[string]bool{}
+	for _, c := range v.model.CanonicalConcepts {
+		if c.Key == "" || concepts[c.Key] {
+			v.failf("canonical_concepts: invalid or duplicate key %q", c.Key)
+		}
+		concepts[c.Key] = true
+		if strings.TrimSpace(c.RecordingKind) == "" {
+			v.failf("canonical_concepts %q: recording kind must be non-empty", c.Key)
+		}
+	}
+	for _, p := range v.model.Predicates {
+		if !v.model.HasParticipant(p.Participant) {
+			v.failf("predicates %q: participant %q is not in published participants", p.Key, p.Participant)
+		}
+		if !v.model.HasSpace(p.Space) {
+			v.failf("predicates %q: space %q is not in published spaces", p.Key, p.Space)
+		}
+	}
+	for _, cr := range v.model.Criteria {
+		if !v.model.HasCriterionRole(cr.Role) {
+			v.failf("criteria %s/%s: role %q is not in published criterion roles", cr.Concept, cr.Predicate, cr.Role)
+		}
+		if !concepts[cr.Concept] {
+			v.failf("criteria %s/%s: unknown canonical concept %q", cr.Concept, cr.Predicate, cr.Concept)
+		}
+	}
+	for _, a := range v.model.ConceptAliases {
+		if !concepts[a.Canonical] {
+			v.failf("concept_aliases %q: canonical target %q is not a canonical concept", a.Alias, a.Canonical)
+		}
+	}
+	for _, k := range v.model.ClaimChooser {
+		if !concepts[k] {
+			v.failf("claim_chooser: %q is not a canonical concept", k)
+		}
+	}
+	for _, t := range v.model.DefineOrder {
+		if _, ok := v.model.Block(t); !ok {
+			v.failf("define_order: %q is not a recorded building block", t)
+		}
+	}
 }

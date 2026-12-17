@@ -46,12 +46,6 @@ type (
 	}
 )
 
-var canonicalClaimChooser = []string{
-	"bounded_context", "aggregate", "aggregate_root", "entity", "value_object",
-	"invariant", "assertion", "specification", "domain_event", "domain_service",
-	"application_service", conceptRepository, conceptFactory, conceptContextRelation,
-}
-
 // NewDiscoverDomain constructs DiscoverDomain.
 func NewDiscoverDomain(knowledge vocab.Repository, classifier ConceptClassifier) (DiscoverDomain, error) {
 	if knowledge == nil || classifier == nil {
@@ -109,10 +103,7 @@ func buildSuggestedItems(req DiscoverRequest, matches []vocab.DiscoveryMatch, sp
 	}
 	defaultClaim := ""
 	if norm := cleanUniqueStrings(req.Claims); len(norm) == 1 {
-		defaultClaim = norm[0]
-		if strings.EqualFold(defaultClaim, "relation") {
-			defaultClaim = conceptContextRelation
-		}
+		defaultClaim = vocab.DDD().ResolveConceptAlias(norm[0])
 	}
 	check := make([]string, 0, len(specs))
 	for _, s := range specs {
@@ -153,7 +144,7 @@ func discoverNextAction(claims []string, homonyms []vocab.DiscoveryHomonym) stri
 		parts = append(parts, "Disambiguate cross-context homonyms by setting an explicit context on each item.")
 	}
 	if len(claims) == 0 {
-		parts = append(parts, "Choose canonical claim(s) from: "+strings.Join(canonicalClaimChooser, ", ")+". Call domain_discover with claims or domain_evaluate with sourced evidence and claim.")
+		parts = append(parts, "Choose canonical claim(s) from: "+strings.Join(vocab.DDD().ClaimChooser, ", ")+". Call domain_discover with claims or domain_evaluate with sourced evidence and claim.")
 	} else {
 		parts = append(parts, "Gather directly observed evidence for the listed predicates and call domain_evaluate with evidence blocks, claim, and expected_revision.")
 	}
