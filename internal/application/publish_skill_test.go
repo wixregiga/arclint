@@ -53,6 +53,21 @@ func TestPublishSkillVocabularyRenderMatchesLitmus(t *testing.T) {
 	}
 }
 
+func TestPublishSkillExamplesRenderMatchesLitmus(t *testing.T) {
+	uc, err := application.NewPublishSkillProtocol(stubArtifactWriter{})
+	if err != nil {
+		t.Fatalf("NewPublishSkillProtocol: %v", err)
+	}
+	want, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "references", "examples.md"))
+	if err != nil {
+		t.Fatalf("read litmus references/examples.md: %v", err)
+	}
+	got := []byte(uc.RenderExamples())
+	if !bytes.Equal(got, want) {
+		t.Fatalf("PublishSkillProtocol.RenderExamples drifted from litmus references/examples.md; regenerate via arclint agents skill")
+	}
+}
+
 type stubArtifactWriter struct{}
 
 func (stubArtifactWriter) Write(dir, filename string, content []byte) (bool, string, error) {

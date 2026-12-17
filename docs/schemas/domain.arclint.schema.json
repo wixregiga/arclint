@@ -1,8 +1,8 @@
 {
   "$id": "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/domain.arclint.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "domain-librarian ubiquitous-language library",
-  "description": "The project's recorded Ubiquitous Language, organized by bounded context. The domain-librarian has sole write custody; humans review and edit under the same rules. Every term carries a definition, and a term lives in exactly one context. Every entity lives under its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications are written as questions, never guessed.",
+  "title": "ArcLint ubiquitous-language domain recording",
+  "description": "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint meta/domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "project", "contexts"],

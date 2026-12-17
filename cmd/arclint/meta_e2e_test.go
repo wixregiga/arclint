@@ -843,9 +843,9 @@ func extractJSONBlock(t *testing.T, md, heading string) string {
 	return body[:end+1]
 }
 
-func TestDomainClingoReferenceExamplesExecuteCleanly(t *testing.T) {
+func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "domain-clingo", "references", "examples.md"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "references", "examples.md"))
 	if err != nil {
 		t.Fatalf("read examples.md: %v", err)
 	}
@@ -902,14 +902,21 @@ func TestDomainClingoReferenceExamplesExecuteCleanly(t *testing.T) {
 		t.Fatalf("expected deferred from examples.md section 3: err=%v out=%s", err, deferRaw)
 	}
 
-	presJSON := extractJSONBlock(t, md, "## 4. Pure Presentation or Technical Short-Circuit")
+	removeJSON := extractJSONBlock(t, md, "## 4. Revision-Guarded Removal")
+	var remArgs map[string]any
+	if err := json.Unmarshal([]byte(removeJSON), &remArgs); err != nil || remArgs["concept"] != "question" || remArgs["name"] != "grace-period-days" {
+		t.Fatalf("invalid remove example payload: err=%v parsed=%+v", err, remArgs)
+	}
+	runMetaBin(t, dir, "", 0, "domain", "remove", "question", "grace-period-days", "--context", "lending")
+
+	presJSON := extractJSONBlock(t, md, "## 5. Pure Presentation or Technical Short-Circuit")
 	presRaw := runMetaBin(t, dir, presJSON, 0, "meta", "evaluate", "--format", "json", "-")
 	var presOut struct {
 		Status          string   `json:"status"`
 		RequiredChanges []string `json:"required_changes"`
 	}
 	if err := json.Unmarshal([]byte(presRaw), &presOut); err != nil || presOut.Status != "no_domain_change" || len(presOut.RequiredChanges) != 0 {
-		t.Fatalf("expected no_domain_change with empty required_changes from examples.md section 4: err=%v out=%s", err, presRaw)
+		t.Fatalf("expected no_domain_change with empty required_changes from examples.md section 5: err=%v out=%s", err, presRaw)
 	}
 }
 

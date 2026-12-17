@@ -92,7 +92,7 @@ func AgentWorkflow() []string {
 			"   Resolve contradictions with the recorded domain and the user's instructions before proceeding. " +
 			"Ask only when an unresolved product decision needs the user's input. " +
 			"This statement is not an approval checkpoint.",
-		"If the change introduces or changes a meaning, record it in the project's domain recording through `arclint domain define` before writing code, " +
+		"If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint meta` / `arclint domain define`) before writing code, " +
 			"using the " + vocab.SkillName + " skill. If it does not, say so.",
 		"Implement one complete behavior path through the zones `arclint context` reported, " +
 			"keeping existing behavior intact unless the task changes it. " +

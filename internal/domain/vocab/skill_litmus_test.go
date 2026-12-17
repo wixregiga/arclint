@@ -39,6 +39,18 @@ func TestVocabularyYAMLMatchesLitmus(t *testing.T) {
 	}
 }
 
+func TestSkillExamplesMatchesLitmus(t *testing.T) {
+	wantPath := filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "references", "examples.md")
+	want, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("read litmus references/examples.md: %v", err)
+	}
+	got := []byte(vocab.SkillExamplesMarkdown())
+	if !bytes.Equal(got, want) {
+		t.Fatalf("vocab.SkillExamplesMarkdown() drifted from litmus references/examples.md; regenerate via arclint agents skill\n--- first diff hint ---\n%s", firstDiff(got, want))
+	}
+}
+
 func firstDiff(got, want []byte) string {
 	n := len(got)
 	if len(want) < n {

@@ -9,19 +9,20 @@
     "base": "feat/clingo-ddd-classifier",
     "head": "feat/clingo-ddd-fast-auto"
   },
-  "branch": "feat/clingo-sot-3-generated-mcp-cli-sdk",
+  "branch": "feat/clingo-sot-4-unified-skill-and-hooks",
   "head_sha": "pending_commit",
-  "active_pr": "PR-S3",
+  "active_pr": "PR-S4",
   "completed_steps": [
     "audited_all_13_truth_and_generation_surfaces",
     "locked_clingo_out_single_source_architecture",
     "pushed_pr0_epic_checkpoint_a9aed861",
     "opened_draft_pr_s1_220",
     "opened_draft_pr_s2_221",
-    "implemented_and_verified_pr_s3_generated_mcp_cli_sdk"
+    "opened_draft_pr_s3_222",
+    "implemented_and_verified_pr_s4_unified_skill_and_hooks"
   ],
-  "in_progress_step": "commit_and_open_draft_pr_s3",
-  "next_exact_action": "Cut feat/clingo-sot-4-unified-skill-and-hooks off PR-S3 and execute PR-S4.",
+  "in_progress_step": "commit_and_open_draft_pr_s4_then_live_demo",
+  "next_exact_action": "Open Draft PR-S4, run live CLI + 4-tool MCP demo, and present complete stack and answers to user.",
   "frozen_read_only_paths": [
     "metamodel/clingo/canonical/*.lp",
     "metamodel/clingo/AGENTS.md",
@@ -64,9 +65,9 @@
       "id": "PR-S3",
       "branch": "feat/clingo-sot-3-generated-mcp-cli-sdk",
       "base": "feat/clingo-sot-2-clingo-single-source",
-      "pr_number": null,
-      "pr_url": null,
-      "status": "opening_draft_pr"
+      "pr_number": 222,
+      "pr_url": "https://github.com/wixregiga/arclint/pull/222",
+      "status": "draft_open"
     },
     {
       "id": "PR-S4",
@@ -74,7 +75,7 @@
       "base": "feat/clingo-sot-3-generated-mcp-cli-sdk",
       "pr_number": null,
       "pr_url": null,
-      "status": "planned"
+      "status": "opening_draft_pr"
     }
   ]
 }

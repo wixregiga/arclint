@@ -118,7 +118,7 @@ func TestPublishAgentsContextRendersAndInstalls(t *testing.T) {
 		"1. Run `arclint context <paths>` on the files you will read or change, before opening them.",
 		"do not learn the architecture by reading file after file",
 		"2. Before editing, state in the project's language:\n   - This change does ___.\n   - These decisions belong to ___.\n   - The caller uses ___.\n   - Existing behavior ___ must remain intact.",
-		"3. If the change introduces or changes a meaning, record it in the project's domain recording through `arclint domain define` before writing code, using the domain-librarian skill.",
+		"3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint meta` / `arclint domain define`) before writing code, using the domain-librarian skill.",
 		"4. Implement one complete behavior path through the zones `arclint context` reported",
 		"and implementations own their specific decisions. " +
 			`Evans: "Isolate the expression of the domain model and the business logic, and eliminate any dependency on infrastructure, user interface, or even application logic that is not business logic." ` +

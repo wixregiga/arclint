@@ -298,7 +298,7 @@ func (c domainFileCase) testAgents(t *testing.T) {
 	root := c.fixture(t)
 	write(t, root, c.file, c.orderingDomain(t))
 	stdout := mustRunDomain(t, root, "agents", "md")
-	if !strings.Contains(stdout, "record it in the project's domain recording through `arclint domain define`") {
+	if !strings.Contains(stdout, "evaluate sourced evidence and record it through the domain workbench") || !strings.Contains(stdout, "`arclint domain define`") {
 		t.Fatalf("the workflow does not teach validated recording:\n%s", stdout)
 	}
 	if strings.Contains(stdout, c.file) || strings.Contains(stdout, c.other) {
@@ -317,7 +317,7 @@ func (c domainFileCase) testAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(installed), &report); err != nil || code != 0 || stderr != "" {
 		t.Fatalf("hooks install: %d %v %s %s", code, err, installed, stderr)
 	}
-	if !strings.Contains(report.Orientation, "through `arclint domain define`") || strings.Contains(report.Orientation, c.file) {
+	if !strings.Contains(report.Orientation, "`arclint domain define`") || strings.Contains(report.Orientation, c.file) {
 		t.Fatalf("the install orientation depends on the domain file:\n%s", report.Orientation)
 	}
 }

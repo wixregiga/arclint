@@ -76,7 +76,7 @@ func newAgentsSkillCommand(
 ) Command {
 	return Command{
 		Name:  "skill",
-		Short: "write domain-librarian skill artifacts (SKILL.md, VOCAB.yaml) and the domain schema for human YAML editors",
+		Short: "write domain-librarian skill artifacts (SKILL.md, VOCAB.yaml, references/examples.md) and the domain schema for human YAML editors",
 		Flags: []Flag{
 			{
 				Name:   "dir",
@@ -86,7 +86,7 @@ func newAgentsSkillCommand(
 		},
 		Run: func(ctx Context) error {
 			dirs := application.SkillDirectories(ctx.Strings("dir"))
-			writes := make([]ArtifactWrite, 0, 2*len(dirs)+1)
+			writes := make([]ArtifactWrite, 0, 3*len(dirs)+1)
 
 			for _, dir := range dirs {
 				changed, path, err := protocol.Execute(dir)
@@ -96,6 +96,12 @@ func newAgentsSkillCommand(
 				writes = append(writes, ArtifactWrite{Changed: changed, Path: path})
 
 				changed, path, err = vocabulary.Execute(dir)
+				if err != nil {
+					return ConfigError(err)
+				}
+				writes = append(writes, ArtifactWrite{Changed: changed, Path: path})
+
+				changed, path, err = protocol.ExecuteExamples(dir)
 				if err != nil {
 					return ConfigError(err)
 				}

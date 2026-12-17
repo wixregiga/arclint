@@ -164,7 +164,58 @@ func VocabularyYAML() string {
 		b.WriteString(rule)
 		b.WriteString("\n")
 	}
+	b.WriteString("\n")
+	writeWorkbenchYAML(&b, model)
 	return b.String()
+}
+
+func writeWorkbenchYAML(b *strings.Builder, model MetaModel) {
+	b.WriteString("classification_workbench:\n")
+	srcs := EvidenceSources()
+	srcStrs := make([]string, len(srcs))
+	for i, s := range srcs {
+		srcStrs[i] = string(s)
+	}
+	b.WriteString("  evidence_sources: [")
+	b.WriteString(strings.Join(srcStrs, ", "))
+	b.WriteString("]\n")
+	b.WriteString("  audiences: [")
+	b.WriteString(strings.Join(Audiences(), ", "))
+	b.WriteString("]\n")
+	b.WriteString("  intents: [")
+	b.WriteString(strings.Join(ClassificationIntents(), ", "))
+	b.WriteString("]\n")
+	b.WriteString("  participants: [")
+	b.WriteString(strings.Join(model.Participants, ", "))
+	b.WriteString("]\n")
+	b.WriteString("  spaces: [")
+	b.WriteString(strings.Join(model.Spaces, ", "))
+	b.WriteString("]\n")
+	b.WriteString("  claim_chooser: [")
+	b.WriteString(strings.Join(model.ClaimChooser, ", "))
+	b.WriteString("]\n")
+	b.WriteString("  canonical_concepts:\n")
+	for _, c := range model.CanonicalConcepts {
+		b.WriteString("    - {key: ")
+		b.WriteString(c.Key)
+		b.WriteString(", recording_kind: ")
+		b.WriteString(c.RecordingKind)
+		b.WriteString(", summary: ")
+		b.WriteString(yamlDoubleQuoted(c.Summary))
+		b.WriteString("}\n")
+	}
+	b.WriteString("  canonical_predicates:\n")
+	for _, p := range model.Predicates {
+		b.WriteString("    - {key: ")
+		b.WriteString(p.Key)
+		b.WriteString(", participant: ")
+		b.WriteString(p.Participant)
+		b.WriteString(", space: ")
+		b.WriteString(p.Space)
+		b.WriteString(", prompt: ")
+		b.WriteString(yamlDoubleQuoted(p.Prompt))
+		b.WriteString("}\n")
+	}
 }
 
 // declinedBasis spells a declined rule's basis for a reader who has

@@ -1,88 +1,100 @@
 package vocab
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// Where agent harnesses load the domain-librarian skill, relative to
-// the project root: Codex scans .agents/skills and Claude Code scans
-// .claude/skills. arclint agents skill writes the same files into each.
 const (
+	// AgentsSkillDirectory is the default project-relative Codex/Antigravity skill directory.
 	AgentsSkillDirectory = ".agents/skills/" + SkillName
+	// ClaudeSkillDirectory is the default project-relative Claude Code skill directory.
 	ClaudeSkillDirectory = ".claude/skills/" + SkillName
 )
 
-// SkillDirectories returns every directory the skill is written into
-// by default, in write order.
+// SkillDirectories returns every directory the skill is written into by default, in write order.
 func SkillDirectories() []string {
 	return []string{AgentsSkillDirectory, ClaudeSkillDirectory}
 }
 
-// Domain-librarian skill artifact names.
 const (
-	// SkillProtocolFile is the skill entrypoint filename (SKILL.md).
+	// SkillProtocolFile is the skill entrypoint filename.
 	SkillProtocolFile = "SKILL.md"
 	// SkillVocabularyFile is the VOCAB.yaml filename.
 	SkillVocabularyFile = "VOCAB.yaml"
+	// SkillExamplesFile is the executable reference examples path relative to the skill directory.
+	SkillExamplesFile = "references/examples.md"
 )
 
-// Where the published schemas live. SchemaDirectory is the
-// project-relative directory arclint writes every generated JSON
-// Schema into; SchemaFileName is the Ubiquitous Language schema under
-// it, and SchemaPath is the two joined, the path a library file's
-// modeline names when the schema is nearby.
 const (
+	// SchemaDirectory is the project-relative directory where ArcLint writes generated JSON Schemas.
 	SchemaDirectory = ".arclint/schemas"
-	SchemaFileName  = "domain.arclint.schema.json"
-	SchemaPath      = SchemaDirectory + "/" + SchemaFileName
+	// SchemaFileName is the Ubiquitous Language schema filename.
+	SchemaFileName = "domain.arclint.schema.json"
+	// SchemaPath is the relative path to the generated domain schema.
+	SchemaPath = SchemaDirectory + "/" + SchemaFileName
 )
 
-// Skill frontmatter (SKILL.md).
 const (
-	SkillName        = "domain-librarian"
-	SkillDescription = "Distill domain concepts from user input or analysis into a bounded-context-organized ubiquitous-language library file. Use when categorizing domain terms (aggregate, entity, value_object, invariant, assertion, specification, event, domain_service), recording or maintaining a project's ubiquitous language, or resolving term conflicts across bounded contexts."
+	// SkillName is the unified generated ArcLint domain skill identifier.
+	SkillName = "domain-librarian"
+	// SkillDescription is the skill frontmatter description for agent discovery.
+	SkillDescription = "Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint meta CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language."
 )
 
-// Skill protocol body constants (SKILL.md), char-exact to the litmus file.
 const (
+	// SkillTitle is the top-level heading of SKILL.md.
 	SkillTitle = "Domain Librarian"
 
-	SkillIntro = "You maintain the project's shared domain language and classify concepts only where the evidence justifies a tactical model. Keep meanings faithful to the user's decisions, responsibilities clear, and the library consistent within bounded contexts. Ask only for a decision that the available evidence does not resolve."
+	// SkillIntro introduces the unified black-box domain workbench workflow.
+	SkillIntro = "Maintain the project's Ubiquitous Language and implement domain changes through ArcLint's deterministic domain workbench. Treat the classification engine as a black box: never guess tactical DDD kinds from prose, never read solver internals, and never hand-edit `domain.arclint.yaml` or `domain.arclint.cml`."
 
-	SkillReference = "Read `VOCAB.yaml` (same directory) once per session for the vocabulary and its sources, distillation rule ids with examples, the rules arclint declines to enforce with their reasons, clarification question banks, the bibliography the sources cite, and the library file shape. This file carries the behavioral protocol; VOCAB.yaml carries the data."
+	// SkillReference tells the agent when to load each supporting skill reference file.
+	SkillReference = "- Load `VOCAB.yaml` (same directory) when checking canonical definitions, bibliography tiers, `declined_rules`, `distillation_rules`, `classification_workbench` predicates, or word limits.\n- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint meta` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits."
 
-	SkillEconomy = "Classify from the fewest facts that decide the litmus test; reading more \"for confidence\" is a failure. Prefer zero tool calls beyond: read VOCAB.yaml, read the library file, one write. Never ask what the input already answers."
+	// SkillEconomy summarizes tool economy and black-box discipline.
+	SkillEconomy = "Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint meta` / `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: [\"agents\", \"mcp\"]`). Never ask what the input already answers."
 )
 
-// SkillProtocolRules returns the ordered SKILL.md protocol rules,
-// unnumbered and char-exact to the litmus file. SkillMarkdown numbers
-// them by position, so inserting a rule renumbers the ones after it.
+func evidenceSourcesInline() string {
+	srcs := EvidenceSources()
+	parts := make([]string, len(srcs))
+	for i, s := range srcs {
+		parts[i] = "`" + string(s) + "`"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func claimChooserInline() string {
+	claims := DDD().ClaimChooser
+	parts := make([]string, len(claims))
+	for i, c := range claims {
+		parts[i] = "`" + c + "`"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// SkillProtocolRules returns the ordered SKILL.md protocol rules derived from the meta-model.
 func SkillProtocolRules() []string {
 	return []string{
-		"**Evidence.** Use the source text and explicit user decisions, quoting the fragment that supports each meaning or classification and citing the deciding rule id. Recordings, assistant definitions, issue checklists and passing tests are claims to examine; they do not independently establish user approval. Missing classification evidence means do not assign a kind; it does not make an understood word meaningless. When a meaning rests on the literature, cite a work of VOCAB.yaml's bibliography by key with its tier and whether its page was read; a tier 3 work only illustrates, and a label naming arclint's convention marks words no cited source states.",
-		"**Litmus first.** Before assigning a tactical kind, establish that the project needs to model the concept that way. Run the value-test on the concept itself: must two of these with equal values be told apart? A system, its instructions, packaging, host configuration and running instance are different candidates; evidence about one cannot classify another. When a meaning is established but no tactical kind is justified, explain it in its context definition; do not force a value object, entity or aggregate, or invent code to hold it.",
-		"**Inherited labels.** Re-test inherited classifications against their cited evidence. Distinguish PASS, FAIL and NOT ESTABLISHED; absence of evidence is not a positive identity test. Respect explicit user decisions wherever they occurred. A configuration record or a snapshot does not alone establish identity of the concept it describes.",
-		"**Carried values.** An attribute the input says is carried, kept, or supplied by another term is that term's value; its identity question is already answered; asking it is a failure. Measurements, units, and amounts may support a value_object classification; record an invariant only when its own evidence passes the invariant gate.",
-		"**Code is not domain evidence.** Classification evidence comes from the input and the recorded language only. What the current implementation permits or forbids can flag a conflict; it can never close a candidate model.",
-		"**Structure follows classification.** Files, repositories, and API slices a toolchain would require are consequences of a classification and count for nothing toward one. VOCAB's rules read one way only: they constrain designs and reject wrong boundaries; reading one backwards as classification evidence is a protocol violation. Needing to store or list something is design, not domain.",
-		"**Boundaries.** A notification recipient does not by itself establish a bounded_context; identify a distinct model and responsibility before recording a context and relation. Decisions ABOUT other terms (exclude, suppress, disable, override, snapshot) may belong to a governance context when their language and ownership justify that boundary. Collapse synonyms to one canonical term with aliases. Record a term under `aggregates` only with quoted consistency evidence: an invariant spanning a cluster that must change in one transaction; every other entity is a member of the aggregate that owns it, and an entity that belongs to no aggregate is a question, not an entry.",
-		"**Ask or record, never guess.** Resolve questions from explicit user decisions and available evidence first; never ask what they already answer. For a material decision that remains open, ask one question chosen by what it decides, or record it under the context's `questions` when it cannot be answered this session. A known meaning without a justified tactical kind belongs in the context definition, not in a manufactured question or object. The number of open questions is not a quality target. Tool access does not authorize deciding for the user.",
-		"**Precedence.** Expose conflicts with recorded meanings before implementing a correction. An explicit user correction already supplies authority to replace the rejected meaning; cite it and record the justified decision before code changes. Otherwise obtain or record the unresolved decision. Do not preserve an unsupported classification merely because it is already recorded, or route around a conflict by renaming the candidate.",
-		"**Invariant gate.** A recorded invariant must forbid something a naive implementation could do, and it is one violation, one complete sentence in the domain's own voice, with the owning term as its subject. First establish domain consistency and a capable owner; must/never wording alone is insufficient. Contributor duties, host guarantees and delivery validation do not automatically pass this gate. A justified domain rule holding at all observable times goes under its owner's `invariants`, keyed; a justified guarantee of one named domain operation goes under its owner's `assertions` (the aggregate's, or the domain service's) with `on` naming the operation and the statement in the expert's words; a predicate experts pass around as a thing goes under `specifications`, never as a flag on a value object. Value integrity is an invariant under a value object (constructor only); a cluster invariant is under an aggregate and its key names the root method that enforces it. Never record a programming-only guard. Would you say this to an expert who never saw the language? An \"and\" joining independently violable clauses is several entries; the narrative that connects them belongs in the owning term's definition. Restating a definition is not an invariant, and \"the system shall\" is not the domain speaking.",
-		"**Declined rules.** Before proposing or recording a rule, about the model or about how arclint checks it, look it up in VOCAB's `declined_rules`. When the proposal states what an entry declines, do not record or suggest it: decline it and cite the entry's id, its reason and its basis with its label: the tier and page of each cited work, or the owner decision's issue link. New literature of tier 1 or 2 (VOCAB's `source_tiers`) or a new owner decision in an issue reopens an entry; a request alone does not, so tell the requester which of the two would.",
-		"**Behavior.** Every operation the source names gets one home, and the librarian says which: a command of one root when it changes that aggregate's state and returns no domain information; a query when it answers a question and changes nothing; a `domain_service` when it makes a business decision that no one aggregate can make alone, because it spans aggregates or needs knowledge no aggregate holds; an `application_service` when its steps are loading, invoking, committing, publishing, notifying, or translating. Try the thing first: a behavior that fits one aggregate goes there, and only what no entity or value naturally owns becomes a service. A domain service is recorded under `services` with its contract: one assertion per guarantee under `assertions`, keyed, with `on` naming the operation. Commands, queries, and application services are not recorded; a business rule found inside an application service is placed under its owner and reported as a finding. The bare word service is never an answer: write `domain_service` or `application_service`. When the text cannot decide, ask \"Is <X> a result the business names, or a step the software takes to deliver one?\", or record it under `questions`.",
-		"**Completeness sweep.** Re-scan the source text and account for each obligation: what contributors must do to implement it, what the host and installer provide, and what a justified domain rule requires. State where each is implemented and how it is verified. Assign an invariant or assertion only after the invariant gate and owner evidence hold; contributor workflow and delivery validation do not automatically become domain invariants. Report missing enforcement and missing evidence separately.",
-		"**Output.** ALWAYS record every justified entry through `arclint domain define` and remove rejected entries through `arclint domain remove`; a summary of them is a failure. These commands validate each write on the spot and ArcLint writes the recording's format. Never hand-write the domain file. Preserve unrelated entries; edits surgical. Record business_rule inputs as invariants or assertions under an owner, as a specification when experts pass the predicate around as a thing, or as no entry when they are a programming guard or a promise about delivery; cite the rule id that decided each placement.",
-		"**Description style.** Definitions read like a document their humans own: plain sentences, no em dashes. A definition may explain established vocabulary without inventing tactical entries for every noun. Record a tactical entry only when its classification is justified. A term that lines up with a code object uses the code's exact spelling (TermCase, RuleID), never a prose-spaced variant. " + skillWordLimits(),
+		"**Orient and discover first.** Run `arclint context . --format json` (and `arclint context <paths>` before opening or editing target files) to see owning zones, contracts, and the recording path. Call `domain_discover` with candidate `terms` and tentative canonical `claims` (" + claimChooserInline() + "; `relation` resolves to `context_relation`) to inspect live `revision`, existing `matches`, `open_questions`, cross-context `homonyms`, and scoped `predicates` (`participant` and `space`).",
+		"**Evidence before claim, separated by provenance.** `claim` is a hypothesis to test; `evidence[].yes` and `evidence[].no` carry bare predicate names backed by exact quotes. Allowed `source_kind` values: " + evidenceSourcesInline() + ". Use `owner_answer` or `customer_quote` only for `problem_space` facts stated directly by the owner or stakeholder, `developer_decision` only for `solution_space` design choices, and `code`, `test`, or `recording` for existing repository artifacts. Never submit `assumption`, never fabricate quotes, and never relabel provenance to bypass `EVIDENCE_SOURCE_MISMATCH`. Omit `evidence` on `claim: \"question\"` items. Use `links` (`governs_boundary`, `exclusivity_for`, `root_candidate_of`, `homonym_splits`) inside blocks whose `source_kind` matches the transferred predicate's authority.",
+		"**Short-circuit non-domain work.** For pure UI or infrastructure changes with no business-rule change, call `domain_evaluate` with `intent: \"presentation\"` or `intent: \"technical\"` (allowed intents: `" + strings.Join(ClassificationIntents(), "`, `") + "`) to obtain `status: \"no_domain_change\"` and `required_changes: []` without running classification solves.",
+		"**Plain-English owner interviews with zero jargon.** Call `domain_evaluate` with `expected_revision` and `audience: \"owner\"` (allowed audiences: `" + strings.Join(Audiences(), "`, `") + "`). Paraphrase unresolved `domain_expert` / `problem_space` prompts into concise numbered plain-English business questions. Keep every owner-visible message (interviews, approval summaries, and completion reports) completely free of DDD and engineering jargon (no aggregate, entity, value object, invariant, assertion, domain event, domain service, repository, bounded context, single root, atomic transaction, or lock/mutex terms) and never ask the owner for `developer` / `solution_space` decisions (external vendors, file layout, or internal method names). Surface every `conflict` with verbatim stakeholder quotes and every `classification_disagreement` or cross-context homonym explicitly before deciding.",
+		"**Litmus discipline and recovery.** Re-test inherited labels against evidence, keep carried values as attributes rather than separate objects unless independently justified, never treat existing code alone as business approval, and never read structural rules backwards as classification evidence. Recover honestly from workbench statuses: `stale_revision` reloads `domain_discover`; `review_changed` re-runs `domain_evaluate`; `needs_details` fills missing recording fields (`definition`, `statement`, `identity`, `owner`, `on`); `deferred` supplies genuine `developer_decision` or `code` evidence for remaining solution-space predicates without asking the owner; undecided business questions become `claim: \"question\"` (lowercase kebab-case `name` + `text`).",
+		"**Declined rules and sourced literature.** Before proposing a rule about the model or checks, check `declined_rules` in `VOCAB.yaml`. If declined, refuse it and cite the entry id, reason, and basis (work tier + page, or owner issue link). When a meaning rests on literature, cite a `VOCAB.yaml` bibliography key with its tier and read/unverified standing; tier 3 works only illustrate, and convention labels quote words no cited source states.",
+		"**Invariant gate and behavior ownership.** Record every distinct business rule explicitly as an `invariant` (holding in every valid observable state) or `assertion` (operation guarantee with `on`), or as a `specification` when experts pass the predicate around as a thing; never fold distinct rules silently into a definition. Keep commands, queries, application services, and unresolved business rules unrecorded. Record a `domain_service` only when no entity or value object naturally owns the business decision.",
+		"**Atomic commit, removal, and description style.** After plain-English owner approval of business meanings and rules, call `domain_define` with the exact unmodified `define_request` (`expected_revision`, `digest`, `items`) from `domain_evaluate`, and use `domain_remove` with `expected_revision` (or `arclint domain remove`) to delete obsolete entries or relations. Keep definitions and statements as plain human sentences free of adapter/vendor names and em dashes, using exact code spellings (`TermCase`, `RuleID`). " + skillWordLimits(),
+		"**Test-first implementation and honest verification.** Write failing tests covering every new invariant, assertion, entity identity, value object, and refusal edge case before production code, and attach `verified_by` (`path/to/file_test.go:TestName`) via a clean workbench pass. Enforce aggregate invariants from the aggregate root on every constructor and mutator, keep domain logic isolated from infrastructure and UI, run `arclint check .` (`0 active finding(s)`) and the full test suite, and separate plain-English owner reports from technical diagnostics.",
 	}
 }
 
-// skillWordLimits tells the librarian the published WordLimits and what
-// to do with text that would exceed one.
 func skillWordLimits() string {
 	definition, _ := WordLimitOf(TextDefinition)
 	context, _ := WordLimitOf(TextContextDefinition)
 	statement, _ := WordLimitOf(TextStatement)
 	description, _ := WordLimitOf(TextProjectDescription)
-	return fmt.Sprintf("A definition says what the word means in at most %d words (%d for a bounded context, %d for the project description), and a statement states one rule in at most %d; `arclint domain define` refuses longer text and `arclint check` reports it. Keep the meaning, record each rule the text states as its own invariant or assertion, and put promises that are not domain rules in tests.",
+	return fmt.Sprintf("A definition holds at most %d words (%d for a bounded context, %d for the project description), and a statement holds at most %d; `arclint domain define` and `domain_define` refuse longer text and `arclint check` reports it.",
 		definition.Words(), context.Words(), description.Words(), statement.Words())
 }
 
@@ -94,10 +106,10 @@ type LibraryFile struct {
 	Rules        []string
 }
 
-// LibraryFileSpec describes the recorded model, independent of its format.
+// LibraryFileSpec describes the recorded model independent of YAML or CML syntax.
 func LibraryFileSpec() LibraryFile {
 	return LibraryFile{
-		Purpose:      "The project's shared domain language. Learn its recording from arclint context and arclint domain; record through arclint domain define and arclint domain remove, which validate each write and let ArcLint write the format.",
+		Purpose:      "The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint meta evaluate; commit with domain_define / domain_remove or arclint meta define / arclint domain commands so ArcLint validates and writes the format.",
 		ShapeComment: "model fields, not file syntax; optional fields marked ?",
 		Shape: `    project: name and description?
     contexts: named responsibilities, each with a definition
@@ -114,13 +126,13 @@ func LibraryFileSpec() LibraryFile {
       kind: one published context_relation_kinds key
 `,
 		Rules: []string{
-			"Record every entry through arclint domain define and remove entries through arclint domain remove; never hand-write the domain file.",
+			"Record changes through domain_define (or arclint meta define / arclint domain define) and remove obsolete entries through domain_remove (or arclint domain remove); never hand-write the domain file.",
 			"Every term carries a definition; no definition, no entry.",
 			"A term lives in exactly one context; same word elsewhere is a second term.",
 			"Aliases point at the canonical term; never duplicate definitions.",
 			"Every entity lives under the aggregate that owns it; an aggregate names its identity; an invariant lives under the one aggregate or value object that enforces it.",
 			"Unresolved classifications are never written; an open question is written under `questions`, keyed, and nothing is enforced from it.",
-			"Definitions read as plain human sentences, without em dashes; humans own the document.",
+			"Definitions read as plain human sentences, without em dashes or adapter/vendor names.",
 			"Established vocabulary may be explained in context definitions without tactical entries; tactical classifications require their own evidence.",
 			"A term matching a code object uses the code's exact spelling (TermCase, RuleID), never a prose-spaced variant.",
 		},
@@ -128,26 +140,25 @@ func LibraryFileSpec() LibraryFile {
 }
 
 // VOCABHeaderComment is line 1 of VOCAB.yaml.
-const VOCABHeaderComment = "# domain-librarian core reference: DDD vocabulary and its sources, distillation rules, declined rules, clarification protocol, bibliography."
+const VOCABHeaderComment = "# domain-librarian core reference: canonical DDD vocabulary, workbench predicates, distillation rules, declined rules, clarification protocol, and bibliography."
 
-// Schema document scaffolding (domain.arclint.schema.json). Every
-// property description comes from the meta-model's recordings; these
-// are the fixed prose of the document itself.
 const (
-	SchemaID    = "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/" + SchemaFileName
+	// SchemaID is the published JSON Schema $id for domain.arclint.schema.json.
+	SchemaID = "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/" + SchemaFileName
+	// SchemaDraft is the JSON Schema meta-schema URI.
 	SchemaDraft = "https://json-schema.org/draft/2020-12/schema"
-	SchemaTitle = "domain-librarian ubiquitous-language library"
-
-	SchemaDescription = "The project's recorded Ubiquitous Language, organized by bounded context. The domain-librarian has sole write custody; humans review and edit under the same rules. Every term carries a definition, and a term lives in exactly one context. Every entity lives under its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications are written as questions, never guessed."
-
+	// SchemaTitle is the published title of domain.arclint.schema.json.
+	SchemaTitle = "ArcLint ubiquitous-language domain recording"
+	// SchemaDescription describes domain.arclint.schema.json.
+	SchemaDescription = "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint meta/domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions."
+	// SchemaVersionDescription describes the version property in domain.arclint.schema.json.
 	SchemaVersionDescription = "Document version. This library accepts version 1 only."
 )
 
-// SkillAgentWorkflow connects classification to the workflow order the
-// workflow hooks advise on.
+// SkillAgentWorkflow connects classification to the workflow order that workflow hooks advise on.
 const SkillAgentWorkflow = `When the user requests workflow hooks, run arclint agents hooks install and check arclint agents hooks status. Installation writes one hook command, which runs the installing arclint by its path with agents hooks event, into each host's user configuration, so the hooks run in every project and worktree; --project writes the project's personal files instead. Claude Code runs the hooks in sessions that start after installation; Codex runs them after the user trusts them in /hooks. Status reports the last hook event that reached the project, which is the evidence that a host ran them. A request to review a domain does not itself request installation.
 
-Work in the order the Workflow section of AGENTS.md states, which the hooks repeat at session start: arclint context for the paths, a short statement of the change, a new or changed meaning recorded before code, one complete implementation path, then verification with arclint check . and the project's tests. The hooks advise once when observed work skips a step. They never block a tool call, and repeating an action does not repeat the advice.
+Work in the order the Workflow section of AGENTS.md states, which the hooks repeat at session start: arclint context for the paths, a short statement of the change, a new or changed meaning evaluated and recorded before code, one complete implementation path, then verification with arclint check . and the project's tests. The hooks advise once when observed work skips a step. They never block a tool call, and repeating an action does not repeat the advice.
 
 Keep contributor duties and host guarantees distinct. Apply application-service-holds-no-rule: if removing orchestration also removes a product decision, place that decision under its domain owner. Decisions delivered to a host must not live unowned in host adapters. A justified domain service records its operation guarantees as assertions, with real enforcement. WorkflowGuide.Advise is ArcLint's example: the host adapter reports activities, and the domain service decides which Guidance they call for. Not every obligation is an invariant, but that is not permission to leave domain behavior only in prose.
 

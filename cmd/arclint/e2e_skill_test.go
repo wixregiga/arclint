@@ -15,6 +15,7 @@ import (
 var skillArtifactNames = []string{
 	"SKILL.md",
 	"VOCAB.yaml",
+	"references/examples.md",
 }
 
 const (

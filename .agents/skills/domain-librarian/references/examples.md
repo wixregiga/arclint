@@ -1,6 +1,6 @@
-# Domain Clingo Executable Reference Examples
+# Domain Librarian Executable Reference Examples
 
-Use these shapes directly with the connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`) or the equivalent `arclint meta` CLI commands.
+Use these shapes directly with the connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) or the equivalent `arclint meta` / `arclint domain` CLI commands.
 
 ## 1. Discover Existing Model and Scoped Predicates
 
@@ -23,7 +23,7 @@ arclint meta discover --terms Loan,CallNumber --claims entity,invariant --contex
 
 ## 2. Evaluate Sourced Claims and Preview Impact
 
-Prerequisite: the target bounded context (`lending`) already exists in `domain.arclint.yaml` (or is included as a `bounded_context` item in the same batch), and `expected_revision` comes from `domain_discover`.
+Prerequisite: the target bounded context (`lending`) already exists in the domain recording (or is included as a `bounded_context` item in the same batch), and `expected_revision` comes from `domain_discover`.
 
 MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --format json`):
 
@@ -204,7 +204,26 @@ When business evidence proves immediate exclusivity but developer boundary/root 
 }
 ```
 
-## 4. Pure Presentation or Technical Short-Circuit
+## 4. Revision-Guarded Removal
+
+MCP `domain_remove`:
+
+```json
+{
+  "expected_revision": "sha256:<revision-from-discover>",
+  "concept": "question",
+  "context": "lending",
+  "name": "grace-period-days"
+}
+```
+
+CLI equivalent:
+
+```sh
+arclint domain remove question grace-period-days --context lending
+```
+
+## 5. Pure Presentation or Technical Short-Circuit
 
 ```json
 {
