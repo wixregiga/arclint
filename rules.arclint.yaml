@@ -260,6 +260,10 @@ rules:
         - "sqlx"
         - "modelcontextprotocol"
         - "gosdk"
+        - "clingo"
+        - "libclingo"
+        - "purego"
+        - "ebitengine"
 
   vocabulary/no-adapter-names-in-domain-recording:
     rationale: "The recorded ubiquitous language stays in business language free of adapter or vendor names."
@@ -284,6 +288,10 @@ rules:
         - "sqlx"
         - "modelcontextprotocol"
         - "gosdk"
+        - "clingo"
+        - "libclingo"
+        - "purego"
+        - "ebitengine"
 
   # ---- application ---------------------------------------------------
 
@@ -366,6 +374,13 @@ rules:
     uses: adapter-folder-isolation
     with:
       root: "internal/infrastructure/agents/"
+
+  infrastructure/sibling-metamodel-adapters-independent:
+    rationale: "Sibling metamodel solver adapters under metamodel/ stay decoupled."
+    on: infrastructure
+    uses: adapter-folder-isolation
+    with:
+      root: "internal/infrastructure/metamodel/"
 
   infrastructure/no-panic:
     rationale: "Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation."

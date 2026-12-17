@@ -41,7 +41,9 @@ IMPORTANT: work in this order on every change.
 - `arclint domain show <name>`: when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)
 - `arclint domain define`: record a meaning through validated commands; ArcLint writes the recording's format
 - `arclint domain remove`: remove an entry through validated commands
-- `arclint meta <schema|classify|intake|define>`: classify domain candidates against the canonical DDD meta-model and record only Supported entries
+- `arclint meta <schema|discover|evaluate|classify|intake|define>`: discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries
+- `arclint meta discover --terms <csv> --claims <csv>`: inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision
+- `arclint meta evaluate [file|-]`: evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request
 - `arclint map serve`: show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)
 - `arclint rules [selector]`: every configured rule with its constraint and rationale; one match prints the complete rule
 - `arclint check .`: evaluate every rule; the findings are your to-do list; exit 1 on error-severity findings
@@ -49,6 +51,7 @@ IMPORTANT: work in this order on every change.
 - `arclint sdk init`: regenerate the extension SDK artifacts under `.arclint/extensions`
 - `arclint agents hooks install`: write the workflow hooks into Claude Code, Codex and Antigravity user configuration, for every project and worktree (`--project` for this project only); they advise when work skips context, domain recording or the check, and never block
 - `arclint agents hooks status`: show which configuration files list the workflow hooks and when a hook event last reached this project; Codex runs them after you trust them in /hooks
+- `arclint agents mcp [path]`: serve the deterministic DDD domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) over stdio MCP
 - `arclint agents md --write`: refresh this block after changing rules.arclint.yaml or the vocabulary
 - `arclint agents skill`: write the domain-librarian skill to `.agents/skills/domain-librarian/` for Codex and `.claude/skills/domain-librarian/` for Claude Code when your harness lacks it
 - `arclint baseline`: manage the committed baseline of adopted findings

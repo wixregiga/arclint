@@ -523,7 +523,7 @@ func TestAgentsMCPStdioWorkbench(t *testing.T) {
 	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
 	listMsg := recv()
 	listRaw, _ := json.Marshal(listMsg["result"])
-	if !strings.Contains(string(listRaw), `"domain_discover"`) || !strings.Contains(string(listRaw), `"domain_evaluate"`) || !strings.Contains(string(listRaw), `"domain_define"`) {
+	if !strings.Contains(string(listRaw), `"domain_discover"`) || !strings.Contains(string(listRaw), `"domain_evaluate"`) || !strings.Contains(string(listRaw), `"domain_define"`) || !strings.Contains(string(listRaw), `"domain_remove"`) {
 		t.Fatalf("unexpected tools/list: %s", string(listRaw))
 	}
 
@@ -600,8 +600,54 @@ func TestAgentsMCPStdioWorkbench(t *testing.T) {
 		"params": map[string]any{"name": "domain_define", "arguments": evalRes.DefineRequest},
 	})
 	defText := extractMCPToolText(t, recv())
-	if !strings.Contains(defText, `"applied":true`) {
-		t.Fatalf("expected MCP domain_define applied=true: %s", defText)
+	var defRes struct {
+		Applied  bool   `json:"applied"`
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(defText), &defRes); err != nil || !defRes.Applied || defRes.Revision == "" {
+		t.Fatalf("expected MCP domain_define applied=true with revision: %s", defText)
+	}
+
+	afterDefineDisk, _ := os.ReadFile(domainPath)
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+		"params": map[string]any{
+			"name": "domain_remove",
+			"arguments": map[string]any{
+				"expected_revision": disc.Revision,
+				"concept":           "value_object",
+				"context":           "lending",
+				"name":              "CallNumber",
+			},
+		},
+	})
+	staleRemMsg := recv()
+	staleRemRes := staleRemMsg["result"].(map[string]any)
+	staleRemText := extractMCPToolText(t, staleRemMsg)
+	if isErr, _ := staleRemRes["isError"].(bool); !isErr || !strings.Contains(staleRemText, "stale_revision") {
+		t.Fatalf("expected stale_revision error from MCP domain_remove, got res=%v text=%s", staleRemRes, staleRemText)
+	}
+	if curDisk, _ := os.ReadFile(domainPath); !bytes.Equal(afterDefineDisk, curDisk) {
+		t.Fatalf("stale MCP domain_remove mutated disk")
+	}
+
+	send(map[string]any{
+		"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+		"params": map[string]any{
+			"name": "domain_remove",
+			"arguments": map[string]any{
+				"expected_revision": defRes.Revision,
+				"concept":           "value_object",
+				"context":           "lending",
+				"name":              "CallNumber",
+			},
+		},
+	})
+	remMsg := recv()
+	remRes := remMsg["result"].(map[string]any)
+	remText := extractMCPToolText(t, remMsg)
+	if isErr, _ := remRes["isError"].(bool); isErr || !strings.Contains(remText, `"removed":true`) || !strings.Contains(remText, `"value_object:lending/CallNumber"`) {
+		t.Fatalf("expected MCP domain_remove removed=true for CallNumber, got res=%v text=%s", remRes, remText)
 	}
 
 	_ = stdin.Close()
@@ -776,6 +822,95 @@ func extractMCPToolText(t *testing.T, msg map[string]any) string {
 	}
 	text, _ := first["text"].(string)
 	return text
+}
+
+func extractJSONBlock(t *testing.T, md, heading string) string {
+	t.Helper()
+	idx := strings.Index(md, heading)
+	if idx < 0 {
+		t.Fatalf("heading %q not found:\n%s", heading, md)
+	}
+	rest := md[idx:]
+	start := strings.Index(rest, "```json\n")
+	if start < 0 {
+		t.Fatalf("json fence not found after %q", heading)
+	}
+	body := rest[start+len("```json\n"):]
+	end := strings.Index(body, "\n```")
+	if end < 0 {
+		t.Fatalf("closing fence not found after %q", heading)
+	}
+	return body[:end+1]
+}
+
+func TestDomainClingoReferenceExamplesExecuteCleanly(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "domain-clingo", "references", "examples.md"))
+	if err != nil {
+		t.Fatalf("read examples.md: %v", err)
+	}
+	md := string(raw)
+	if strings.ContainsRune(md, '\u2014') {
+		t.Fatalf("examples.md contains an em dash")
+	}
+
+	dir := t.TempDir()
+	runMetaBin(t, dir, "", 0, "init")
+	runMetaBin(t, dir, "", 0, "domain", "define", "bounded_context", "lending", "--definition", "Member loans and overdue fines.")
+
+	discRaw := runMetaBin(t, dir, "", 0, "meta", "discover", "--terms", "Loan,CallNumber", "--claims", "entity,invariant", "--context", "lending", "--level", "3", "--format", "json")
+	var disc struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(discRaw), &disc); err != nil || disc.Revision == "" {
+		t.Fatalf("discover failed: %v %s", err, discRaw)
+	}
+
+	evalJSON := strings.ReplaceAll(extractJSONBlock(t, md, "## 2. Evaluate Sourced Claims and Preview Impact"), "sha256:<revision-from-discover>", disc.Revision)
+	evalRaw := runMetaBin(t, dir, evalJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	var evalOut struct {
+		Status        string          `json:"status"`
+		Questions     []any           `json:"questions"`
+		DefineRequest json.RawMessage `json:"define_request"`
+	}
+	if err := json.Unmarshal([]byte(evalRaw), &evalOut); err != nil || evalOut.Status != "ready_to_define" || len(evalOut.Questions) != 0 || len(evalOut.DefineRequest) == 0 {
+		t.Fatalf("expected ready_to_define with zero questions from examples.md section 2: err=%v out=%s", err, evalRaw)
+	}
+
+	defRaw := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "meta", "define", "--apply", "--format", "json", "-")
+	if !strings.Contains(defRaw, `"applied": true`) {
+		t.Fatalf("expected applied=true from examples.md section 2 define_request: %s", defRaw)
+	}
+
+	deferJSON := strings.ReplaceAll(extractJSONBlock(t, md, "## 3. Deferred Technical Boundary and Transfer Links"), "sha256:<revision-from-discover>", disc.Revision)
+	deferDir := t.TempDir()
+	runMetaBin(t, deferDir, "", 0, "init")
+	runMetaBin(t, deferDir, "", 0, "domain", "define", "bounded_context", "lending", "--definition", "Member loans and overdue fines.")
+	deferDiscRaw := runMetaBin(t, deferDir, "", 0, "meta", "discover", "--context", "lending", "--format", "json")
+	var deferDisc struct {
+		Revision string `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(deferDiscRaw), &deferDisc); err != nil || deferDisc.Revision == "" {
+		t.Fatalf("defer discover failed: %v %s", err, deferDiscRaw)
+	}
+	deferJSON = strings.ReplaceAll(deferJSON, disc.Revision, deferDisc.Revision)
+	deferRaw := runMetaBin(t, deferDir, deferJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	var deferOut struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(deferRaw), &deferOut); err != nil || deferOut.Status != "deferred" {
+		t.Fatalf("expected deferred from examples.md section 3: err=%v out=%s", err, deferRaw)
+	}
+
+	presJSON := extractJSONBlock(t, md, "## 4. Pure Presentation or Technical Short-Circuit")
+	presRaw := runMetaBin(t, dir, presJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	var presOut struct {
+		Status          string   `json:"status"`
+		RequiredChanges []string `json:"required_changes"`
+	}
+	if err := json.Unmarshal([]byte(presRaw), &presOut); err != nil || presOut.Status != "no_domain_change" || len(presOut.RequiredChanges) != 0 {
+		t.Fatalf("expected no_domain_change with empty required_changes from examples.md section 4: err=%v out=%s", err, presRaw)
+	}
 }
 
 func extractYAMLBlock(t *testing.T, md, heading string) string {

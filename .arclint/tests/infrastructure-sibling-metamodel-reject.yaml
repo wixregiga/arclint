@@ -1,0 +1,16 @@
+rule: infrastructure/sibling-metamodel-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/metamodel/clingo/solver.go: |
+    package clingo
+    type Solver struct{}
+  internal/infrastructure/metamodel/other/solver.go: |
+    package other
+    import "fixture/internal/infrastructure/metamodel/clingo"
+    func Leak(_ clingo.Solver) {}
+expect:
+  - path: internal/infrastructure/metamodel/other/solver.go
+    line: 2
+    message: 'Adapter folder "internal/infrastructure/metamodel/other" cannot import sibling adapter folder "internal/infrastructure/metamodel/clingo"'

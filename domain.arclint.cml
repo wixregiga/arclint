@@ -96,6 +96,10 @@ BoundedContext vocabulary {
     ValueObject UbiquitousLanguage {
       "A UbiquitousLanguage requires a project name and validates every bounded context, tactical entry, key, and relation at construction."
       def void ensureNamedProjectAndValidBlocks() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageRequiresAProject,arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageAppliesTheLoaderInvariants";
+      "A UbiquitousLanguage revision hash is identical across recording paths, formats, and line-number shifts and changes on any semantic edit."
+      def void ensureCanonicalRevisionIgnoresLayout() hint = "arclint.verified_by=internal/domain/vocab/revision_test.go:TestUbiquitousLanguageRevisionIgnoresLinesAndRecording";
+      "SummaryDiff reports every created, updated, and removed entry and field change without reporting line-number or format shifts."
+      def void ensureSummaryDiffTracksSemanticChanges() hint = "arclint.verified_by=internal/domain/vocab/revision_test.go:TestUbiquitousLanguageSummaryDiff";
     }
 
     "Repository-relative test file path and test name spelled path:name, linking an invariant or assertion to an automated test."
@@ -108,6 +112,16 @@ BoundedContext vocabulary {
     ValueObject Classification {
       "A Classification authorizes recording in the domain file only when its status is Supported and its concept key names a recordable domain concept."
       def void ensureOnlySupportedRecordableConcepts() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationAuthorizesSupportedRecordableConcepts,arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
+      "Creating a new aggregate requires a Supported aggregate classification; an aggregate_root classification alone cannot create one."
+      def void ensureAggregateCreationRequiresAggregateSupport() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
+      "Setting or changing an aggregate's repository or factory requires an independent Supported classification for that property."
+      def void ensureAggregatePropertyRequiresIndependentSupport() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
+    }
+
+    "Provenance kind of a sourced evidence passage (customer quote, owner answer, recording, code, test, or developer decision) governing which metamodel participant and space predicates it may assert."
+    ValueObject EvidenceSource {
+      "Owner and customer evidence assert only problem-space predicates, developer decisions assert only solution-space predicates, and assumptions are always refused."
+      def void ensureSourceMatchesParticipantSpace() hint = "arclint.verified_by=internal/domain/vocab/evidence_source_test.go:TestEvidenceSourceCompatibilityMatrix,arclint.verified_by=internal/domain/vocab/evidence_source_test.go:TestParseEvidenceSourceRejectsAssumptionAndUnknown";
     }
   }
 }

@@ -1,0 +1,12 @@
+rule: infrastructure/sibling-metamodel-adapters-independent
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/infrastructure/metamodel/clingo/solver.go: |
+    package clingo
+    type Solver struct{}
+  internal/infrastructure/metamodel/other/solver.go: |
+    package other
+    type Solver struct{}
+expect: []

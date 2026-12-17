@@ -159,4 +159,19 @@ var (
     }
   }
 }`)
+
+	removeInputSchema = json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["expected_revision", "concept"],
+  "properties": {
+    "expected_revision": {"type": "string"},
+    "concept": {"type": "string"},
+    "context": {"type": "string"},
+    "owner": {"type": "string"},
+    "name": {"type": "string"},
+    "from": {"type": "string"},
+    "to": {"type": "string"}
+  }
+}`)
 )

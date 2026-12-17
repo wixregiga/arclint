@@ -1,0 +1,15 @@
+rule: architecture/no-adapter-vocabulary-in-core
+files:
+  go.mod: |
+    module fixture
+    go 1.26
+  internal/application/clingo_bridge.go: |
+    package application
+    type PuregoBridge struct{}
+expect:
+  - path: internal/application/clingo_bridge.go
+    line: 1
+    message: 'File path leaks adapter/vendor term "clingo"; keep adapter names inside their outbound adapter folder'
+  - path: internal/application/clingo_bridge.go
+    line: 2
+    message: 'Declaration "PuregoBridge" leaks adapter/vendor term "purego"; name core concepts for business capability'

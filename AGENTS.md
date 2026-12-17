@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 84 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 85 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -33,7 +33,9 @@ IMPORTANT: work in this order on every change.
 - `arclint domain show <name>`: when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)
 - `arclint domain define`: record a meaning through validated commands; ArcLint writes the recording's format
 - `arclint domain remove`: remove an entry through validated commands
-- `arclint meta <schema|classify|intake|define>`: classify domain candidates against the canonical DDD meta-model and record only Supported entries
+- `arclint meta <schema|discover|evaluate|classify|intake|define>`: discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries
+- `arclint meta discover --terms <csv> --claims <csv>`: inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision
+- `arclint meta evaluate [file|-]`: evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request
 - `arclint map serve`: show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)
 - `arclint rules [selector]`: every configured rule with its constraint and rationale; one match prints the complete rule
 - `arclint check .`: evaluate every rule; the findings are your to-do list; exit 1 on error-severity findings
@@ -41,6 +43,7 @@ IMPORTANT: work in this order on every change.
 - `arclint sdk init`: regenerate the extension SDK artifacts under `.arclint/extensions`
 - `arclint agents hooks install`: write the workflow hooks into Claude Code, Codex and Antigravity user configuration, for every project and worktree (`--project` for this project only); they advise when work skips context, domain recording or the check, and never block
 - `arclint agents hooks status`: show which configuration files list the workflow hooks and when a hook event last reached this project; Codex runs them after you trust them in /hooks
+- `arclint agents mcp [path]`: serve the deterministic DDD domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) over stdio MCP
 - `arclint agents md --write`: refresh this block after changing rules.arclint.yaml or the vocabulary
 - `arclint agents skill`: write the domain-librarian skill to `.agents/skills/domain-librarian/` for Codex and `.claude/skills/domain-librarian/` for Claude Code when your harness lacks it
 - `arclint baseline`: manage the committed baseline of adopted findings
@@ -48,7 +51,7 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 68 value objects, 96 invariants.
+7 contexts, 1 aggregates, 68 value objects, 100 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
 - **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification, EvidenceSource
@@ -84,6 +87,7 @@ A rule that selects several zones is stated once under Rules shared by several z
   - sibling-pattern-sources-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [files], root: internal/infrastructure/pattern/) Rationale: Sibling pattern source adapters stay decoupled and never import each other.
   - sibling-vocab-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/vocab/) Rationale: Sibling vocabulary format adapters under vocab/ stay decoupled.
   - sibling-agent-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/agents/) Rationale: Sibling coding-agent integration adapters stay decoupled.
+  - sibling-metamodel-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/metamodel/) Rationale: Sibling metamodel solver adapters under metamodel/ stay decoupled.
   - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation.
   - stdlib-table-present: contains files matching ["internal/infrastructure/language/golang/stdlib_gen.go"] Rationale: The Go language adapter embeds its generated stdlib table.
 - **delivery**: CLI adapters for inbound command translation and outbound Report rendering. (paths internal/delivery/**)
@@ -117,7 +121,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
 - **domain_recording**: Recorded ubiquitous language file kept in business terms free of adapter or vendor names. (paths domain.arclint.yaml)
-  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
+  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
   - shared rules: domain/context-folders-match-recording
 - **vocabulary**: The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against. (paths internal/domain/vocab/**)
 - **baseline**: The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations. (paths internal/domain/baseline/**)
@@ -148,7 +152,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 ### Rules shared by several zones
 
 - domain/context-folders-match-recording: Zones ["domain", "domain_recording"]: satisfies extension rule "context-folders-match-recording" (aliases: [{context: vocabulary, folder: vocab}], domainRoot: internal/domain/) Rationale: Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist.
-- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
+- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
 
 ### Built-in rules
 

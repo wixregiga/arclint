@@ -69,7 +69,7 @@ func TestLoadTargetRuleset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuiltIn: %v", err)
 	}
-	const local = 56
+	const local = 57
 	if len(cfg.Rules) != local+len(builtIn) {
 		t.Errorf("rules = %d, want %d local + %d built-in", len(cfg.Rules), local, len(builtIn))
 	}

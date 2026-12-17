@@ -81,3 +81,68 @@ func (uc RemoveDomainDefinition) Execute(concept, context, owner, name string) (
 		Also:    res.Also,
 	}, nil
 }
+
+// GuardedRemoveRequest removes one entry or relation when ExpectedRevision matches.
+type GuardedRemoveRequest struct {
+	ExpectedRevision string `json:"expected_revision"`
+	Concept          string `json:"concept"`
+	Context          string `json:"context,omitempty"`
+	Owner            string `json:"owner,omitempty"`
+	Name             string `json:"name,omitempty"`
+	From             string `json:"from,omitempty"`
+	To               string `json:"to,omitempty"`
+}
+
+// GuardedRemoveResult reports the outcome of a revision-guarded removal.
+type GuardedRemoveResult struct {
+	Source   string              `json:"source"`
+	Status   string              `json:"status"`
+	Removed  bool                `json:"removed"`
+	Revision string              `json:"revision"`
+	Diff     *vocab.LanguageDiff `json:"diff,omitempty"`
+	Also     []string            `json:"also,omitempty"`
+	Errors   []string            `json:"errors,omitempty"`
+}
+
+// ExecuteGuarded verifies ExpectedRevision before removing one domain entry or relation.
+func (uc RemoveDomainDefinition) ExecuteGuarded(req GuardedRemoveRequest) (GuardedRemoveResult, error) {
+	exp := strings.TrimSpace(req.ExpectedRevision)
+	if exp == "" {
+		return GuardedRemoveResult{}, fmt.Errorf("remove domain: expected_revision is required")
+	}
+	before, _, err := uc.knowledge.RecordedLanguage()
+	if err != nil {
+		return GuardedRemoveResult{}, fmt.Errorf("load domain model: %w", err)
+	}
+	liveRev := before.Revision()
+	res := GuardedRemoveResult{
+		Source:   uc.knowledge.Recording().Path(),
+		Revision: liveRev,
+	}
+	if exp != liveRev {
+		res.Status = evalStatusStaleRevision
+		res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", exp, liveRev)}
+		return res, nil
+	}
+	concept := strings.ToLower(strings.TrimSpace(req.Concept))
+	var out DomainRemoveResult
+	if concept == domainRelation || concept == conceptContextRelation {
+		out, err = uc.ExecuteRelation(req.From, req.To)
+	} else {
+		out, err = uc.Execute(concept, req.Context, req.Owner, req.Name)
+	}
+	if err != nil {
+		return GuardedRemoveResult{}, err
+	}
+	after, _, err := uc.knowledge.RecordedLanguage()
+	if err != nil {
+		return GuardedRemoveResult{}, fmt.Errorf("reload domain model: %w", err)
+	}
+	diff := before.SummaryDiff(after)
+	res.Status = "removed"
+	res.Removed = true
+	res.Revision = after.Revision()
+	res.Diff = &diff
+	res.Also = out.Also
+	return res, nil
+}

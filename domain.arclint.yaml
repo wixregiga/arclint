@@ -178,6 +178,19 @@ contexts:
             verified_by:
               - internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageRequiresAProject
               - internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageAppliesTheLoaderInvariants
+          canonical-revision-ignores-layout:
+            statement: >-
+              A UbiquitousLanguage revision hash is identical across recording
+              paths, formats, and line-number shifts and changes on any semantic
+              edit.
+            verified_by:
+              - internal/domain/vocab/revision_test.go:TestUbiquitousLanguageRevisionIgnoresLinesAndRecording
+          summary-diff-tracks-semantic-changes:
+            statement: >-
+              SummaryDiff reports every created, updated, and removed entry and
+              field change without reporting line-number or format shifts.
+            verified_by:
+              - internal/domain/vocab/revision_test.go:TestUbiquitousLanguageSummaryDiff
       VerifyingTest:
         definition: >-
           Repository-relative test file path and test name spelled path:name,
@@ -203,6 +216,19 @@ contexts:
               domain concept.
             verified_by:
               - internal/domain/vocab/classification_test.go:TestClassificationAuthorizesSupportedRecordableConcepts
+              - internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts
+          aggregate-creation-requires-aggregate-support:
+            statement: >-
+              Creating a new aggregate requires a Supported aggregate
+              classification; an aggregate_root classification alone cannot
+              create one.
+            verified_by:
+              - internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts
+          aggregate-property-requires-independent-support:
+            statement: >-
+              Setting or changing an aggregate's repository or factory requires
+              an independent Supported classification for that property.
+            verified_by:
               - internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts
       EvidenceSource:
         definition: >-

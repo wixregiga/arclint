@@ -22,6 +22,8 @@ import (
 func TestAgentsCommandSurfaceMatchesCLI(t *testing.T) {
 	root := repoRoot(t)
 	taught := map[string]bool{}
+	taughtFull := map[string]bool{}
+	taughtUsage := map[string]string{}
 	for _, c := range application.AgentCommandSurface() {
 		args := append(strings.Fields(c.Command), "--help")
 		stdout, stderr, code := runBin(t, root, os.Environ(), args...)
@@ -30,6 +32,27 @@ func TestAgentsCommandSurfaceMatchesCLI(t *testing.T) {
 				c.Command, code, stdout, stderr)
 		}
 		taught[strings.Fields(c.Command)[0]] = true
+		taughtFull[c.Command] = true
+		taughtUsage[c.Command] = c.Usage
+	}
+
+	extractCommands := func(helpText string) []string {
+		var names []string
+		inCommands := false
+		for _, line := range strings.Split(helpText, "\n") {
+			switch {
+			case strings.HasPrefix(line, "Available Commands:"):
+				inCommands = true
+				continue
+			case inCommands && strings.TrimSpace(line) == "":
+				inCommands = false
+			}
+			if !inCommands {
+				continue
+			}
+			names = append(names, strings.Fields(line)[0])
+		}
+		return names
 	}
 
 	stdout, stderr, code := runBin(t, root, os.Environ(), "--help")
@@ -37,21 +60,37 @@ func TestAgentsCommandSurfaceMatchesCLI(t *testing.T) {
 		t.Fatalf("--help exit %d\nstderr: %s", code, stderr)
 	}
 	exempt := map[string]bool{"completion": true, "help": true, "init": true}
-	inCommands := false
-	for _, line := range strings.Split(stdout, "\n") {
-		switch {
-		case strings.HasPrefix(line, "Available Commands:"):
-			inCommands = true
-			continue
-		case inCommands && strings.TrimSpace(line) == "":
-			inCommands = false
-		}
-		if !inCommands {
-			continue
-		}
-		name := strings.Fields(line)[0]
+	for _, name := range extractCommands(stdout) {
 		if !exempt[name] && !taught[name] {
 			t.Errorf("root command %q is missing from the agents block command surface", name)
+		}
+	}
+
+	for _, group := range []string{"meta", "agents"} {
+		gOut, gErr, gCode := runBin(t, root, os.Environ(), group, "--help")
+		if gCode != 0 {
+			t.Fatalf("%s --help exit %d\nstderr: %s", group, gCode, gErr)
+		}
+		for _, sub := range extractCommands(gOut) {
+			if sub == "help" {
+				continue
+			}
+			full := group + " " + sub
+			covered := taughtFull[full]
+			if !covered {
+				for cmdPath := range taughtFull {
+					if strings.HasPrefix(cmdPath, full+" ") {
+						covered = true
+						break
+					}
+				}
+			}
+			if !covered && strings.Contains(taughtUsage[group], sub) {
+				covered = true
+			}
+			if !covered {
+				t.Errorf("subcommand %q is missing from the agents block command surface", full)
+			}
 		}
 	}
 }

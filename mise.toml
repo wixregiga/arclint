@@ -38,7 +38,7 @@ clingo-bench = "python3 metamodel/clingo/benchmark.py"
 # check that a name is one of them.
 [tasks.generate]
 description = "Regenerate every generated file, for the root and testing/boxoffice"
-usage = 'flag "--only <generator>" var=#true help="Run only this generator: web, go, schemas, cml, sdk, skill or agents-md; repeat for several"'
+usage = 'flag "--only <generator>" var=#true help="Run only this generator: web, go, schemas, cml, sdk, skill, agents-md or skill-copies; repeat for several"'
 run = 'make generate ONLY="${usage_only:-}"'
 
 [tasks.clingo-verify]

@@ -351,7 +351,7 @@ func run(args []string) int {
 	mcpServer := deliverymcp.Bind(
 		mcpAdapter,
 		deliverymcp.Implementation{Name: "arclint", Version: buildVersion(version)},
-		deliverymcp.MetaTools(discoverDomain, evaluateDomain, defineClassified),
+		deliverymcp.MetaTools(discoverDomain, evaluateDomain, defineClassified, removeDomainDefinition),
 	)
 	mcpCommand := cli.NewMCPCommand(mcpServer)
 	rootCommand := cli.Root(buildVersion(version),

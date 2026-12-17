@@ -9,15 +9,17 @@
     "base": "feat/clingo-ddd-classifier",
     "head": "feat/clingo-ddd-fast-auto"
   },
-  "branch": "feat/clingo-ddd-fast-auto",
-  "head_sha": "97c8cf65",
-  "active_pr": "PR-0",
+  "branch": "feat/clingo-sot-1-live-drift-and-gates",
+  "head_sha": "pending_commit",
+  "active_pr": "PR-S1",
   "completed_steps": [
     "audited_all_13_truth_and_generation_surfaces",
-    "locked_clingo_out_single_source_architecture"
+    "locked_clingo_out_single_source_architecture",
+    "pushed_pr0_epic_checkpoint_a9aed861",
+    "implemented_and_verified_pr_s1"
   ],
-  "in_progress_step": "commit_and_push_pr0_checkpoint_then_execute_pr_s1",
-  "next_exact_action": "Commit plan and state on feat/clingo-ddd-fast-auto, push PR #218 checkpoint, cut feat/clingo-sot-1-live-drift-and-gates, and execute PR-S1 end to end.",
+  "in_progress_step": "commit_and_open_draft_pr_s1",
+  "next_exact_action": "Cut feat/clingo-sot-2-clingo-single-source off PR-S1 and execute PR-S2 (Clingo arclint/*.lp single source retiring metamodel.arclint.yaml).",
   "frozen_read_only_paths": [
     "metamodel/clingo/canonical/*.lp",
     "metamodel/clingo/AGENTS.md",
@@ -46,7 +48,7 @@
       "base": "feat/clingo-ddd-fast-auto",
       "pr_number": null,
       "pr_url": null,
-      "status": "next"
+      "status": "opening_draft_pr"
     },
     {
       "id": "PR-S2",

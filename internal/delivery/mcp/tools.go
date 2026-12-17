@@ -11,8 +11,8 @@ import (
 	"github.com/wixregiga/arclint/internal/application"
 )
 
-// MetaTools builds the frozen 3-tool DDD workbench surface over application use cases.
-func MetaTools(discover application.DiscoverDomain, evaluate application.EvaluateDomain, define application.DefineClassifiedDomain) []Tool {
+// MetaTools builds the 4-tool DDD workbench surface over application use cases.
+func MetaTools(discover application.DiscoverDomain, evaluate application.EvaluateDomain, define application.DefineClassifiedDomain, remove application.RemoveDomainDefinition) []Tool {
 	return []Tool{
 		{
 			Name:        "domain_discover",
@@ -36,7 +36,7 @@ func MetaTools(discover application.DiscoverDomain, evaluate application.Evaluat
 		},
 		{
 			Name:        "domain_evaluate",
-			Description: "Evaluate candidate DDD claims with sourced evidence against the domain model and Clingo canon. Returns statuses, questions, impact, and define_request; read-only.",
+			Description: "Evaluate candidate DDD claims with sourced evidence against the domain model and canonical DDD meta-model. Returns statuses, questions, impact, and define_request; read-only.",
 			InputSchema: evaluateInputSchema,
 			Hints:       ToolHints{ReadOnly: true, Idempotent: true},
 			Handler: func(_ context.Context, raw json.RawMessage) ToolResult {
@@ -73,6 +73,26 @@ func MetaTools(discover application.DiscoverDomain, evaluate application.Evaluat
 					return errorResult(err)
 				}
 				return jsonResult(res, !res.Applied || len(res.Refusals) > 0 || len(res.Errors) > 0)
+			},
+		},
+		{
+			Name:        "domain_remove",
+			Description: "Remove an obsolete domain entry, resolved open question, or context relation when expected_revision matches the live recording. Fails closed on stale revision.",
+			InputSchema: removeInputSchema,
+			Hints:       ToolHints{ReadOnly: false, Destructive: true, Idempotent: false},
+			Handler: func(_ context.Context, raw json.RawMessage) ToolResult {
+				var req application.GuardedRemoveRequest
+				if err := decodeStrictJSON(raw, &req, false); err != nil {
+					return errorResult(err)
+				}
+				if strings.TrimSpace(req.ExpectedRevision) == "" || strings.TrimSpace(req.Concept) == "" {
+					return errorResult(fmt.Errorf("domain_remove requires expected_revision and concept"))
+				}
+				res, err := remove.ExecuteGuarded(req)
+				if err != nil {
+					return errorResult(err)
+				}
+				return jsonResult(res, !res.Removed || len(res.Errors) > 0)
 			},
 		},
 	}
