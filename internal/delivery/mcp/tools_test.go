@@ -3,6 +3,9 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +13,7 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/mcp"
+	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
 func TestMetaToolsSchemasCompileAndStayWithinTokenBudget(t *testing.T) {
@@ -78,5 +82,87 @@ func TestMetaToolsRejectUnknownFieldsAndMissingGuardFields(t *testing.T) {
 	}
 	if res := tools[3].Handler(ctx, json.RawMessage(`{"concept":"entity","name":"Loan"}`)); !res.IsError || !strings.Contains(res.Text, "expected_revision") {
 		t.Fatalf("expected expected_revision guard on domain_remove, got %+v", res)
+	}
+}
+
+func TestMCPSchemasMatchDomainContracts(t *testing.T) {
+	t.Parallel()
+	tools := mcp.MetaTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
+	parseObj := func(raw json.RawMessage) map[string]any {
+		t.Helper()
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("unmarshal schema: %v", err)
+		}
+		return out
+	}
+	enumStrings := func(prop map[string]any) []string {
+		raw, _ := prop["enum"].([]any)
+		out := make([]string, len(raw))
+		for i, v := range raw {
+			out[i], _ = v.(string)
+		}
+		return out
+	}
+	jsonFields := func(sample any) []string {
+		rt := reflect.TypeOf(sample)
+		var names []string
+		for i := range rt.NumField() {
+			tag := rt.Field(i).Tag.Get("json")
+			name, _, _ := strings.Cut(tag, ",")
+			if name != "" && name != "-" {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+	schemaProps := func(obj map[string]any) []string {
+		props, _ := obj["properties"].(map[string]any)
+		return slices.Sorted(maps.Keys(props))
+	}
+
+	disc := parseObj(tools[0].InputSchema)
+	if got, want := schemaProps(disc), jsonFields(application.DiscoverRequest{}); !slices.Equal(got, want) {
+		t.Errorf("domain_discover props = %v, want %v", got, want)
+	}
+
+	eval := parseObj(tools[1].InputSchema)
+	if got, want := schemaProps(eval), jsonFields(application.EvaluateRequest{}); !slices.Equal(got, want) {
+		t.Errorf("domain_evaluate props = %v, want %v", got, want)
+	}
+	evalProps := eval["properties"].(map[string]any)
+	if got, want := enumStrings(evalProps["intent"].(map[string]any)), vocab.ClassificationIntents(); !slices.Equal(got, want) {
+		t.Errorf("intent enum = %v, want %v", got, want)
+	}
+	if got, want := enumStrings(evalProps["audience"].(map[string]any)), vocab.Audiences(); !slices.Equal(got, want) {
+		t.Errorf("audience enum = %v, want %v", got, want)
+	}
+	wantSources := make([]string, len(vocab.EvidenceSources()))
+	for i, s := range vocab.EvidenceSources() {
+		wantSources[i] = string(s)
+	}
+	for idx, name := range []string{"domain_evaluate", "domain_define"} {
+		doc := parseObj(tools[idx+1].InputSchema)
+		defs := doc["$defs"].(map[string]any)
+		itemDef := defs["item"].(map[string]any)
+		if got, want := schemaProps(itemDef), jsonFields(application.EvaluateItem{}); !slices.Equal(got, want) {
+			t.Errorf("%s item props = %v, want %v", name, got, want)
+		}
+		evDef := defs["evidence"].(map[string]any)
+		evProps := evDef["properties"].(map[string]any)
+		if got := enumStrings(evProps["source_kind"].(map[string]any)); !slices.Equal(got, wantSources) {
+			t.Errorf("%s source_kind enum = %v, want %v", name, got, wantSources)
+		}
+	}
+
+	def := parseObj(tools[2].InputSchema)
+	if got, want := schemaProps(def), jsonFields(application.ReadyDefineRequest{}); !slices.Equal(got, want) {
+		t.Errorf("domain_define props = %v, want %v", got, want)
+	}
+
+	rem := parseObj(tools[3].InputSchema)
+	if got, want := schemaProps(rem), jsonFields(application.GuardedRemoveRequest{}); !slices.Equal(got, want) {
+		t.Errorf("domain_remove props = %v, want %v", got, want)
 	}
 }

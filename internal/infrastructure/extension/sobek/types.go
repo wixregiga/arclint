@@ -314,8 +314,9 @@ type DomainRelationInfo struct {
 // anchors there without the extension spelling the file name. Project
 // names the software whose domain is recorded.
 type DomainInfo struct {
-	Source    string               `json:"source"`
-	Project   string               `json:"project"`
-	Contexts  []DomainContextInfo  `json:"contexts"`
-	Relations []DomainRelationInfo `json:"relations"`
+	Source      string               `json:"source"`
+	Project     string               `json:"project"`
+	Description string               `json:"description,omitempty"`
+	Contexts    []DomainContextInfo  `json:"contexts"`
+	Relations   []DomainRelationInfo `json:"relations"`
 }

@@ -1,177 +1,194 @@
 package mcp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/wixregiga/arclint/internal/domain/vocab"
+)
+
+const (
+	keyType            = "type"
+	keyAdditionalProps = "additionalProperties"
+	keyProperties      = "properties"
+	keyRequired        = "required"
+	keyItems           = "items"
+	keyRef             = "$ref"
+	keyDefs            = "$defs"
+	typeObject         = "object"
+	typeString         = "string"
+	typeArray          = "array"
+	fieldExpectedRev   = "expected_revision"
+	fieldProject       = "project"
+	fieldLinks         = "links"
+	fieldContext       = "context"
+	fieldFrom          = "from"
+	fieldKind          = "kind"
+	fieldTo            = "to"
+)
 
 var (
-	discoverInputSchema = json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "terms": {"type": "array", "items": {"type": "string"}},
-    "claims": {"type": "array", "items": {"type": "string"}},
-    "context": {"type": "string"},
-    "level": {"type": "integer", "minimum": 1, "maximum": 4}
-  }
-}`)
-
-	evaluateInputSchema = json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "properties": {
-    "intent": {"type": "string", "enum": ["domain", "presentation", "technical"]},
-    "audience": {"type": "string", "enum": ["all", "owner", "team", "developer"]},
-    "expected_revision": {"type": "string"},
-    "project": {"$ref": "#/$defs/project"},
-    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
-    "links": {"type": "array", "items": {"$ref": "#/$defs/link"}}
-  },
-  "$defs": {
-    "project": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"name": {"type": "string"}, "description": {"type": "string"}}
-    },
-    "link": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["from", "kind", "to"],
-      "properties": {"from": {"type": "string"}, "kind": {"type": "string"}, "to": {"type": "string"}}
-    },
-    "evidence": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["source_kind", "source", "quote"],
-      "properties": {
-        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "developer_decision", "recording", "code", "test"]},
-        "source": {"type": "string"},
-        "quote": {"type": "string"},
-        "yes": {"type": "array", "items": {"type": "string"}},
-        "no": {"type": "array", "items": {"type": "string"}},
-        "links": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "to"],
-            "properties": {"kind": {"type": "string"}, "to": {"type": "string"}}
-          }
-        }
-      }
-    },
-    "item": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"type": "string"},
-        "label": {"type": "string"},
-        "context": {"type": "string"},
-        "owner": {"type": "string"},
-        "name": {"type": "string"},
-        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
-        "claim": {"type": "string"},
-        "check": {"type": "array", "items": {"type": "string"}},
-        "definition": {"type": "string"},
-        "statement": {"type": "string"},
-        "on": {"type": "string"},
-        "text": {"type": "string"},
-        "identity": {"type": "string"},
-        "aliases": {"type": "array", "items": {"type": "string"}},
-        "repository": {"type": "string"},
-        "factory": {"type": "string"},
-        "raised_by": {"type": "string"},
-        "verified_by": {"type": "array", "items": {"type": "string"}},
-        "from": {"type": "string"},
-        "to": {"type": "string"}
-      }
-    }
-  }
-}`)
-
-	defineInputSchema = json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["expected_revision", "digest"],
-  "properties": {
-    "expected_revision": {"type": "string"},
-    "digest": {"type": "string"},
-    "project": {"$ref": "#/$defs/project"},
-    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
-    "links": {"type": "array", "items": {"$ref": "#/$defs/link"}}
-  },
-  "$defs": {
-    "project": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {"name": {"type": "string"}, "description": {"type": "string"}}
-    },
-    "link": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["from", "kind", "to"],
-      "properties": {"from": {"type": "string"}, "kind": {"type": "string"}, "to": {"type": "string"}}
-    },
-    "evidence": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["source_kind", "source", "quote"],
-      "properties": {
-        "source_kind": {"type": "string", "enum": ["customer_quote", "owner_answer", "developer_decision", "recording", "code", "test"]},
-        "source": {"type": "string"},
-        "quote": {"type": "string"},
-        "yes": {"type": "array", "items": {"type": "string"}},
-        "no": {"type": "array", "items": {"type": "string"}},
-        "links": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "to"],
-            "properties": {"kind": {"type": "string"}, "to": {"type": "string"}}
-          }
-        }
-      }
-    },
-    "item": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"type": "string"},
-        "label": {"type": "string"},
-        "context": {"type": "string"},
-        "owner": {"type": "string"},
-        "name": {"type": "string"},
-        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
-        "claim": {"type": "string"},
-        "check": {"type": "array", "items": {"type": "string"}},
-        "definition": {"type": "string"},
-        "statement": {"type": "string"},
-        "on": {"type": "string"},
-        "text": {"type": "string"},
-        "identity": {"type": "string"},
-        "aliases": {"type": "array", "items": {"type": "string"}},
-        "repository": {"type": "string"},
-        "factory": {"type": "string"},
-        "raised_by": {"type": "string"},
-        "verified_by": {"type": "array", "items": {"type": "string"}},
-        "from": {"type": "string"},
-        "to": {"type": "string"}
-      }
-    }
-  }
-}`)
-
-	removeInputSchema = json.RawMessage(`{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["expected_revision", "concept"],
-  "properties": {
-    "expected_revision": {"type": "string"},
-    "concept": {"type": "string"},
-    "context": {"type": "string"},
-    "owner": {"type": "string"},
-    "name": {"type": "string"},
-    "from": {"type": "string"},
-    "to": {"type": "string"}
-  }
-}`)
+	discoverInputSchema json.RawMessage
+	evaluateInputSchema json.RawMessage
+	defineInputSchema   json.RawMessage
+	removeInputSchema   json.RawMessage
 )
+
+func init() {
+	discoverInputSchema = mustJSON(buildDiscoverSchema())
+	evaluateInputSchema = mustJSON(buildEvaluateSchema())
+	defineInputSchema = mustJSON(buildDefineSchema())
+	removeInputSchema = mustJSON(buildRemoveSchema())
+}
+
+func mustJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func objSchema(props map[string]any, required ...string) map[string]any {
+	m := map[string]any{
+		keyType:            typeObject,
+		keyAdditionalProps: false,
+		keyProperties:      props,
+	}
+	if len(required) > 0 {
+		m[keyRequired] = required
+	}
+	return m
+}
+
+func strProp() map[string]any {
+	return map[string]any{keyType: typeString}
+}
+
+func strArrayProp() map[string]any {
+	return map[string]any{keyType: typeArray, keyItems: strProp()}
+}
+
+func strEnumProp(values []string) map[string]any {
+	return map[string]any{keyType: typeString, "enum": values}
+}
+
+func refProp(target string) map[string]any {
+	return map[string]any{keyRef: target}
+}
+
+func refArrayProp(target string) map[string]any {
+	return map[string]any{keyType: typeArray, keyItems: refProp(target)}
+}
+
+func evidenceSourceStrings() []string {
+	srcs := vocab.EvidenceSources()
+	out := make([]string, len(srcs))
+	for i, s := range srcs {
+		out[i] = string(s)
+	}
+	return out
+}
+
+func sharedDefs() map[string]any {
+	itemProps := map[string]any{
+		"id":         strProp(),
+		"label":      strProp(),
+		fieldContext: strProp(),
+		"owner":      strProp(),
+		"evidence":   refArrayProp("#/$defs/evidence"),
+		"claim":      strProp(),
+		"check":      strArrayProp(),
+	}
+	containerProps := map[string]bool{
+		fieldProject: true, "description": true, "contexts": true, "relations": true,
+		"aggregates": true, "value_objects": true, "events": true, "services": true,
+		"specifications": true, "questions": true, "entities": true, "invariants": true,
+		"assertions": true, "key": true, fieldKind: true,
+	}
+	arrayProps := map[string]bool{"aliases": true, "verified_by": true}
+	for _, block := range vocab.DDD().Blocks {
+		for _, prop := range block.Records.Properties {
+			if containerProps[prop.Name] {
+				continue
+			}
+			if arrayProps[prop.Name] {
+				itemProps[prop.Name] = strArrayProp()
+			} else {
+				itemProps[prop.Name] = strProp()
+			}
+		}
+	}
+	return map[string]any{
+		fieldProject: objSchema(map[string]any{
+			"name":        strProp(),
+			"description": strProp(),
+		}),
+		"link": objSchema(map[string]any{
+			fieldFrom: strProp(),
+			fieldKind: strProp(),
+			fieldTo:   strProp(),
+		}, fieldFrom, fieldKind, fieldTo),
+		"evidence": objSchema(map[string]any{
+			"source_kind": strEnumProp(evidenceSourceStrings()),
+			"source":      strProp(),
+			"quote":       strProp(),
+			"yes":         strArrayProp(),
+			"no":          strArrayProp(),
+			fieldLinks: map[string]any{
+				keyType: typeArray,
+				keyItems: objSchema(map[string]any{
+					fieldKind: strProp(),
+					fieldTo:   strProp(),
+				}, fieldKind, fieldTo),
+			},
+		}, "source_kind", "source", "quote"),
+		"item": objSchema(itemProps),
+	}
+}
+
+func buildDiscoverSchema() map[string]any {
+	return objSchema(map[string]any{
+		"terms":      strArrayProp(),
+		"claims":     strArrayProp(),
+		fieldContext: strProp(),
+		"level":      map[string]any{keyType: "integer", "minimum": 1, "maximum": 4},
+	})
+}
+
+func buildEvaluateSchema() map[string]any {
+	m := objSchema(map[string]any{
+		"intent":         strEnumProp(slices.Clone(vocab.ClassificationIntents())),
+		"audience":       strEnumProp(slices.Clone(vocab.Audiences())),
+		fieldExpectedRev: strProp(),
+		fieldProject:     refProp("#/$defs/project"),
+		keyItems:         refArrayProp("#/$defs/item"),
+		fieldLinks:       refArrayProp("#/$defs/link"),
+	})
+	m[keyDefs] = sharedDefs()
+	return m
+}
+
+func buildDefineSchema() map[string]any {
+	m := objSchema(map[string]any{
+		fieldExpectedRev: strProp(),
+		"digest":         strProp(),
+		fieldProject:     refProp("#/$defs/project"),
+		keyItems:         refArrayProp("#/$defs/item"),
+		fieldLinks:       refArrayProp("#/$defs/link"),
+	}, fieldExpectedRev, "digest")
+	m[keyDefs] = sharedDefs()
+	return m
+}
+
+func buildRemoveSchema() map[string]any {
+	return objSchema(map[string]any{
+		fieldExpectedRev: strProp(),
+		"concept":        strProp(),
+		fieldContext:     strProp(),
+		"owner":          strProp(),
+		"name":           strProp(),
+		fieldFrom:        strProp(),
+		fieldTo:          strProp(),
+	}, fieldExpectedRev, "concept")
+}

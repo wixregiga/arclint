@@ -296,6 +296,7 @@ func emptyDomainInfo(source string) DomainInfo {
 func domainInfoFrom(lang vocab.UbiquitousLanguage) DomainInfo {
 	info := emptyDomainInfo(lang.Recording.Path())
 	info.Project = lang.Project
+	info.Description = lang.Description
 	if len(lang.Contexts) > 0 {
 		info.Contexts = make([]DomainContextInfo, len(lang.Contexts))
 		for i, c := range lang.Contexts {

@@ -65,3 +65,50 @@ func TestUbiquitousLanguageDiscoverExactAliasTokenHomonymsAndLevels(t *testing.T
 		t.Fatalf("level 4 with empty terms should list context entries, got %+v", l4.Matches)
 	}
 }
+
+func TestDiscoverIndexesAllRecordedBlockTypes(t *testing.T) {
+	t.Parallel()
+	lang := UbiquitousLanguage{
+		Project: "library",
+		Contexts: []BoundedContext{{
+			Name:       "lending",
+			Definition: "Loans and returns.",
+			Aggregates: []Aggregate{{
+				Name:       "Loan",
+				Definition: "Active checkout.",
+				Identity:   "LoanID",
+				Entities:   []Entity{{Name: "LoanItem", Definition: "Loaned copy."}},
+				Invariants: []Invariant{{Key: "one-active", Statement: "One active loan."}},
+				Assertions: []Assertion{{Key: "check-return", On: "Return", Statement: "Marked returned."}},
+			}},
+			ValueObjects:   []ValueObject{{Name: "CallNumber", Definition: "Shelf code."}},
+			Events:         []DomainEvent{{Name: "LoanReturned", Definition: "Copy returned."}},
+			Services:       []DomainService{{Name: "FineCalculator", Definition: "Computes fines."}},
+			Specifications: []Specification{{Name: "OverduePolicy", Definition: "Past due loans."}},
+		}},
+	}
+	cases := map[string]string{
+		"lending":        "bounded_context",
+		"Loan":           "aggregate",
+		"LoanItem":       "entity",
+		"one-active":     "invariant",
+		"check-return":   "assertion",
+		"CallNumber":     "value_object",
+		"LoanReturned":   "domain_event",
+		"FineCalculator": "domain_service",
+		"OverduePolicy":  "specification",
+	}
+	for term, wantConcept := range cases {
+		res := lang.Discover(DiscoveryQuery{Terms: []string{term}, Level: 2})
+		found := false
+		for _, m := range res.Matches {
+			if m.Name == term && m.Concept == wantConcept && m.MatchKind == matchExact {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Discover(%q) missing exact match for concept %q: got %+v", term, wantConcept, res.Matches)
+		}
+	}
+}

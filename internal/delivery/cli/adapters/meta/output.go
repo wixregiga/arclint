@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/wixregiga/arclint/internal/application"
+	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
 const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
@@ -34,13 +35,7 @@ const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
 	"  - {id: lending/zero-fine-on-time, concept: assertion, context: lending, owner: FineCalculator, name: zero-fine-on-time, on: CalculateFine, statement: On-time returns incur zero fine., evidence: [{source_kind: owner_answer, source: Owner, quote: On-time returns always incur zero fine., yes: [expert_rule]}, {source_kind: developer_decision, source: Design, quote: Explicit operation guarantee on CalculateFine., yes: [explicit_guarantee, operation_guarantee]}]}\n" +
 	"  - {id: lending/OverduePolicy, concept: specification, context: lending, name: OverduePolicy, definition: Identifies active loans past due date., evidence: [{source_kind: owner_answer, source: Owner, quote: Matches loans past due date., yes: [predicate]}, {source_kind: developer_decision, source: Design, quote: Separate reusable criterion., yes: [separate_criterion]}]}\n" +
 	"  - {id: lending/grace-period-days, concept: question, context: lending, name: grace-period-days, text: \"Does a three-day grace period apply before fines accrue?\"}\n" +
-	"relations:\n  - {from: catalog, to: lending, kind: conformist, description: Lending adopts catalog titles as published., evidence: [{source_kind: developer_decision, source: Design, quote: Lending adopts catalog titles without translation., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}\n```\n\n" +
-	"## Required Fields (meta define)\n" +
-	"- `bounded_context`: `name`, `definition` | `aggregate`: `context`, `name`, `definition`, `identity` (when creating; optional `aliases`; `repository`/`factory` need own Supported items)\n" +
-	"- `repository`/`factory`: `context`, `owner` (aggregate), `name` | `entity`: `context`, `owner` (aggregate), `name`, `definition`\n" +
-	"- `value_object`/`domain_event`/`domain_service`/`specification`: `context`, `name`, `definition`\n" +
-	"- `invariant`: `context`, `owner`, `name` (kebab-case), `statement` | `assertion`: adds `on`\n" +
-	"- `question`: `context`, `name` (lowercase kebab-case), `text` (no evidence block) | `relations[]`: `from`, `to`, `kind`, `evidence`\n"
+	"relations:\n  - {from: catalog, to: lending, kind: conformist, description: Lending adopts catalog titles as published., evidence: [{source_kind: developer_decision, source: Design, quote: Lending adopts catalog titles without translation., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}\n```\n"
 
 // ValidateFormat checks output format before executing any command side effects.
 func (Codec) ValidateFormat(subcmd, format string) error {
@@ -76,7 +71,10 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 			writePredicatesMD(b, doc.Predicates)
 			return
 		}
-		b.WriteString("# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `meta evaluate [file|-] [--audience all|owner|team|developer] [--expected-revision <rev>]`, `meta classify [file|-] [--compact] [--audience all|owner|team|developer] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n" + schemaExamples + "\n## Link Kinds (from canonical transfer rules)\n")
+		audiences := strings.Join(vocab.Audiences(), "|")
+		fmt.Fprintf(b, "# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `meta evaluate [file|-] [--audience %s] [--expected-revision <rev>]`, `meta classify [file|-] [--compact] [--audience %s] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n%s\n", audiences, audiences, schemaExamples)
+		writeRequiredFieldsMD(b)
+		b.WriteString("\n## Link Kinds (from canonical transfer rules)\n")
 		for _, k := range slices.Sorted(maps.Keys(doc.LinkKinds)) {
 			fmt.Fprintf(b, "- `%s`: %s\n", k, strings.Join(doc.LinkKinds[k], "; "))
 		}
@@ -84,7 +82,7 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 		for _, key := range doc.Concepts {
 			kind := application.ArclintKind(key)
 			switch {
-			case kind == "not_recorded":
+			case kind == vocab.RecordingKindNotRecorded:
 				groups["excl"] = append(groups["excl"], "`"+key+"`")
 			case strings.HasPrefix(kind, "aggregate."):
 				groups["prop"] = append(groups["prop"], "`"+key+"`->`"+kind+"`")
@@ -107,6 +105,54 @@ func writeTagList(b *strings.Builder, label string, items []string) {
 	fmt.Fprintf(b, "- %s: `%s`\n", label, strings.Join(items, "`, `"))
 }
 
+func writeRequiredFieldsMD(b *strings.Builder) {
+	model := vocab.DDD()
+	b.WriteString("## Required Fields (meta define)\n")
+	for _, term := range model.DefineOrder {
+		if term == "aggregate_root" {
+			continue
+		}
+		if term == "repository" || term == "factory" {
+			fmt.Fprintf(b, "- `%s`: `context`, `owner` (aggregate), `name`\n", term)
+			continue
+		}
+		block, ok := model.Block(term)
+		if !ok {
+			continue
+		}
+		var req []string
+		if term != "bounded_context" {
+			req = append(req, "`context`")
+		}
+		if term == "entity" || term == "invariant" || term == "assertion" {
+			req = append(req, "`owner`")
+		}
+		for _, prop := range block.Records.Properties {
+			if !prop.Required {
+				continue
+			}
+			name := prop.Name
+			if name == "key" {
+				name = "name"
+			}
+			req = append(req, "`"+name+"`")
+		}
+		if len(req) > 0 {
+			fmt.Fprintf(b, "- `%s`: %s\n", term, strings.Join(req, ", "))
+		}
+	}
+	if rel, ok := model.Block("context_relation"); ok {
+		var req []string
+		for _, prop := range rel.Records.Properties {
+			if prop.Required {
+				req = append(req, "`"+prop.Name+"`")
+			}
+		}
+		req = append(req, "`evidence`")
+		fmt.Fprintf(b, "- `relations[]`: %s\n", strings.Join(req, ", "))
+	}
+}
+
 func writePredicatesMD(b *strings.Builder, predicates []application.SchemaPredicate) {
 	b.WriteString("## Predicates (`[P]` problem_space, `[S]` solution_space)\n")
 	byRole := map[string][]string{}
@@ -117,7 +163,7 @@ func writePredicatesMD(b *strings.Builder, predicates []application.SchemaPredic
 		}
 		byRole[p.Participant] = append(byRole[p.Participant], fmt.Sprintf("`%s`[%s] %s", p.Key, sp, p.Prompt))
 	}
-	for _, role := range []string{"domain_expert", "team", "developer"} {
+	for _, role := range vocab.DDD().Participants {
 		if len(byRole[role]) > 0 {
 			fmt.Fprintf(b, "**%s:** %s\n\n", role, strings.Join(byRole[role], "; "))
 		}

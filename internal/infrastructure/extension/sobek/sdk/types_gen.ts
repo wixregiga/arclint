@@ -407,6 +407,7 @@ export interface DomainRelationInfo {
 export interface DomainInfo {
   source: string;
   project: string;
+  description?: string;
   contexts: DomainContextInfo[];
   relations: DomainRelationInfo[];
 }

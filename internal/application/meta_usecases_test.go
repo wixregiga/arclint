@@ -324,3 +324,77 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluateMatchesExistingNoMutationDetectsEveryEditableField(t *testing.T) {
+	t.Parallel()
+	lang := vocab.UbiquitousLanguage{
+		Project: "library",
+		Contexts: []vocab.BoundedContext{{
+			Name:       "lending",
+			Definition: "Loans.",
+			Aggregates: []vocab.Aggregate{{
+				Name:       "Loan",
+				Definition: "Active checkout.",
+				Identity:   "LoanID",
+				Repository: "LoanRepository",
+				Factory:    "LoanFactory",
+				Invariants: []vocab.Invariant{{Key: "one-active", Statement: "One active loan."}},
+				Assertions: []vocab.Assertion{{Key: "check-return", On: "Return", Statement: "Marked returned."}},
+			}},
+			Events: []vocab.DomainEvent{{Name: "LoanReturned", Definition: "Copy returned.", RaisedBy: "Loan"}},
+		}},
+	}
+	repo := &memoryKnowledge{lang: lang, found: true}
+	cls := stubClassifier{
+		verdicts: map[string]map[string]vocab.VerdictStatus{
+			"lending/Loan":         {"aggregate": vocab.VerdictSupported},
+			"lending/one-active":   {"invariant": vocab.VerdictSupported},
+			"lending/check-return": {"assertion": vocab.VerdictSupported},
+			"lending/LoanReturned": {"domain_event": vocab.VerdictSupported},
+		},
+	}
+	def, err := application.NewDefineClassifiedDomain(repo, ".", cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, err := application.NewEvaluateDomain(repo, cls, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unchanged, err := eval.Execute(application.EvaluateRequest{
+		Items: []application.EvaluateItem{{
+			ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate",
+			Definition: "Active checkout.", Identity: "LoanID",
+		}},
+	})
+	if err != nil || unchanged.Items[0].ModelStatus != "already_satisfied" {
+		t.Fatalf("expected already_satisfied for unchanged aggregate, got res=%+v err=%v", unchanged, err)
+	}
+
+	edits := []struct {
+		name string
+		item application.EvaluateItem
+	}{
+		{"definition", application.EvaluateItem{ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate", Definition: "Updated checkout."}},
+		{"identity", application.EvaluateItem{ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate", Identity: "NewLoanID"}},
+		{"aliases", application.EvaluateItem{ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate", Aliases: []string{"Borrow"}}},
+		{"repository", application.EvaluateItem{ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate", Repository: "LoanStore"}},
+		{"factory", application.EvaluateItem{ID: "lending/Loan", Context: "lending", Name: "Loan", Claim: "aggregate", Factory: "LoanBuilder"}},
+		{"statement", application.EvaluateItem{ID: "lending/one-active", Context: "lending", Owner: "Loan", Name: "one-active", Claim: "invariant", Statement: "Updated statement."}},
+		{"verified_by", application.EvaluateItem{ID: "lending/one-active", Context: "lending", Owner: "Loan", Name: "one-active", Claim: "invariant", VerifiedBy: []string{"loan_test.go:TestOne"}}},
+		{"on", application.EvaluateItem{ID: "lending/check-return", Context: "lending", Owner: "Loan", Name: "check-return", Claim: "assertion", On: "Close"}},
+		{"raised_by", application.EvaluateItem{ID: "lending/LoanReturned", Context: "lending", Name: "LoanReturned", Claim: "domain_event", RaisedBy: "Member"}},
+	}
+	for _, tc := range edits {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := eval.Execute(application.EvaluateRequest{Items: []application.EvaluateItem{tc.item}})
+			if err != nil {
+				t.Fatalf("eval(%s): %v", tc.name, err)
+			}
+			if res.Items[0].ModelStatus != "supported_change" {
+				t.Errorf("%s: got status %q, want supported_change", tc.name, res.Items[0].ModelStatus)
+			}
+		})
+	}
+}

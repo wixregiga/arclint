@@ -117,3 +117,80 @@ func TestUbiquitousLanguageSummaryDiff(t *testing.T) {
 		t.Fatalf("expected identical languages to have empty diff")
 	}
 }
+
+func TestRevisionAndSummaryDiffCoverAllRecordedFields(t *testing.T) {
+	t.Parallel()
+	makeBase := func() UbiquitousLanguage {
+		return UbiquitousLanguage{
+			Project:     "library",
+			Description: "Catalog and loans.",
+			Contexts: []BoundedContext{{
+				Name:       "lending",
+				Definition: "Loans and returns.",
+				Aggregates: []Aggregate{{
+					Name:       "Loan",
+					Definition: "Active checkout.",
+					Identity:   "LoanID",
+					Aliases:    []string{"Checkout"},
+					Repository: "LoanRepository",
+					Factory:    "LoanFactory",
+					Entities:   []Entity{{Name: "LoanItem", Definition: "Loaned copy.", Identity: "CopyID", Aliases: []string{"Item"}}},
+					Invariants: []Invariant{{Key: "one-active", Statement: "One active loan.", VerifiedBy: []string{"loan_test.go:TestOne"}}},
+					Assertions: []Assertion{{Key: "check-return", On: "Return", Statement: "Marked returned.", VerifiedBy: []string{"loan_test.go:TestReturn"}}},
+				}},
+				ValueObjects:   []ValueObject{{Name: "CallNumber", Definition: "Shelf code.", Aliases: []string{"ShelfCode"}, Invariants: []Invariant{{Key: "non-empty", Statement: "Non-empty code.", VerifiedBy: []string{"vo_test.go:TestCode"}}}}},
+				Events:         []DomainEvent{{Name: "LoanReturned", Definition: "Copy returned.", RaisedBy: "Loan"}},
+				Services:       []DomainService{{Name: "FineCalculator", Definition: "Computes fines.", Assertions: []Assertion{{Key: "zero-on-time", On: "Calc", Statement: "Zero on time.", VerifiedBy: []string{"fine_test.go:TestZero"}}}}},
+				Specifications: []Specification{{Name: "OverduePolicy", Definition: "Past due loans."}},
+				Questions:      []Question{{Key: "grace-days", Text: "Three day grace period?"}},
+			}},
+			Relations: []ContextRelation{{From: "catalog", To: "lending", Kind: RelationConformist, Description: "Adopts catalog."}},
+		}
+	}
+	base := makeBase()
+	baseRev := base.Revision()
+	muts := []struct {
+		name string
+		fn   func(*UbiquitousLanguage)
+	}{
+		{"project", func(l *UbiquitousLanguage) { l.Project = "archive" }},
+		{"description", func(l *UbiquitousLanguage) { l.Description = "Updated description." }},
+		{"context.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Definition = "Updated." }},
+		{"aggregate.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Definition = "Updated." }},
+		{"aggregate.identity", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Identity = "NewLoanID" }},
+		{"aggregate.aliases", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Aliases = []string{"Borrow"} }},
+		{"aggregate.repository", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Repository = "LoanStore" }},
+		{"aggregate.factory", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Factory = "LoanBuilder" }},
+		{"entity.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Entities[0].Definition = "Updated." }},
+		{"entity.identity", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Entities[0].Identity = "ItemID" }},
+		{"entity.aliases", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Entities[0].Aliases = []string{"Line"} }},
+		{"aggregate.invariant.statement", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Invariants[0].Statement = "Updated." }},
+		{"aggregate.invariant.verified_by", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Invariants[0].VerifiedBy = []string{"loan_test.go:TestTwo"} }},
+		{"aggregate.assertion.on", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Assertions[0].On = "Close" }},
+		{"aggregate.assertion.statement", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Assertions[0].Statement = "Updated." }},
+		{"aggregate.assertion.verified_by", func(l *UbiquitousLanguage) { l.Contexts[0].Aggregates[0].Assertions[0].VerifiedBy = []string{"loan_test.go:TestClose"} }},
+		{"vo.definition", func(l *UbiquitousLanguage) { l.Contexts[0].ValueObjects[0].Definition = "Updated." }},
+		{"vo.aliases", func(l *UbiquitousLanguage) { l.Contexts[0].ValueObjects[0].Aliases = []string{"Code"} }},
+		{"vo.invariant.statement", func(l *UbiquitousLanguage) { l.Contexts[0].ValueObjects[0].Invariants[0].Statement = "Updated." }},
+		{"event.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Events[0].Definition = "Updated." }},
+		{"event.raised_by", func(l *UbiquitousLanguage) { l.Contexts[0].Events[0].RaisedBy = "Catalog" }},
+		{"service.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Services[0].Definition = "Updated." }},
+		{"service.assertion.on", func(l *UbiquitousLanguage) { l.Contexts[0].Services[0].Assertions[0].On = "Assess" }},
+		{"spec.definition", func(l *UbiquitousLanguage) { l.Contexts[0].Specifications[0].Definition = "Updated." }},
+		{"question.text", func(l *UbiquitousLanguage) { l.Contexts[0].Questions[0].Text = "Five days?" }},
+		{"relation.kind", func(l *UbiquitousLanguage) { l.Relations[0].Kind = RelationAnticorruptionLayer }},
+		{"relation.description", func(l *UbiquitousLanguage) { l.Relations[0].Description = "Translates." }},
+	}
+	for _, tc := range muts {
+		t.Run(tc.name, func(t *testing.T) {
+			next := makeBase()
+			tc.fn(&next)
+			if next.Revision() == baseRev {
+				t.Errorf("%s: Revision() did not change", tc.name)
+			}
+			if base.SummaryDiff(next).Empty() {
+				t.Errorf("%s: SummaryDiff() was empty", tc.name)
+			}
+		})
+	}
+}

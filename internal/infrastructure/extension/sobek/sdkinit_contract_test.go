@@ -64,7 +64,7 @@ func TestPublishedContextCallsMatchHost(t *testing.T) {
 			Receiver: &ReferenceInfo{Resolution: "undetermined", Reason: "the value is any", File: "-", Package: "-", Owner: "-", Name: "-"},
 		}},
 	}
-	domain := DomainInfo{Source: "domain.arclint.yaml", Project: "contract", Contexts: []DomainContextInfo{}, Relations: []DomainRelationInfo{}}
+	domain := DomainInfo{Source: "domain.arclint.yaml", Project: "contract", Description: "contract", Contexts: []DomainContextInfo{}, Relations: []DomainRelationInfo{}}
 	report := ViolationInput{SubjectPath: file.Path, Path: "adapter/handler.ts", Line: 7, Message: "contract", FixHint: "use allowed importer"}
 	reportJSON, err := json.Marshal(report)
 	if err != nil {
