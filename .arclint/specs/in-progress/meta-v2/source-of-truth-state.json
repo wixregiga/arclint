@@ -1,0 +1,76 @@
+{
+  "schema_version": 2,
+  "architecture": "clingo-out-single-source",
+  "worktree": "/home/jofyi/.t3/worktrees/arclint/feat-clingo-ddd-fast-au-ee0f313eb0a9881c",
+  "epic_branch": "feat/clingo-ddd-fast-auto",
+  "epic_pr": {
+    "number": 218,
+    "url": "https://github.com/wixregiga/arclint/pull/218",
+    "base": "feat/clingo-ddd-classifier",
+    "head": "feat/clingo-ddd-fast-auto"
+  },
+  "branch": "feat/clingo-ddd-fast-auto",
+  "head_sha": "97c8cf65",
+  "active_pr": "PR-0",
+  "completed_steps": [
+    "audited_all_13_truth_and_generation_surfaces",
+    "locked_clingo_out_single_source_architecture"
+  ],
+  "in_progress_step": "commit_and_push_pr0_checkpoint_then_execute_pr_s1",
+  "next_exact_action": "Commit plan and state on feat/clingo-ddd-fast-auto, push PR #218 checkpoint, cut feat/clingo-sot-1-live-drift-and-gates, and execute PR-S1 end to end.",
+  "frozen_read_only_paths": [
+    "metamodel/clingo/canonical/*.lp",
+    "metamodel/clingo/AGENTS.md",
+    "branch:main",
+    "branch:feat/clingo-ddd-classifier",
+    "external:bexporter"
+  ],
+  "reload_files": [
+    ".arclint/specs/in-progress/meta-v2/source-of-truth-state.json",
+    ".arclint/specs/in-progress/meta-v2/source-of-truth-audit-and-plan.md",
+    "AGENTS.md"
+  ],
+  "open_owner_decisions": [],
+  "pr_stack": [
+    {
+      "id": "PR-0",
+      "branch": "feat/clingo-ddd-fast-auto",
+      "base": "feat/clingo-ddd-classifier",
+      "pr_number": 218,
+      "pr_url": "https://github.com/wixregiga/arclint/pull/218",
+      "status": "epic_baseline_open"
+    },
+    {
+      "id": "PR-S1",
+      "branch": "feat/clingo-sot-1-live-drift-and-gates",
+      "base": "feat/clingo-ddd-fast-auto",
+      "pr_number": null,
+      "pr_url": null,
+      "status": "next"
+    },
+    {
+      "id": "PR-S2",
+      "branch": "feat/clingo-sot-2-clingo-single-source",
+      "base": "feat/clingo-sot-1-live-drift-and-gates",
+      "pr_number": null,
+      "pr_url": null,
+      "status": "planned"
+    },
+    {
+      "id": "PR-S3",
+      "branch": "feat/clingo-sot-3-generated-mcp-cli-sdk",
+      "base": "feat/clingo-sot-2-clingo-single-source",
+      "pr_number": null,
+      "pr_url": null,
+      "status": "planned"
+    },
+    {
+      "id": "PR-S4",
+      "branch": "feat/clingo-sot-4-unified-skill-and-hooks",
+      "base": "feat/clingo-sot-3-generated-mcp-cli-sdk",
+      "pr_number": null,
+      "pr_url": null,
+      "status": "planned"
+    }
+  ]
+}
