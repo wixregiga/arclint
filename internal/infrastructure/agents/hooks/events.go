@@ -253,7 +253,7 @@ func (events *Events) advice(guidance []agent.Guidance) string {
 		case agent.ContextStep:
 			lines = append(lines, fmt.Sprintf("ArcLint workflow: %s changed before `arclint context` showed every Zone that owns it. Run `arclint context %s` to see those Zones, their contracts and the recorded domain that bind it.", paths, strings.Join(shellQuoted(given.Paths), " ")))
 		case agent.DomainStep:
-			lines = append(lines, fmt.Sprintf("ArcLint workflow: %s changed before the project's domain recording changed in this session. If this work introduces or changes a meaning, evaluate and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint meta` / `arclint domain define`) first, using the %s skill. If it does not, continue.", paths, vocab.SkillName))
+			lines = append(lines, fmt.Sprintf("ArcLint workflow: %s changed before the project's domain recording changed in this session. If this work introduces or changes a meaning, evaluate and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) first, using the %s skill. If it does not, continue.", paths, vocab.SkillName))
 		case agent.CheckStep:
 			lines = append(lines, fmt.Sprintf("ArcLint workflow: %s changed since the last `arclint check`. Run `arclint check .` and the project's tests before finishing.", paths))
 		}

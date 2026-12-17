@@ -13,7 +13,7 @@ import (
 const (
 	presentationFormatHuman = "human"
 	presentationFormatJSON  = "json"
-	metaCommandName         = "meta"
+	domainCommandName       = "domain"
 	flagFormat              = "--format"
 	flagNoColor             = "--no-color"
 )
@@ -33,8 +33,8 @@ func resolvePresentation(args []string, noColorEnv string, stdoutIsTTY bool) (cl
 	if isCompletionInvocation(args) {
 		return cli.RendererPlain, args, nil
 	}
-	if firstPositional(args) == metaCommandName {
-		norm, err := normalizeMetaArgs(args)
+	if isDomainWorkbenchInvocation(args) {
+		norm, err := normalizeDomainWorkbenchArgs(args)
 		if err != nil {
 			return "", nil, err
 		}
@@ -112,12 +112,72 @@ func isCompletionInvocation(args []string) bool {
 	}
 }
 
-// normalizeMetaArgs strips global --no-color and forwards any leading --format
-// into the meta subcommand so repositoryPath always sees args[0] == "meta".
-func normalizeMetaArgs(args []string) ([]string, error) {
+func domainSubcommand(args []string) (string, []string, bool) {
+	skipNext := false
+	seenDomain := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return "", nil, false
+		}
+		switch {
+		case skipNext:
+			skipNext = false
+		case !seenDomain && a == flagFormat:
+			skipNext = true
+		case !seenDomain && (strings.HasPrefix(a, flagFormat+"=") || a == flagNoColor || strings.HasPrefix(a, flagNoColor+"=")):
+		case strings.HasPrefix(a, "-"):
+		case !seenDomain:
+			if a != domainCommandName {
+				return "", nil, false
+			}
+			seenDomain = true
+		default:
+			return a, args[i+1:], true
+		}
+	}
+	return "", nil, false
+}
+
+func isDomainWorkbenchInvocation(args []string) bool {
+	sub, rest, ok := domainSubcommand(args)
+	if !ok {
+		return false
+	}
+	switch sub {
+	case "discover", "evaluate", "classify":
+		return true
+	case "schema":
+		for _, a := range rest {
+			if a == "--" {
+				break
+			}
+			if a == "--classifier" || a == "--classifier=true" || a == "--concepts" || strings.HasPrefix(a, "--concepts=") {
+				return true
+			}
+		}
+		return false
+	case "define":
+		for _, a := range rest {
+			if a == "--" {
+				break
+			}
+			if a == "-" || a == "--apply" || a == "--apply=true" || a == "--dry-run" || a == "--dry-run=true" ||
+				a == "--expected-revision" || strings.HasPrefix(a, "--expected-revision=") ||
+				a == "--digest" || strings.HasPrefix(a, "--digest=") {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func normalizeDomainWorkbenchArgs(args []string) ([]string, error) {
 	var rest []string
 	var leadFmt string
-	seenMeta, hasSubFmt := false, false
+	seenDomain, hasSubFmt := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -130,17 +190,17 @@ func normalizeMetaArgs(args []string) ([]string, error) {
 			if _, err := parseNoColorEqual(strings.TrimPrefix(a, flagNoColor+"=")); err != nil {
 				return nil, err
 			}
-		case !seenMeta && a == flagFormat:
+		case !seenDomain && a == flagFormat:
 			if i+1 >= len(args) {
 				return nil, fmt.Errorf("--format requires a value")
 			}
 			i++
 			leadFmt = args[i]
-		case !seenMeta && strings.HasPrefix(a, flagFormat+"="):
+		case !seenDomain && strings.HasPrefix(a, flagFormat+"="):
 			leadFmt = strings.TrimPrefix(a, flagFormat+"=")
 		default:
-			seenMeta = seenMeta || a == metaCommandName
-			hasSubFmt = hasSubFmt || (seenMeta && (a == flagFormat || strings.HasPrefix(a, flagFormat+"=")))
+			seenDomain = seenDomain || a == domainCommandName
+			hasSubFmt = hasSubFmt || (seenDomain && (a == flagFormat || strings.HasPrefix(a, flagFormat+"=")))
 			rest = append(rest, a)
 		}
 	}

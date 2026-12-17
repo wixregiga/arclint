@@ -49,7 +49,7 @@ type (
 		Missing       []string            `json:"missing,omitempty"`
 		NextQuestions []RankedQuestion    `json:"next_questions,omitempty"`
 	}
-	// DefineResult reports the outcome of a dry-run or applied meta define batch.
+	// DefineResult reports the outcome of a dry-run or applied evidence-gated domain define batch.
 	DefineResult struct {
 		Source   string               `json:"source"`
 		Applied  bool                 `json:"applied"`
@@ -88,6 +88,30 @@ var (
 	recordingLocksMu sync.Mutex
 	recordingLocks   = map[string]*sync.Mutex{}
 )
+
+func recordIfRevision(repo vocab.Repository, expectedRevision string, updated vocab.UbiquitousLanguage) (string, bool, error) {
+	if guarded, ok := repo.(vocab.RevisionGuardedRepository); ok {
+		curRev, matched, err := guarded.RecordIfRevision(expectedRevision, updated)
+		if err != nil {
+			return "", false, fmt.Errorf("record domain model: %w", err)
+		}
+		return curRev, matched, nil
+	}
+	mu := recordingLock(repo.Recording().Path())
+	mu.Lock()
+	defer mu.Unlock()
+	current, _, err := repo.RecordedLanguage()
+	if err != nil {
+		return "", false, fmt.Errorf("reload domain model: %w", err)
+	}
+	if curRev := current.Revision(); curRev != expectedRevision {
+		return curRev, false, nil
+	}
+	if err := repo.Record(updated); err != nil {
+		return "", false, fmt.Errorf("save domain model: %w", err)
+	}
+	return updated.Revision(), true, nil
+}
 
 func recordingLock(path string) *sync.Mutex {
 	key := filepath.Clean(strings.TrimSpace(path))
@@ -183,21 +207,15 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		return DefineResult{}, fmt.Errorf("define classified domain: apply requires expected_revision and digest from evaluate or dry-run")
 	}
 	if staged.dirty {
-		mu := recordingLock(uc.knowledge.Recording().Path())
-		mu.Lock()
-		defer mu.Unlock()
-		current, _, err := uc.knowledge.RecordedLanguage()
+		curRev, matched, err := recordIfRevision(uc.knowledge, liveRev, staged.lang)
 		if err != nil {
-			return DefineResult{}, fmt.Errorf("reload domain model: %w", err)
+			return DefineResult{}, err
 		}
-		if curRev := current.Revision(); curRev != liveRev {
+		if !matched {
 			res.Status = "stale_revision"
 			res.Revision = curRev
 			res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", liveRev, curRev)}
 			return res, nil
-		}
-		if err := uc.knowledge.Record(staged.lang); err != nil {
-			return DefineResult{}, fmt.Errorf("save domain model: %w", err)
 		}
 	}
 	res.Applied = true

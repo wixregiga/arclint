@@ -1,4 +1,4 @@
-package metaadapter
+package vocabcodec
 
 import (
 	"encoding/json"
@@ -39,21 +39,21 @@ const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
 
 // ValidateFormat checks output format before executing any command side effects.
 func (Codec) ValidateFormat(subcmd, format string) error {
-	if format == "" || format == "md" || format == "json" || (format == "yaml" && subcmd == "classify") {
+	if format == "" || format == "md" || format == "human" || format == "json" || (format == "yaml" && subcmd == "classify") {
 		return nil
 	}
 	allowed := "md, json"
 	if subcmd == "classify" {
 		allowed = "md, json, yaml"
 	}
-	return fmt.Errorf("unknown format %q for meta %s (%s)", format, subcmd, allowed)
+	return fmt.Errorf("unknown format %q for domain %s (%s)", format, subcmd, allowed)
 }
 
 // WriteSchema writes the executable black-box schema in md or json.
 func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error {
 	return render(w, doc, format, false, func(b *strings.Builder) {
 		if len(doc.LinkKinds) == 0 && len(doc.ConceptsDetail) > 0 {
-			b.WriteString("# ArcLint Meta Concept Schema\n\n")
+			b.WriteString("# ArcLint Domain Concept Schema\n\n")
 			for _, spec := range doc.ConceptsDetail {
 				fmt.Fprintf(b, "## `%s` (`%s`)\n", spec.Key, spec.ArclintKind)
 				if spec.Summary != "" {
@@ -72,7 +72,7 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 			return
 		}
 		audiences := strings.Join(vocab.Audiences(), "|")
-		fmt.Fprintf(b, "# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `meta evaluate [file|-] [--audience %s] [--expected-revision <rev>]`, `meta classify [file|-] [--compact] [--audience %s] [--all] [--no-rank] [--stream]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n%s\n", audiences, audiences, schemaExamples)
+		fmt.Fprintf(b, "# ArcLint Domain Workbench Contract\n\nCommands: `domain schema --classifier [--concepts <csv>]`, `domain discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `domain evaluate [file|-] [--audience %s] [--expected-revision <rev>]`, `domain classify [file|-] [--compact] [--audience %s] [--all] [--no-rank] [--stream]`, `domain define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n%s\n", audiences, audiences, schemaExamples)
 		writeRequiredFieldsMD(b)
 		b.WriteString("\n## Link Kinds (from canonical transfer rules)\n")
 		for _, k := range slices.Sorted(maps.Keys(doc.LinkKinds)) {
@@ -107,7 +107,7 @@ func writeTagList(b *strings.Builder, label string, items []string) {
 
 func writeRequiredFieldsMD(b *strings.Builder) {
 	model := vocab.DDD()
-	b.WriteString("## Required Fields (meta define)\n")
+	b.WriteString("## Required Fields (domain define)\n")
 	for _, term := range model.DefineOrder {
 		if term == "aggregate_root" {
 			continue
@@ -439,7 +439,7 @@ func render(w io.Writer, v any, format string, compactJSON bool, md func(*string
 			_ = json.Unmarshal(out, &generic)
 			out, err = yaml.Marshal(generic)
 		}
-	case "md", "":
+	case "md", "human", "":
 		var b strings.Builder
 		md(&b)
 		out = []byte(b.String())

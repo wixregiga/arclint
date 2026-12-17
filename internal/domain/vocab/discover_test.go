@@ -117,13 +117,21 @@ func TestScopeMatchesAndAliasCanonicalization(t *testing.T) {
 	t.Parallel()
 	matches := []DiscoveryMatch{
 		{Concept: "invariant", Context: "lending", Owner: "Loan", Name: "non-empty", MatchKind: matchExact},
+		{Concept: "repository", Context: "lending", Owner: "Loan", Name: "Repository", MatchKind: matchExact},
+		{Concept: "factory", Context: "lending", Owner: "Loan", Name: "Factory", MatchKind: matchExact},
 		{Concept: "value_object", Context: "lending", Name: "Copy", MatchKind: matchAlias},
 	}
 	if got := ScopeMatches(matches, "invariant", "lending", "Hold"); len(got) != 1 || got[0].Name != "Copy" {
 		t.Fatalf("expected Hold owner to exclude Loan invariant, got %+v", got)
 	}
-	if got := ScopeMatches(matches, "invariant", "lending", "Loan"); len(got) != 2 {
-		t.Fatalf("expected Loan owner to retain Loan invariant, got %+v", got)
+	if got := ScopeMatches(matches, "repository", "lending", "Hold"); len(got) != 1 || got[0].Name != "Copy" {
+		t.Fatalf("expected Hold owner to exclude Loan repository, got %+v", got)
+	}
+	if got := ScopeMatches(matches, "factory", "lending", "Hold"); len(got) != 1 || got[0].Name != "Copy" {
+		t.Fatalf("expected Hold owner to exclude Loan factory, got %+v", got)
+	}
+	if got := ScopeMatches(matches, "invariant", "lending", "Loan"); len(got) != 4 {
+		t.Fatalf("expected Loan owner to retain Loan matches, got %+v", got)
 	}
 	if got := CanonicalAliasName(matches, "value_object", "lending", ""); got != "Copy" {
 		t.Fatalf("expected canonical alias Copy, got %q", got)

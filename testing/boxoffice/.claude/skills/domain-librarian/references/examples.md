@@ -1,6 +1,6 @@
 # Domain Librarian Executable Reference Examples
 
-Use these shapes directly with the connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) or the equivalent `arclint meta` / `arclint domain` CLI commands.
+Use these shapes directly with the connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) or the equivalent `arclint domain` CLI commands.
 
 ## 1. Discover Existing Model and Scoped Predicates
 
@@ -18,14 +18,14 @@ MCP `domain_discover`:
 CLI equivalent:
 
 ```sh
-arclint meta discover --terms Loan,CallNumber --claims entity,invariant --context lending --level 3 --format json
+arclint domain discover --terms Loan,CallNumber --claims entity,invariant --context lending --level 3 --format json
 ```
 
 ## 2. Evaluate Sourced Claims and Preview Impact
 
 Prerequisite: the target bounded context (`lending`) already exists in the domain recording (or is included as a `bounded_context` item in the same batch), and `expected_revision` comes from `domain_discover`.
 
-MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --format json`):
+MCP `domain_evaluate` (or pipe the same JSON into `arclint domain evaluate - --format json`):
 
 ```json
 {
@@ -161,7 +161,7 @@ MCP `domain_evaluate` (or pipe the same JSON into `arclint meta evaluate - --for
 }
 ```
 
-When `status` is `"ready_to_define"`, inspect `impact.diff` (`created`, `updated`, `removed`, `changes`) and `impact.affected_refs`, obtain owner approval, then pass `define_request` unmodified to `domain_define` (or `arclint meta define - --apply --format json`).
+When `status` is `"ready_to_define"`, inspect `impact.diff` (`created`, `updated`, `removed`, `changes`) and `impact.affected_refs`, obtain owner approval, then pass `define_request` unmodified to `domain_define` (or `arclint domain define - --apply --format json`).
 
 ## 3. Deferred Technical Boundary and Transfer Links
 

@@ -110,10 +110,7 @@ func (uc RemoveDomainDefinition) ExecuteGuarded(req GuardedRemoveRequest) (Guard
 	if exp == "" {
 		return GuardedRemoveResult{}, fmt.Errorf("remove domain: expected_revision is required")
 	}
-	mu := recordingLock(uc.knowledge.Recording().Path())
-	mu.Lock()
-	defer mu.Unlock()
-	before, _, err := uc.knowledge.RecordedLanguage()
+	before, found, err := uc.knowledge.RecordedLanguage()
 	if err != nil {
 		return GuardedRemoveResult{}, fmt.Errorf("load domain model: %w", err)
 	}
@@ -127,24 +124,35 @@ func (uc RemoveDomainDefinition) ExecuteGuarded(req GuardedRemoveRequest) (Guard
 		res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", exp, liveRev)}
 		return res, nil
 	}
+	staged := &stagedRepo{rec: uc.knowledge.Recording(), lang: before, found: found}
+	stager, err := NewRemoveDomainDefinition(staged)
+	if err != nil {
+		return GuardedRemoveResult{}, fmt.Errorf("remove domain: %w", err)
+	}
 	concept := strings.ToLower(strings.TrimSpace(req.Concept))
 	var out DomainRemoveResult
 	if concept == domainRelation || concept == conceptContextRelation {
-		out, err = uc.ExecuteRelation(req.From, req.To)
+		out, err = stager.ExecuteRelation(req.From, req.To)
 	} else {
-		out, err = uc.Execute(concept, req.Context, req.Owner, req.Name)
+		out, err = stager.Execute(concept, req.Context, req.Owner, req.Name)
 	}
 	if err != nil {
 		return GuardedRemoveResult{}, err
 	}
-	after, _, err := uc.knowledge.RecordedLanguage()
+	curRev, matched, err := recordIfRevision(uc.knowledge, liveRev, staged.lang)
 	if err != nil {
-		return GuardedRemoveResult{}, fmt.Errorf("reload domain model: %w", err)
+		return GuardedRemoveResult{}, err
 	}
-	diff := before.SummaryDiff(after)
+	if !matched {
+		res.Status = evalStatusStaleRevision
+		res.Revision = curRev
+		res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", exp, curRev)}
+		return res, nil
+	}
+	diff := before.SummaryDiff(staged.lang)
 	res.Status = "removed"
 	res.Removed = true
-	res.Revision = after.Revision()
+	res.Revision = curRev
 	res.Diff = &diff
 	res.Also = out.Also
 	return res, nil

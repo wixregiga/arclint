@@ -106,6 +106,15 @@ contexts:
               the repository, the directory that holds the ruleset.
             verified_by:
               - internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingStaysInsideTheRepository
+          cross-process-revision-guarded-write:
+            statement: >-
+              Applying a revision-guarded update to a DomainRecording serializes
+              reload, revision verification, and atomic write across processes
+              so concurrent updates never overwrite each other.
+            verified_by:
+              - internal/infrastructure/vocab/lock_test.go:TestCrossProcessRecordingLockSerializesWriters
+              - internal/infrastructure/vocab/yaml/record_if_revision_test.go:TestRecordIfRevisionSerializesConcurrentWriters
+              - internal/infrastructure/vocab/cml/record_if_revision_test.go:TestRecordIfRevisionRejectsStaleRevision
       WordLimit:
         definition: >-
           The most words one kind of recorded text may hold: 40 for an entry's
@@ -178,9 +187,9 @@ contexts:
               conflict-free local evidence and preserves conflicting polarities
               when probing next questions.
             verified_by:
-              - internal/infrastructure/metamodel/clingo/clingo_test.go:TestReverseBridgeRequiresCleanEvidence
-              - internal/infrastructure/metamodel/clingo/clingo_test.go:TestRankingProbePreservesConflictingDerivedPolarity
-              - internal/infrastructure/metamodel/clingo/clingo_test.go:TestDeepCrossCandidateTraceChain
+              - internal/infrastructure/vocab/clingo/clingo_test.go:TestReverseBridgeRequiresCleanEvidence
+              - internal/infrastructure/vocab/clingo/clingo_test.go:TestRankingProbePreservesConflictingDerivedPolarity
+              - internal/infrastructure/vocab/clingo/clingo_test.go:TestDeepCrossCandidateTraceChain
       UbiquitousLanguage:
         definition: >-
           Validated project Ubiquitous Language holding the project name,
@@ -201,7 +210,7 @@ contexts:
               edit.
             verified_by:
               - internal/domain/vocab/revision_test.go:TestUbiquitousLanguageRevisionIgnoresLinesAndRecording
-              - internal/application/meta_usecases_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply
+              - internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply
           summary-diff-tracks-semantic-changes:
             statement: >-
               SummaryDiff reports every created, updated, and removed entry and
@@ -210,9 +219,9 @@ contexts:
               - internal/domain/vocab/revision_test.go:TestUbiquitousLanguageSummaryDiff
           owner-scoped-nested-matching:
             statement: >-
-              Matching a nested entity, invariant, or assertion against
-              UbiquitousLanguage scopes by context and owner so identical keys
-              under distinct owners never collide.
+              Matching an owner-scoped entity, invariant, assertion, repository,
+              or factory against UbiquitousLanguage scopes by context and owner
+              so distinct owners never collide.
             verified_by:
               - internal/domain/vocab/discover_test.go:TestScopeMatchesAndAliasCanonicalization
               - internal/application/discover_evaluate_test.go:TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly
@@ -230,7 +239,7 @@ contexts:
               updates.
             verified_by:
               - internal/domain/vocab/language_test.go:TestUbiquitousLanguageResolveContext
-              - internal/application/meta_usecases_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply
+              - internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply
       VerifyingTest:
         definition: >-
           Repository-relative test file path and test name spelled path:name,

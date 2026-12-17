@@ -76,9 +76,9 @@ zones:
   lipgloss_report:
     paths: "internal/delivery/cli/adapters/report/lipgloss/**"
     description: "The only package permitted to import Lipgloss."
-  meta_codec_adapter:
-    paths: "internal/delivery/cli/adapters/meta/**"
-    description: "The YAML/JSON codec and formatter adapter for meta CLI commands."
+  vocab_codec_adapter:
+    paths: "internal/delivery/cli/adapters/vocab/**"
+    description: "The YAML/JSON codec and formatter adapter for domain workbench CLI commands."
   mcp_interface:
     paths: "internal/delivery/mcp/*.go"
     description: "Framework-neutral MCP tool definitions, schemas, and server adapter port."
@@ -365,7 +365,7 @@ rules:
       excludeFolders: ["files"]
 
   infrastructure/sibling-vocab-adapters-independent:
-    rationale: "Sibling vocabulary format adapters under vocab/ stay decoupled."
+    rationale: "Sibling vocabulary adapters under vocab/ stay decoupled."
     on: infrastructure
     uses: adapter-folder-isolation
     with:
@@ -377,13 +377,6 @@ rules:
     uses: adapter-folder-isolation
     with:
       root: "internal/infrastructure/agents/"
-
-  infrastructure/sibling-metamodel-adapters-independent:
-    rationale: "Sibling metamodel solver adapters under metamodel/ stay decoupled."
-    on: infrastructure
-    uses: adapter-folder-isolation
-    with:
-      root: "internal/infrastructure/metamodel/"
 
   infrastructure/no-panic:
     rationale: "Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation."
@@ -491,9 +484,9 @@ rules:
     imports:
       internal: [delivery, application, domain]
 
-  delivery/meta-codec-sealed:
-    rationale: "The meta CLI codec adapter imports delivery, application, and domain."
-    on: meta_codec_adapter
+  delivery/vocab-codec-sealed:
+    rationale: "The domain workbench CLI codec adapter imports delivery, application, and domain."
+    on: vocab_codec_adapter
     imports:
       internal: [delivery, application, domain]
 
@@ -534,7 +527,7 @@ rules:
     rationale: "Composition imports every Zone it wires except the sealed report renderers and MCP SDK adapter."
     on: composition
     imports:
-      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, meta_codec_adapter, mcp_interface, mcp_factory]
+      internal: [delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, vocab_codec_adapter, mcp_interface, mcp_factory]
 
   composition/main-present:
     rationale: "The arclint binary has a main."
@@ -700,9 +693,9 @@ rules:
     on: mcp_sdk_adapter
     imported_by: [mcp_factory]
 
-  delivery/meta-codec-composition-only:
-    rationale: "Only composition imports the meta CLI codec adapter."
-    on: meta_codec_adapter
+  delivery/vocab-codec-composition-only:
+    rationale: "Only composition imports the domain workbench CLI codec adapter."
+    on: vocab_codec_adapter
     imported_by: [composition]
 
   # cli_interface, cli_factory, cobra_adapter, report_factory, and the

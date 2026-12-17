@@ -1,0 +1,17 @@
+rule: "delivery/vocab-codec-composition-only"
+files:
+  go.mod: |
+    module fixture
+
+    go 1.26
+  internal/delivery/cli/cli.go: |
+    package cli
+
+    import _ "fixture/internal/delivery/cli/adapters/vocab"
+  internal/delivery/cli/adapters/vocab/decode.go: |
+    package vocabcodec
+expect:
+  - kind: violation
+    path: internal/delivery/cli/cli.go
+    line: 3
+    message: "Zone \"vocab_codec_adapter\" is protected (importable only by [\"composition\"]); import of \"fixture/internal/delivery/cli/adapters/vocab\" from Zone(s) [\"cli_interface\", \"delivery\", \"source\"]"

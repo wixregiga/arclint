@@ -515,15 +515,19 @@ func isStopWord(w string) bool {
 	return discoveryStopWords[w]
 }
 
-// ScopeMatches filters discovery matches by context and, for nested entries, by owner.
+// ScopeMatches filters discovery matches by context and, for owner-scoped entries, by owner.
 func ScopeMatches(matches []DiscoveryMatch, concept, ctxName, owner string) []DiscoveryMatch {
-	nested := concept == string(ConceptEntity) || concept == string(ConceptInvariant) || concept == string(ConceptAssertion)
+	ownerScoped := concept == string(ConceptEntity) ||
+		concept == string(ConceptInvariant) ||
+		concept == string(ConceptAssertion) ||
+		concept == propRepository ||
+		concept == propFactory
 	var out []DiscoveryMatch
 	for _, m := range matches {
 		if ctxName != "" && m.Context != "" && !strings.EqualFold(m.Context, ctxName) {
 			continue
 		}
-		if nested && owner != "" && m.Owner != "" && !strings.EqualFold(m.Owner, owner) {
+		if ownerScoped && owner != "" && m.Owner != "" && !strings.EqualFold(m.Owner, owner) {
 			continue
 		}
 		out = append(out, m)

@@ -16,20 +16,20 @@ import (
 
 func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	t.Parallel()
-	r, rest, err := resolvePresentation([]string{"meta", "classify", "--format", "yaml", "-"}, "", true)
+	r, rest, err := resolvePresentation([]string{"domain", "classify", "--format", "yaml", "-"}, "", true)
 	if err != nil || r != cli.RendererPlain || len(rest) != 5 || rest[3] != "yaml" {
 		t.Fatalf("meta should preserve --format untouched: r=%s rest=%v err=%v", r, rest, err)
 	}
-	r, rest, err = resolvePresentation([]string{"--format", "json", "meta", "discover", "/tmp/other-repo"}, "", true)
+	r, rest, err = resolvePresentation([]string{"--format", "json", "domain", "discover", "/tmp/other-repo"}, "", true)
 	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
 		t.Fatalf("leading --format before meta discover lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
-	r, rest, err = resolvePresentation([]string{"--no-color", "meta", "discover", "/tmp/other-repo"}, "", true)
+	r, rest, err = resolvePresentation([]string{"--no-color", "domain", "discover", "/tmp/other-repo"}, "", true)
 	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
 		t.Fatalf("leading --no-color before meta discover lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
-	r, rest, err = resolvePresentation([]string{"--format", "bogus", "meta", "define", "--apply", "--", "-"}, "", true)
-	if err != nil || r != cli.RendererPlain || strings.Join(rest, " ") != "meta define --format bogus --apply -- -" {
+	r, rest, err = resolvePresentation([]string{"--format", "bogus", "domain", "define", "--apply", "--", "-"}, "", true)
+	if err != nil || r != cli.RendererPlain || strings.Join(rest, " ") != "domain define --format bogus --apply -- -" {
 		t.Fatalf("leading --format before -- lost flag: r=%s rest=%v err=%v", r, rest, err)
 	}
 	r, rest, err = resolvePresentation([]string{"check", "--format", "json", "."}, "", true)
@@ -38,7 +38,11 @@ func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	}
 	r, rest, err = resolvePresentation([]string{"domain", "--format=json"}, "", true)
 	if err != nil || r != cli.RendererJSON || len(rest) != 1 {
-		t.Fatalf("non-meta domain --format=json must stay unchanged: r=%s rest=%v err=%v", r, rest, err)
+		t.Fatalf("non-workbench domain --format=json must stay unchanged: r=%s rest=%v err=%v", r, rest, err)
+	}
+	r, rest, err = resolvePresentation([]string{"domain", "define", "value_object", "Money", "--format", "json"}, "", true)
+	if err != nil || r != cli.RendererJSON || len(rest) != 4 {
+		t.Fatalf("single-entry domain define --format json must stay unchanged: r=%s rest=%v err=%v", r, rest, err)
 	}
 }
 
@@ -47,7 +51,7 @@ func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 	dir := t.TempDir()
 	runMetaBin(t, dir, "", 0, "init")
 
-	schemaMD := runMetaBin(t, dir, "", 0, "meta", "schema", "--format", "md")
+	schemaMD := runMetaBin(t, dir, "", 0, "domain", "schema", "--classifier", "--format", "md")
 	if strings.ContainsRune(schemaMD, '\u2014') {
 		t.Fatalf("schema output must not contain em dashes")
 	}
@@ -58,15 +62,15 @@ func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 		t.Fatalf("expected schema required-fields table to mark aggregate identity as required when creating:\n%s", schemaMD)
 	}
 
-	clsOut := runMetaBin(t, dir, classifyYAML, 0, "meta", "classify", "--format", "md", "-")
+	clsOut := runMetaBin(t, dir, classifyYAML, 0, "domain", "classify", "--format", "md", "-")
 	if !strings.Contains(clsOut, "Active book loan") {
 		t.Fatalf("expected Label preserved in Markdown output:\n%s", clsOut)
 	}
-	confOut := runMetaBin(t, dir, conflictYAML, 0, "meta", "classify", "--format", "md", "-")
+	confOut := runMetaBin(t, dir, conflictYAML, 0, "domain", "classify", "--format", "md", "-")
 	if !strings.Contains(confOut, "**Conflict**") || !strings.Contains(confOut, "Stakeholder A") || !strings.Contains(confOut, "Stakeholder B") {
 		t.Fatalf("expected Conflict with both stakeholder quotes from schema Conflict Encoding example:\n%s", confOut)
 	}
-	dryRaw := runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	dryRaw := runMetaBin(t, dir, defineYAML, 0, "domain", "define", "--dry-run", "--format", "json", "-")
 	var dryOut struct {
 		Revision string `json:"revision"`
 		Digest   string `json:"digest"`
@@ -74,8 +78,8 @@ func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 	if err := json.Unmarshal([]byte(dryRaw), &dryOut); err != nil || dryOut.Revision == "" || dryOut.Digest == "" {
 		t.Fatalf("expected revision and digest from schema Define Example dry-run: err=%v out=%s", err, dryRaw)
 	}
-	runMetaBin(t, dir, defineYAML, 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, defineYAML, 0, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
+	runMetaBin(t, dir, defineYAML, 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, defineYAML, 0, "domain", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
 	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
 	if !strings.Contains(checkOut, "0 active finding") {
 		t.Fatalf("expected 0 active findings after executing schema Define Example:\n%s", checkOut)
@@ -90,19 +94,19 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	before, _ := os.ReadFile(domainPath)
 
 	validOne := `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles book loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Lending is a model boundary., yes: [model_boundary, consistent_terms]}]}]`
-	runMetaBin(t, dir, validOne, 2, "meta", "define", "--apply", "--format", "bogus", "-")
-	runMetaBin(t, dir, validOne, 2, "--format", "bogus", "meta", "define", "--apply", "--", "-")
+	runMetaBin(t, dir, validOne, 2, "domain", "define", "--apply", "--format", "bogus", "-")
+	runMetaBin(t, dir, validOne, 2, "--format", "bogus", "domain", "define", "--apply", "--", "-")
 	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
 		t.Fatalf("define --apply with bogus --format wrote disk!")
 	}
-	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, "{}\n", 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, "project: {}\n", 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, validOne+"\n---\nitmes: []\n", 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, `items: [{id: r1, concept: conformist, name: r1, evidence: [{source_kind: developer_decision, source: Design, quote: Adopts upstream., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}]`, 2, "meta", "define", "--apply", "-")
-	runMetaBin(t, dir, `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`, 2, "meta", "define", "--dry-run", "-")
-	runMetaBin(t, dir, "itmes: []\n", 2, "meta", "classify", "-")
-	runMetaBin(t, dir, "items: [{id: x}]\n---\nitmes: []\n", 2, "meta", "classify", "-")
+	runMetaBin(t, dir, "itmes: []\n", 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, "{}\n", 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, "project: {}\n", 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, validOne+"\n---\nitmes: []\n", 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, `items: [{id: r1, concept: conformist, name: r1, evidence: [{source_kind: developer_decision, source: Design, quote: Adopts upstream., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}]`, 2, "domain", "define", "--apply", "-")
+	runMetaBin(t, dir, `items: [{id: lending, concept: bounded_context, name: lending, definition: Book loans., facts: {model_boundary: true, setting: true, consistent_terms: true}}]`, 2, "domain", "define", "--dry-run", "-")
+	runMetaBin(t, dir, "itmes: []\n", 2, "domain", "classify", "-")
+	runMetaBin(t, dir, "items: [{id: x}]\n---\nitmes: []\n", 2, "domain", "classify", "-")
 	if after, _ := os.ReadFile(domainPath); !bytes.Equal(before, after) {
 		t.Fatalf("rejected define inputs wrote disk!")
 	}
@@ -112,27 +116,27 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	if err := os.WriteFile(streamFile, []byte(line+line), 0o644); err != nil {
 		t.Fatalf("write stream file: %v", err)
 	}
-	streamOut := runMetaBin(t, dir, "", 0, "meta", "classify", "--stream", streamFile)
+	streamOut := runMetaBin(t, dir, "", 0, "domain", "classify", "--stream", streamFile)
 	if lines := strings.Split(strings.TrimSpace(streamOut), "\n"); len(lines) != 2 {
 		t.Fatalf("expected 2 NDJSON lines from positional stream file, got %d:\n%s", len(lines), streamOut)
 	}
 
-	openMD := runMetaBin(t, dir, "items: [{id: blank, label: Open candidate}]\n", 0, "meta", "classify", "--format", "md", "-")
+	openMD := runMetaBin(t, dir, "items: [{id: blank, label: Open candidate}]\n", 0, "domain", "classify", "--format", "md", "-")
 	if !strings.Contains(openMD, "\n5. `") {
 		t.Fatalf("expected all top-5 questions in Markdown output:\n%s", openMD)
 	}
-	compactOut := runMetaBin(t, dir, "items: [{id: agg, check: [aggregate], facts: {invariant_boundary: true, immediate_exclusivity_required: true}}]\n", 0, "meta", "classify", "--compact", "--audience", "owner", "--format", "json", "-")
+	compactOut := runMetaBin(t, dir, "items: [{id: agg, check: [aggregate], facts: {invariant_boundary: true, immediate_exclusivity_required: true}}]\n", 0, "domain", "classify", "--compact", "--audience", "owner", "--format", "json", "-")
 	if !strings.Contains(compactOut, `"status":"Deferred"`) || strings.Contains(compactOut, `"next_questions"`) {
 		t.Fatalf("expected compact owner classify to preserve Deferred and omit developer questions:\n%s", compactOut)
 	}
-	scopedSchema := runMetaBin(t, dir, "", 0, "meta", "schema", "--concepts", "entity,invariant", "--format", "json")
+	scopedSchema := runMetaBin(t, dir, "", 0, "domain", "schema", "--concepts", "entity,invariant", "--format", "json")
 	if !strings.Contains(scopedSchema, `"value_object"`) || strings.Contains(scopedSchema, `"big_ball_of_mud"`) {
 		t.Fatalf("expected scoped concept schema:\n%s", scopedSchema)
 	}
 
 	otherDir := t.TempDir()
 	runMetaBin(t, otherDir, "", 0, "init")
-	otherDry := runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	otherDry := runMetaBin(t, otherDir, validOne, 0, "domain", "define", "--dry-run", "--format", "json", "-")
 	var otherGuard struct {
 		Revision string `json:"revision"`
 		Digest   string `json:"digest"`
@@ -140,12 +144,12 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 	if err := json.Unmarshal([]byte(otherDry), &otherGuard); err != nil || otherGuard.Revision == "" || otherGuard.Digest == "" {
 		t.Fatalf("dry-run otherDir: err=%v out=%s", err, otherDry)
 	}
-	runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--expected-revision", otherGuard.Revision, "--digest", otherGuard.Digest, "--apply", "-")
-	discJSON := runMetaBin(t, dir, "", 0, "--format", "json", "meta", "discover", "--terms", "lending", otherDir)
+	runMetaBin(t, otherDir, validOne, 0, "domain", "define", "--expected-revision", otherGuard.Revision, "--digest", otherGuard.Digest, "--apply", "-")
+	discJSON := runMetaBin(t, dir, "", 0, "--format", "json", "domain", "discover", "--terms", "lending", otherDir)
 	if !strings.Contains(discJSON, `"name": "lending"`) {
 		t.Fatalf("expected --format json meta discover <otherDir> to read otherDir, got:\n%s", discJSON)
 	}
-	discNoColor := runMetaBin(t, dir, "", 0, "--no-color", "meta", "discover", "--terms", "lending", otherDir)
+	discNoColor := runMetaBin(t, dir, "", 0, "--no-color", "domain", "discover", "--terms", "lending", otherDir)
 	if !strings.Contains(discNoColor, "lending") {
 		t.Fatalf("expected --no-color meta discover <otherDir> to read otherDir, got:\n%s", discNoColor)
 	}
@@ -180,7 +184,7 @@ rules:
 	}
 	for _, phrase := range []string{"Uses Cobra commands.", "Managed by CobraHandler.", "Built with Co bra."} {
 		bad := `items: [{id: lending, concept: bounded_context, name: lending, definition: "` + phrase + `", evidence: [{source_kind: owner_answer, source: Owner, quote: Lending handles loans., yes: [setting]}, {source_kind: developer_decision, source: Design, quote: Lending is a model boundary., yes: [model_boundary, consistent_terms]}]}]`
-		out := runMetaBin(t, dir, bad, 1, "meta", "define", "--apply", "-")
+		out := runMetaBin(t, dir, bad, 1, "domain", "define", "--apply", "-")
 		if !strings.Contains(strings.ToLower(out), "cobra") {
 			t.Fatalf("expected adapter-vocab violation for %q, got:\n%s", phrase, out)
 		}
@@ -220,7 +224,7 @@ links:
   - [one-active-loan, governs_boundary, loan-boundary]
   - [Loan, root_candidate_of, loan-boundary]
 `
-	clsOut := runMetaBin(t, dir, classifyInput, 0, "meta", "classify", "--format", "json", "-")
+	clsOut := runMetaBin(t, dir, classifyInput, 0, "domain", "classify", "--format", "json", "-")
 	var clsRep struct {
 		Items []struct {
 			ID       string      `json:"id"`
@@ -280,7 +284,7 @@ links:
   - {id: LoanAgg, concept: aggregate, context: lending, name: Loan, definition: Checkout., identity: LoanID, evidence: [{source_kind: owner_answer, source: Owner, quote: Block conflicts immediately., yes: [immediate_exclusivity_required, invariant_boundary]}, {source_kind: developer_decision, source: Design, quote: Single transactional root., yes: [cluster, one_root, atomic_change, temporary_reference, enforcement]}]}
   - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked individually., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root entity., yes: [root_entity]}]}`,
 	} {
-		runMetaBin(t, dir, badYAML, 1, "meta", "define", "--apply", "-")
+		runMetaBin(t, dir, badYAML, 1, "domain", "define", "--apply", "-")
 		if after, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, after) {
 			t.Fatalf("refused define %s wrote disk!", name)
 		}
@@ -305,11 +309,11 @@ items:
 relations:
   - {from: catalog, to: lending, kind: conformist, description: Lending consumes catalog titles as published., evidence: [{source_kind: developer_decision, source: Design, quote: Adopts catalog titles without translation., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}
 `
-	runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--dry-run", "-")
+	runMetaBin(t, dir, goodDefine, 0, "domain", "define", "--dry-run", "-")
 	if afterDry, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterDry) {
 		t.Fatalf("dry-run must leave domain.arclint.yaml untouched")
 	}
-	dryJSON := runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--dry-run", "--format", "json", "-")
+	dryJSON := runMetaBin(t, dir, goodDefine, 0, "domain", "define", "--dry-run", "--format", "json", "-")
 	var dryOut struct {
 		Status   string `json:"status"`
 		Revision string `json:"revision"`
@@ -321,12 +325,12 @@ relations:
 	if err := json.Unmarshal([]byte(dryJSON), &dryOut); err != nil || dryOut.Status != "dry_run" || dryOut.Revision == "" || dryOut.Digest == "" || len(dryOut.Diff.Created) == 0 {
 		t.Fatalf("unexpected dry-run JSON: err=%v out=%s", err, dryJSON)
 	}
-	runMetaBin(t, dir, goodDefine, 1, "meta", "define", "--expected-revision", "sha256:bad", "--apply", "-")
-	runMetaBin(t, dir, goodDefine, 1, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", "sha256:bad", "--apply", "-")
+	runMetaBin(t, dir, goodDefine, 1, "domain", "define", "--expected-revision", "sha256:bad", "--apply", "-")
+	runMetaBin(t, dir, goodDefine, 1, "domain", "define", "--expected-revision", dryOut.Revision, "--digest", "sha256:bad", "--apply", "-")
 	if afterGuard, _ := os.ReadFile(domainPath); !bytes.Equal(beforeDisk, afterGuard) {
 		t.Fatalf("failed revision/digest guard modified domain.arclint.yaml")
 	}
-	applyOut := runMetaBin(t, dir, goodDefine, 0, "meta", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
+	applyOut := runMetaBin(t, dir, goodDefine, 0, "domain", "define", "--expected-revision", dryOut.Revision, "--digest", dryOut.Digest, "--apply", "-")
 	if !strings.Contains(applyOut, "Created:") || !strings.Contains(applyOut, "Revision:") {
 		t.Fatalf("expected structured diff and revision in apply output:\n%s", applyOut)
 	}
@@ -340,7 +344,7 @@ relations:
 	}
 	rootBypassExisting := `items:
   - {id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: NotARepo, factory: NotAFactory, evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked individually., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root entity., yes: [root_entity]}]}`
-	runMetaBin(t, dir, rootBypassExisting, 1, "meta", "define", "--apply", "-")
+	runMetaBin(t, dir, rootBypassExisting, 1, "domain", "define", "--apply", "-")
 	if afterRootBypass, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterRootBypass) {
 		t.Fatalf("aggregate_root unverified repo/factory on existing aggregate wrote disk!")
 	}
@@ -349,12 +353,12 @@ relations:
 		"whitespace-factory": `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, factory: " ", evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root., yes: [root_entity]}]}]`,
 		"whitespace-both":    `items: [{id: LoanRoot, concept: aggregate_root, context: lending, name: Loan, repository: " ", factory: " ", evidence: [{source_kind: owner_answer, source: Owner, quote: Tracked., yes: [identity, continuity]}, {source_kind: developer_decision, source: Design, quote: Root., yes: [root_entity]}]}]`,
 	} {
-		runMetaBin(t, dir, blankYAML, 2, "meta", "define", "--apply", "-")
+		runMetaBin(t, dir, blankYAML, 2, "domain", "define", "--apply", "-")
 		if afterBlank, _ := os.ReadFile(domainPath); !bytes.Equal(saved, afterBlank) {
 			t.Fatalf("%s modified domain.arclint.yaml!", name)
 		}
 	}
-	yamlDisc := runMetaBin(t, dir, "", 0, "meta", "discover", "--context", "lending", "--level", "3", "--format", "json")
+	yamlDisc := runMetaBin(t, dir, "", 0, "domain", "discover", "--context", "lending", "--level", "3", "--format", "json")
 	if !strings.Contains(yamlDisc, `"open_questions"`) || !strings.Contains(yamlDisc, `"grace-period-days"`) {
 		t.Fatalf("expected open_questions in YAML discover: %s", yamlDisc)
 	}
@@ -368,7 +372,7 @@ relations:
 		t.Fatalf("write cml copy: %v", err)
 	}
 	_ = os.Remove(filepath.Join(dir, "domain.arclint.cml"))
-	cmlDisc := runMetaBin(t, cmlDir, "", 0, "meta", "discover", "--terms", "Loan", "--format", "json")
+	cmlDisc := runMetaBin(t, cmlDir, "", 0, "domain", "discover", "--terms", "Loan", "--format", "json")
 	if !strings.Contains(cmlDisc, `"found": true`) || !strings.Contains(cmlDisc, `"Loan"`) {
 		t.Fatalf("expected valid CML discover: %s", cmlDisc)
 	}
@@ -383,7 +387,7 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	runMetaBin(t, dir, "", 0, "init")
 
-	discRaw := runMetaBin(t, dir, "", 0, "meta", "discover", "--terms", "CallNumber", "--claims", "value_object", "--format", "json")
+	discRaw := runMetaBin(t, dir, "", 0, "domain", "discover", "--terms", "CallNumber", "--claims", "value_object", "--format", "json")
 	var disc struct {
 		Revision   string `json:"revision"`
 		Concepts   []any  `json:"concepts"`
@@ -393,17 +397,17 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected discover output: err=%v raw=%s", err, discRaw)
 	}
 
-	presOut := runMetaBin(t, dir, `{"intent":"presentation"}`, 0, "meta", "evaluate", "--format", "json", "-")
+	presOut := runMetaBin(t, dir, `{"intent":"presentation"}`, 0, "domain", "evaluate", "--format", "json", "-")
 	if !strings.Contains(presOut, `"no_domain_change"`) {
 		t.Fatalf("expected presentation short-circuit:\n%s", presOut)
 	}
 
-	focusOut := runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber"}]}`, 0, "meta", "evaluate", "--format", "json", "-")
+	focusOut := runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber"}]}`, 0, "domain", "evaluate", "--format", "json", "-")
 	if !strings.Contains(focusOut, `"needs_focus"`) || !strings.Contains(focusOut, `"canonical_claims"`) {
 		t.Fatalf("expected needs_focus without unrestricted ranking:\n%s", focusOut)
 	}
 
-	runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber","claim":"value_object","evidence":[{"source_kind":"assumption","source":"agent","quote":"guess","yes":["value_equality"]}]}]}`, 2, "meta", "evaluate", "--format", "json", "-")
+	runMetaBin(t, dir, `{"items":[{"id":"lending/CallNumber","claim":"value_object","evidence":[{"source_kind":"assumption","source":"agent","quote":"guess","yes":["value_equality"]}]}]}`, 2, "domain", "evaluate", "--format", "json", "-")
 
 	evalReq := `{
   "expected_revision": "` + disc.Revision + `",
@@ -432,7 +436,7 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
     }
   ]
 }`
-	evalRaw := runMetaBin(t, dir, evalReq, 0, "meta", "evaluate", "--format", "json", "-")
+	evalRaw := runMetaBin(t, dir, evalReq, 0, "domain", "evaluate", "--format", "json", "-")
 	var evalOut struct {
 		Status        string          `json:"status"`
 		DefineRequest json.RawMessage `json:"define_request"`
@@ -441,12 +445,12 @@ func TestMetaDiscoverEvaluateDefineRoundTrip(t *testing.T) {
 		t.Fatalf("expected ready_to_define with define_request: err=%v raw=%s", err, evalRaw)
 	}
 
-	applyOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "meta", "define", "--apply", "--format", "json", "-")
+	applyOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "domain", "define", "--apply", "--format", "json", "-")
 	if !strings.Contains(applyOut, `"applied": true`) {
 		t.Fatalf("expected define --apply to succeed from evaluate define_request:\n%s", applyOut)
 	}
 
-	staleOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 1, "meta", "define", "--apply", "--format", "json", "-")
+	staleOut := runMetaBin(t, dir, string(evalOut.DefineRequest), 1, "domain", "define", "--apply", "--format", "json", "-")
 	if !strings.Contains(staleOut, `"stale_revision"`) {
 		t.Fatalf("expected replaying stale define_request to fail closed:\n%s", staleOut)
 	}
@@ -676,11 +680,11 @@ func TestEvidenceSourceCompatibilityMCPAndCLIParity(t *testing.T) {
     }]
   }]
 }`
-	cliEvalErr := runMetaBin(t, dir, badPayload, 2, "meta", "evaluate", "--format", "json", "-")
+	cliEvalErr := runMetaBin(t, dir, badPayload, 2, "domain", "evaluate", "--format", "json", "-")
 	if !strings.Contains(cliEvalErr, "EVIDENCE_SOURCE_MISMATCH") || !strings.Contains(cliEvalErr, "one_root") {
 		t.Fatalf("expected CLI meta evaluate EVIDENCE_SOURCE_MISMATCH, got:\n%s", cliEvalErr)
 	}
-	cliDefErr := runMetaBin(t, dir, badPayload, 2, "meta", "define", "--apply", "--format", "json", "-")
+	cliDefErr := runMetaBin(t, dir, badPayload, 2, "domain", "define", "--apply", "--format", "json", "-")
 	if !strings.Contains(cliDefErr, "EVIDENCE_SOURCE_MISMATCH") || !strings.Contains(cliDefErr, "one_root") {
 		t.Fatalf("expected CLI meta define EVIDENCE_SOURCE_MISMATCH, got:\n%s", cliDefErr)
 	}
@@ -851,7 +855,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	runMetaBin(t, dir, "", 0, "init")
 	runMetaBin(t, dir, "", 0, "domain", "define", "bounded_context", "lending", "--definition", "Member loans and overdue fines.")
 
-	discRaw := runMetaBin(t, dir, "", 0, "meta", "discover", "--terms", "Loan,CallNumber", "--claims", "entity,invariant", "--context", "lending", "--level", "3", "--format", "json")
+	discRaw := runMetaBin(t, dir, "", 0, "domain", "discover", "--terms", "Loan,CallNumber", "--claims", "entity,invariant", "--context", "lending", "--level", "3", "--format", "json")
 	var disc struct {
 		Revision string `json:"revision"`
 	}
@@ -860,7 +864,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	}
 
 	evalJSON := strings.ReplaceAll(extractJSONBlock(t, md, "## 2. Evaluate Sourced Claims and Preview Impact"), "sha256:<revision-from-discover>", disc.Revision)
-	evalRaw := runMetaBin(t, dir, evalJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	evalRaw := runMetaBin(t, dir, evalJSON, 0, "domain", "evaluate", "--format", "json", "-")
 	var evalOut struct {
 		Status        string          `json:"status"`
 		Questions     []any           `json:"questions"`
@@ -870,7 +874,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 		t.Fatalf("expected ready_to_define with zero questions from examples.md section 2: err=%v out=%s", err, evalRaw)
 	}
 
-	defRaw := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "meta", "define", "--apply", "--format", "json", "-")
+	defRaw := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "domain", "define", "--apply", "--format", "json", "-")
 	if !strings.Contains(defRaw, `"applied": true`) {
 		t.Fatalf("expected applied=true from examples.md section 2 define_request: %s", defRaw)
 	}
@@ -879,7 +883,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	deferDir := t.TempDir()
 	runMetaBin(t, deferDir, "", 0, "init")
 	runMetaBin(t, deferDir, "", 0, "domain", "define", "bounded_context", "lending", "--definition", "Member loans and overdue fines.")
-	deferDiscRaw := runMetaBin(t, deferDir, "", 0, "meta", "discover", "--context", "lending", "--format", "json")
+	deferDiscRaw := runMetaBin(t, deferDir, "", 0, "domain", "discover", "--context", "lending", "--format", "json")
 	var deferDisc struct {
 		Revision string `json:"revision"`
 	}
@@ -887,7 +891,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 		t.Fatalf("defer discover failed: %v %s", err, deferDiscRaw)
 	}
 	deferJSON = strings.ReplaceAll(deferJSON, disc.Revision, deferDisc.Revision)
-	deferRaw := runMetaBin(t, deferDir, deferJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	deferRaw := runMetaBin(t, deferDir, deferJSON, 0, "domain", "evaluate", "--format", "json", "-")
 	var deferOut struct {
 		Status string `json:"status"`
 	}
@@ -903,7 +907,7 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	runMetaBin(t, dir, "", 0, "domain", "remove", "question", "grace-period-days", "--context", "lending")
 
 	presJSON := extractJSONBlock(t, md, "## 5. Pure Presentation or Technical Short-Circuit")
-	presRaw := runMetaBin(t, dir, presJSON, 0, "meta", "evaluate", "--format", "json", "-")
+	presRaw := runMetaBin(t, dir, presJSON, 0, "domain", "evaluate", "--format", "json", "-")
 	var presOut struct {
 		Status          string   `json:"status"`
 		RequiredChanges []string `json:"required_changes"`

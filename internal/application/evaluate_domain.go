@@ -114,7 +114,7 @@ type (
 		Errors       []string           `json:"errors,omitempty"`
 		Refusals     []DefineRefusal    `json:"refusals,omitempty"`
 	}
-	// ReadyDefineRequest is a copy-ready payload accepted by domain_define and arclint meta define.
+	// ReadyDefineRequest is a copy-ready payload accepted by domain_define and arclint domain define.
 	ReadyDefineRequest struct {
 		ExpectedRevision string           `json:"expected_revision"`
 		Digest           string           `json:"digest"`

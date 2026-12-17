@@ -908,7 +908,7 @@ func testDomainHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("domain --help exit %d\nstderr: %s", code, stderr)
 	}
-	for _, sub := range []string{"init", "overview", "list", "show", "explain", "define", "remove", "schema"} {
+	for _, sub := range []string{"init", "overview", "list", "show", "explain", "define", "remove", "schema", "discover", "evaluate", "classify"} {
 		if !strings.Contains(stdout, sub) {
 			t.Errorf("domain --help missing %q", sub)
 		}

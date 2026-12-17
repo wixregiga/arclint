@@ -8,7 +8,7 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/domain/vocab"
-	"github.com/wixregiga/arclint/internal/infrastructure/metamodel/clingo"
+	"github.com/wixregiga/arclint/internal/infrastructure/vocab/clingo"
 )
 
 type memVocabRepo struct {

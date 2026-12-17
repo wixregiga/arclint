@@ -56,11 +56,11 @@ func AgentCommandSurface() []AgentCommandDoc {
 		{"context", "context [paths...]", "run before editing under any path: the owning zones, their import contracts, and the recorded domain in one answer (`--zone <names>`, `--format json`)"},
 		{"domain", "domain", "the ubiquitous language and its recording path: contexts, aggregates, value objects, invariants, relations"},
 		{"domain show", "domain show <name>", "when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)"},
-		{"domain define", "domain define", "record a meaning through validated commands; ArcLint writes the recording's format"},
+		{"domain discover", "domain discover --terms <csv> --claims <csv>", "inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision"},
+		{"domain evaluate", "domain evaluate [file|-]", "evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request"},
+		{"domain classify", "domain classify [file|-]", "classify candidate evidence against the canonical DDD meta-model"},
+		{"domain define", "domain define", "record a meaning through validated commands or an evidence-gated batch (`--dry-run` / `--apply`); ArcLint writes the recording's format"},
 		{"domain remove", "domain remove", "remove an entry through validated commands"},
-		{"meta", "meta <schema|discover|evaluate|classify|define>", "discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries"},
-		{"meta discover", "meta discover --terms <csv> --claims <csv>", "inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision"},
-		{"meta evaluate", "meta evaluate [file|-]", "evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request"},
 		{"map serve", "map serve", "show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)"},
 		{"rules", "rules [selector]", "every configured rule with its constraint and rationale; one match prints the complete rule"},
 		{"check", "check .", "evaluate every rule; the findings are your to-do list; exit 1 on error-severity findings"},
@@ -92,7 +92,7 @@ func AgentWorkflow() []string {
 			"   Resolve contradictions with the recorded domain and the user's instructions before proceeding. " +
 			"Ask only when an unresolved product decision needs the user's input. " +
 			"This statement is not an approval checkpoint.",
-		"If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint meta` / `arclint domain define`) before writing code, " +
+		"If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, " +
 			"using the " + vocab.SkillName + " skill. If it does not, say so.",
 		"Implement one complete behavior path through the zones `arclint context` reported, " +
 			"keeping existing behavior intact unless the task changes it. " +

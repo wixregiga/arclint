@@ -258,6 +258,8 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 						Name:       "Loan",
 						Definition: "Active checkout.",
 						Identity:   "LoanID",
+						Repository: "Repository",
+						Factory:    "Factory",
 						Invariants: []vocab.Invariant{{Key: "non-empty", Statement: "Must be non-empty."}},
 					},
 					{
@@ -276,10 +278,12 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 	}
 	cls := &trackingClassifier{
 		reports: map[string]application.ItemReport{
-			"lending/non-empty": {ID: "lending/non-empty", Verdicts: []application.ConceptVerdict{{Concept: "invariant", Status: vocab.VerdictSupported}}},
-			"lending/BookCopy":  {ID: "lending/BookCopy", Verdicts: []application.ConceptVerdict{{Concept: "value_object", Status: vocab.VerdictSupported}}},
-			"lending/no-double": {ID: "lending/no-double", Verdicts: []application.ConceptVerdict{{Concept: "business_rule", Status: vocab.VerdictSupported}}},
-			"lending/Booking":   {ID: "lending/Booking", Verdicts: []application.ConceptVerdict{{Concept: "aggregate", Status: vocab.VerdictSupported}}},
+			"lending/non-empty":  {ID: "lending/non-empty", Verdicts: []application.ConceptVerdict{{Concept: "invariant", Status: vocab.VerdictSupported}}},
+			"lending/Repository": {ID: "lending/Repository", Verdicts: []application.ConceptVerdict{{Concept: "repository", Status: vocab.VerdictSupported}}},
+			"lending/Factory":    {ID: "lending/Factory", Verdicts: []application.ConceptVerdict{{Concept: "factory", Status: vocab.VerdictSupported}}},
+			"lending/BookCopy":   {ID: "lending/BookCopy", Verdicts: []application.ConceptVerdict{{Concept: "value_object", Status: vocab.VerdictSupported}}},
+			"lending/no-double":  {ID: "lending/no-double", Verdicts: []application.ConceptVerdict{{Concept: "business_rule", Status: vocab.VerdictSupported}}},
+			"lending/Booking":    {ID: "lending/Booking", Verdicts: []application.ConceptVerdict{{Concept: "aggregate", Status: vocab.VerdictSupported}}},
 		},
 	}
 	def, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, nil, nil)
@@ -300,6 +304,17 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 	})
 	if err != nil || nestedRes.Status != "ready_to_define" || nestedRes.Items[0].ModelStatus != "supported_change" || nestedRes.DefineRequest == nil {
 		t.Fatalf("same invariant key under different owner must be supported_change/ready_to_define, got %+v err=%v", nestedRes, err)
+	}
+
+	repoRes, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: repo.lang.Revision(),
+		Items: []application.EvaluateItem{
+			{ID: "lending/Repository", Context: "lending", Owner: "Hold", Name: "Repository", Claim: "repository"},
+			{ID: "lending/Factory", Context: "lending", Owner: "Hold", Name: "Factory", Claim: "factory"},
+		},
+	})
+	if err != nil || repoRes.Status != "ready_to_define" || repoRes.Items[0].ModelStatus != "supported_change" || repoRes.Items[1].ModelStatus != "supported_change" || repoRes.DefineRequest == nil {
+		t.Fatalf("same repository/factory name under different aggregate must be supported_change/ready_to_define, got %+v err=%v", repoRes, err)
 	}
 
 	aliasRes, err := eval.Execute(application.EvaluateRequest{

@@ -70,6 +70,8 @@ BoundedContext vocabulary {
       def void ensureFormatNamedByExtension() hint = "arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingNamesTheFormatByTheExtension,arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingRefusesAnExtensionThatNamesNoFormat";
       "A DomainRecording's file, followed through any link, lies inside the repository, the directory that holds the ruleset."
       def void ensureInsideTheRepository() hint = "arclint.verified_by=internal/domain/vocab/domain_recording_test.go:TestNewDomainRecordingStaysInsideTheRepository";
+      "Applying a revision-guarded update to a DomainRecording serializes reload, revision verification, and atomic write across processes so concurrent updates never overwrite each other."
+      def void ensureCrossProcessRevisionGuardedWrite() hint = "arclint.verified_by=internal/infrastructure/vocab/lock_test.go:TestCrossProcessRecordingLockSerializesWriters,arclint.verified_by=internal/infrastructure/vocab/yaml/record_if_revision_test.go:TestRecordIfRevisionSerializesConcurrentWriters,arclint.verified_by=internal/infrastructure/vocab/cml/record_if_revision_test.go:TestRecordIfRevisionRejectsStaleRevision";
     }
 
     "The most words one kind of recorded text may hold: 40 for an entry's definition or an invariant's or assertion's statement, 60 for a bounded context's definition, 100 for the project description. A definition says what a word means."
@@ -93,7 +95,7 @@ BoundedContext vocabulary {
       "Every canonical MetaModel criterion carries a published role (test, any, or discuss), and unrecognized criterion roles fail closed instead of defaulting silently."
       def void ensureLosslessCriterionRoles() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDCriterionRolesArePublished";
       "A MetaModel classification derives cross-candidate facts only from conflict-free local evidence and preserves conflicting polarities when probing next questions."
-      def void ensureConflictFreeEvidenceDerivation() hint = "arclint.verified_by=internal/infrastructure/metamodel/clingo/clingo_test.go:TestReverseBridgeRequiresCleanEvidence,arclint.verified_by=internal/infrastructure/metamodel/clingo/clingo_test.go:TestRankingProbePreservesConflictingDerivedPolarity,arclint.verified_by=internal/infrastructure/metamodel/clingo/clingo_test.go:TestDeepCrossCandidateTraceChain";
+      def void ensureConflictFreeEvidenceDerivation() hint = "arclint.verified_by=internal/infrastructure/vocab/clingo/clingo_test.go:TestReverseBridgeRequiresCleanEvidence,arclint.verified_by=internal/infrastructure/vocab/clingo/clingo_test.go:TestRankingProbePreservesConflictingDerivedPolarity,arclint.verified_by=internal/infrastructure/vocab/clingo/clingo_test.go:TestDeepCrossCandidateTraceChain";
     }
 
     "Validated project Ubiquitous Language holding the project name, bounded contexts, tactical entries, and context map relations."
@@ -101,15 +103,15 @@ BoundedContext vocabulary {
       "A UbiquitousLanguage requires a project name and validates every bounded context, tactical entry, key, and relation at construction."
       def void ensureNamedProjectAndValidBlocks() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageRequiresAProject,arclint.verified_by=internal/domain/vocab/language_test.go:TestNewUbiquitousLanguageAppliesTheLoaderInvariants";
       "A UbiquitousLanguage revision hash is identical across recording paths, formats, and line-number shifts and changes on any semantic edit."
-      def void ensureCanonicalRevisionIgnoresLayout() hint = "arclint.verified_by=internal/domain/vocab/revision_test.go:TestUbiquitousLanguageRevisionIgnoresLinesAndRecording,arclint.verified_by=internal/application/meta_usecases_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply";
+      def void ensureCanonicalRevisionIgnoresLayout() hint = "arclint.verified_by=internal/domain/vocab/revision_test.go:TestUbiquitousLanguageRevisionIgnoresLinesAndRecording,arclint.verified_by=internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply";
       "SummaryDiff reports every created, updated, and removed entry and field change without reporting line-number or format shifts."
       def void ensureSummaryDiffTracksSemanticChanges() hint = "arclint.verified_by=internal/domain/vocab/revision_test.go:TestUbiquitousLanguageSummaryDiff";
-      "Matching a nested entity, invariant, or assertion against UbiquitousLanguage scopes by context and owner so identical keys under distinct owners never collide."
+      "Matching an owner-scoped entity, invariant, assertion, repository, or factory against UbiquitousLanguage scopes by context and owner so distinct owners never collide."
       def void ensureOwnerScopedNestedMatching() hint = "arclint.verified_by=internal/domain/vocab/discover_test.go:TestScopeMatchesAndAliasCanonicalization,arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly";
       "Updating an existing term through a recorded alias resolves to its canonical recorded name instead of creating a duplicate entry."
       def void ensureAliasResolvesToCanonicalName() hint = "arclint.verified_by=internal/domain/vocab/discover_test.go:TestScopeMatchesAndAliasCanonicalization,arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly";
       "When a UbiquitousLanguage holds one bounded context, omitting the context name resolves to that sole context for lookups and updates."
-      def void ensureSoleContextDefaultResolution() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestUbiquitousLanguageResolveContext,arclint.verified_by=internal/application/meta_usecases_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply";
+      def void ensureSoleContextDefaultResolution() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestUbiquitousLanguageResolveContext,arclint.verified_by=internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply";
     }
 
     "Repository-relative test file path and test name spelled path:name, linking an invariant or assertion to an automated test."

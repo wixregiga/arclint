@@ -16,9 +16,9 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-func TestMetaToolsSchemasCompileAndStayWithinTokenBudget(t *testing.T) {
+func TestDomainToolsSchemasCompileAndStayWithinTokenBudget(t *testing.T) {
 	t.Parallel()
-	tools := mcp.MetaTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
+	tools := mcp.DomainTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
 	if len(tools) != 4 {
 		t.Fatalf("expected 4 tools, got %d", len(tools))
 	}
@@ -63,9 +63,9 @@ func TestMetaToolsSchemasCompileAndStayWithinTokenBudget(t *testing.T) {
 	}
 }
 
-func TestMetaToolsRejectUnknownFieldsAndMissingGuardFields(t *testing.T) {
+func TestDomainToolsRejectUnknownFieldsAndMissingGuardFields(t *testing.T) {
 	t.Parallel()
-	tools := mcp.MetaTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
+	tools := mcp.DomainTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
 	ctx := context.Background()
 
 	if res := tools[0].Handler(ctx, json.RawMessage(`{"bogus":true}`)); !res.IsError || !strings.Contains(res.Text, "invalid arguments") {
@@ -87,7 +87,7 @@ func TestMetaToolsRejectUnknownFieldsAndMissingGuardFields(t *testing.T) {
 
 func TestMCPSchemasMatchDomainContracts(t *testing.T) {
 	t.Parallel()
-	tools := mcp.MetaTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
+	tools := mcp.DomainTools(application.DiscoverDomain{}, application.EvaluateDomain{}, application.DefineClassifiedDomain{}, application.RemoveDomainDefinition{})
 	parseObj := func(raw json.RawMessage) map[string]any {
 		t.Helper()
 		var out map[string]any

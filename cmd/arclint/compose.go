@@ -21,7 +21,7 @@ import (
 
 	"github.com/wixregiga/arclint/internal/application"
 	"github.com/wixregiga/arclint/internal/delivery/cli"
-	metaadapter "github.com/wixregiga/arclint/internal/delivery/cli/adapters/meta"
+	vocabcodec "github.com/wixregiga/arclint/internal/delivery/cli/adapters/vocab"
 	clifactory "github.com/wixregiga/arclint/internal/delivery/cli/factory"
 	"github.com/wixregiga/arclint/internal/delivery/cli/reportfactory"
 	"github.com/wixregiga/arclint/internal/delivery/mapserve"
@@ -40,7 +40,6 @@ import (
 	pythonfacts "github.com/wixregiga/arclint/internal/infrastructure/language/python"
 	rustfacts "github.com/wixregiga/arclint/internal/infrastructure/language/rust"
 	typescriptfacts "github.com/wixregiga/arclint/internal/infrastructure/language/typescript"
-	clingoadapter "github.com/wixregiga/arclint/internal/infrastructure/metamodel/clingo"
 	filesystemobservation "github.com/wixregiga/arclint/internal/infrastructure/observation/filesystem"
 	embeddedpattern "github.com/wixregiga/arclint/internal/infrastructure/pattern/embedded"
 	filesystempattern "github.com/wixregiga/arclint/internal/infrastructure/pattern/filesystem"
@@ -49,6 +48,7 @@ import (
 	"github.com/wixregiga/arclint/internal/infrastructure/ruletest"
 	filesystemscaffold "github.com/wixregiga/arclint/internal/infrastructure/scaffold/filesystem"
 	vocabfs "github.com/wixregiga/arclint/internal/infrastructure/vocab"
+	clingoadapter "github.com/wixregiga/arclint/internal/infrastructure/vocab/clingo"
 	cmlvocab "github.com/wixregiga/arclint/internal/infrastructure/vocab/cml"
 	gitvocab "github.com/wixregiga/arclint/internal/infrastructure/vocab/git"
 	yamlvocab "github.com/wixregiga/arclint/internal/infrastructure/vocab/yaml"
@@ -347,16 +347,22 @@ func run(args []string) int {
 	mcpServer := deliverymcp.Bind(
 		mcpAdapter,
 		deliverymcp.Implementation{Name: "arclint", Version: buildVersion(version)},
-		deliverymcp.MetaTools(discoverDomain, evaluateDomain, defineClassified, removeDomainDefinition),
+		deliverymcp.DomainTools(discoverDomain, evaluateDomain, defineClassified, removeDomainDefinition),
 	)
 	mcpCommand := cli.NewMCPCommand(mcpServer)
+	domainWorkbench := cli.DomainWorkbench{
+		Classify: classifyDomain,
+		Discover: discoverDomain,
+		Evaluate: evaluateDomain,
+		Define:   defineClassified,
+		Codec:    vocabcodec.New(),
+	}
 	rootCommand := cli.Root(buildVersion(version),
 		cli.NewCheckCommand(assess, listRules, inspectAgents, renderer),
 		cli.NewInitCommand(initialize, renderer),
 		cli.NewRulesCommand(listRules, showRule, ruleTests, publishRuleSchema, renderer),
 		cli.NewContextCommand(getContext, renderer),
-		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, recording.Path(), renderer),
-		cli.NewMetaCommand(classifyDomain, discoverDomain, evaluateDomain, defineClassified, metaadapter.New()),
+		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, domainWorkbench, recording.Path(), renderer),
 		cli.NewMapCommand(mapOverview, studio, renderer),
 		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand, mcpCommand),
 		cli.NewBaselineCommand(capture, refresh, renderer),
@@ -840,7 +846,7 @@ func repositoryPath(args []string) string {
 		return positionalAmong(args[1:], "--only", "--exclude")
 	case len(args) > 2 && args[0] == "map" && args[1] == "serve":
 		return positionalAmong(args[2:], "--addr")
-	case len(args) > 2 && args[0] == metaCommandName && args[1] == "discover":
+	case len(args) > 2 && args[0] == domainCommandName && args[1] == "discover":
 		return positionalAmong(args[2:], flagFormat, "--terms", "--claims", "--context", "--level")
 	case len(args) > 2 && args[0] == agentsCommandName && args[1] == "mcp":
 		return positionalAmong(args[2:])
@@ -882,7 +888,7 @@ func positionalAmong(rest []string, valueFlags ...string) string {
 func runsWithoutRuleset(rest []string) bool {
 	fp := firstPositional(rest)
 	return fp == "" || fp == "help" || fp == "completion" ||
-		fp == "__complete" || fp == "__completeNoDesc" || fp == "patterns" || fp == metaCommandName ||
+		fp == "__complete" || fp == "__completeNoDesc" || fp == "patterns" || isDomainWorkbenchInvocation(rest) ||
 		(len(rest) >= 2 && rest[0] == agentsCommandName && (rest[1] == "hooks" || rest[1] == "mcp"))
 }
 

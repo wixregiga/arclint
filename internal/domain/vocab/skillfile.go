@@ -39,7 +39,7 @@ const (
 	// SkillName is the unified generated ArcLint domain skill identifier.
 	SkillName = "domain-librarian"
 	// SkillDescription is the skill frontmatter description for agent discovery.
-	SkillDescription = "Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint meta CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language."
+	SkillDescription = "Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint domain CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language."
 )
 
 const (
@@ -50,10 +50,10 @@ const (
 	SkillIntro = "Maintain the project's Ubiquitous Language and implement domain changes through ArcLint's deterministic domain workbench. Treat the classification engine as a black box: never guess tactical DDD kinds from prose, never read solver internals, and never hand-edit `domain.arclint.yaml` or `domain.arclint.cml`."
 
 	// SkillReference tells the agent when to load each supporting skill reference file.
-	SkillReference = "- Load `VOCAB.yaml` (same directory) when checking canonical definitions, bibliography tiers, `declined_rules`, `distillation_rules`, `classification_workbench` predicates, or word limits.\n- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint meta` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits."
+	SkillReference = "- Load `VOCAB.yaml` (same directory) when checking canonical definitions, bibliography tiers, `declined_rules`, `distillation_rules`, `classification_workbench` predicates, or word limits.\n- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint domain` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits."
 
 	// SkillEconomy summarizes tool economy and black-box discipline.
-	SkillEconomy = "Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint meta` / `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: [\"agents\", \"mcp\"]`). Never ask what the input already answers."
+	SkillEconomy = "Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: [\"agents\", \"mcp\"]`). Never ask what the input already answers."
 )
 
 func evidenceSourcesInline() string {
@@ -109,7 +109,7 @@ type LibraryFile struct {
 // LibraryFileSpec describes the recorded model independent of YAML or CML syntax.
 func LibraryFileSpec() LibraryFile {
 	return LibraryFile{
-		Purpose:      "The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint meta evaluate; commit with domain_define / domain_remove or arclint meta define / arclint domain commands so ArcLint validates and writes the format.",
+		Purpose:      "The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint domain evaluate; commit with domain_define / domain_remove or arclint domain define / remove so ArcLint validates and writes the format.",
 		ShapeComment: "model fields, not file syntax; optional fields marked ?",
 		Shape: `    project: name and description?
     contexts: named responsibilities, each with a definition
@@ -126,7 +126,7 @@ func LibraryFileSpec() LibraryFile {
       kind: one published context_relation_kinds key
 `,
 		Rules: []string{
-			"Record changes through domain_define (or arclint meta define / arclint domain define) and remove obsolete entries through domain_remove (or arclint domain remove); never hand-write the domain file.",
+			"Record changes through domain_define (or arclint domain define) and remove obsolete entries through domain_remove (or arclint domain remove); never hand-write the domain file.",
 			"Every term carries a definition; no definition, no entry.",
 			"A term lives in exactly one context; same word elsewhere is a second term.",
 			"Aliases point at the canonical term; never duplicate definitions.",
@@ -150,7 +150,7 @@ const (
 	// SchemaTitle is the published title of domain.arclint.schema.json.
 	SchemaTitle = "ArcLint ubiquitous-language domain recording"
 	// SchemaDescription describes domain.arclint.schema.json.
-	SchemaDescription = "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint meta/domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions."
+	SchemaDescription = "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions."
 	// SchemaVersionDescription describes the version property in domain.arclint.schema.json.
 	SchemaVersionDescription = "Document version. This library accepts version 1 only."
 )

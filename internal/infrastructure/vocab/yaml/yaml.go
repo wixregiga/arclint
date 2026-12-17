@@ -105,6 +105,40 @@ func (Parser) ParseUbiquitousLanguage(content []byte, recording vocab.DomainReco
 // every entry the language still records survive; a missing or empty
 // file is written fresh with the editor schema modeline.
 func (r Repository) Record(m vocab.UbiquitousLanguage) error {
+	if err := vocabfs.WithRecordingLock(r.root, r.recording, func() error {
+		return r.recordUnlocked(m)
+	}); err != nil {
+		return fmt.Errorf("record %s: %w", r.path, err)
+	}
+	return nil
+}
+
+// RecordIfRevision atomically checks expectedRevision under a cross-process lock before persisting m.
+func (r Repository) RecordIfRevision(expectedRevision string, m vocab.UbiquitousLanguage) (string, bool, error) {
+	var curRev string
+	var matched bool
+	if err := vocabfs.WithRecordingLock(r.root, r.recording, func() error {
+		current, _, err := r.RecordedLanguage()
+		if err != nil {
+			return fmt.Errorf("reload domain model: %w", err)
+		}
+		curRev = current.Revision()
+		if curRev != expectedRevision {
+			return nil
+		}
+		if err := r.recordUnlocked(m); err != nil {
+			return fmt.Errorf("save domain model: %w", err)
+		}
+		matched = true
+		curRev = m.Revision()
+		return nil
+	}); err != nil {
+		return "", false, fmt.Errorf("record %s: %w", r.path, err)
+	}
+	return curRev, matched, nil
+}
+
+func (r Repository) recordUnlocked(m vocab.UbiquitousLanguage) error {
 	data, err := r.Draft(m)
 	if err != nil {
 		return err

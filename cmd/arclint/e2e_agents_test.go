@@ -66,7 +66,7 @@ func TestAgentsCommandSurfaceMatchesCLI(t *testing.T) {
 		}
 	}
 
-	for _, group := range []string{"meta", "agents"} {
+	for _, group := range []string{"agents"} {
 		gOut, gErr, gCode := runBin(t, root, os.Environ(), group, "--help")
 		if gCode != 0 {
 			t.Fatalf("%s --help exit %d\nstderr: %s", group, gCode, gErr)

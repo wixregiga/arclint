@@ -161,7 +161,7 @@ bibliography:
   vernon-iddd-samples: {tier: 1, verification: fetched, work: "Vaughn Vernon, IDDD_Samples, identity and access context (commit 9b27b11) (2022-03-26) <https://github.com/VaughnVernon/IDDD_Samples>"}
 
 library_file:
-  purpose: The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint meta evaluate; commit with domain_define / domain_remove or arclint meta define / arclint domain commands so ArcLint validates and writes the format.
+  purpose: The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint domain evaluate; commit with domain_define / domain_remove or arclint domain define / remove so ArcLint validates and writes the format.
   shape: |  # model fields, not file syntax; optional fields marked ?
     project: name and description?
     contexts: named responsibilities, each with a definition
@@ -177,7 +177,7 @@ library_file:
     relations: from context, to context, kind, description?
       kind: one published context_relation_kinds key
   rules:
-    - Record changes through domain_define (or arclint meta define / arclint domain define) and remove obsolete entries through domain_remove (or arclint domain remove); never hand-write the domain file.
+    - Record changes through domain_define (or arclint domain define) and remove obsolete entries through domain_remove (or arclint domain remove); never hand-write the domain file.
     - Every term carries a definition; no definition, no entry.
     - A term lives in exactly one context; same word elsewhere is a second term.
     - Aliases point at the canonical term; never duplicate definitions.

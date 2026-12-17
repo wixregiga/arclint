@@ -1,15 +1,15 @@
-package metaadapter_test
+package vocabcodec_test
 
 import (
 	"strings"
 	"testing"
 
-	metaadapter "github.com/wixregiga/arclint/internal/delivery/cli/adapters/meta"
+	vocabcodec "github.com/wixregiga/arclint/internal/delivery/cli/adapters/vocab"
 )
 
 func TestDecodeDefineRejectsRawFactsAndCues(t *testing.T) {
 	t.Parallel()
-	codec := metaadapter.New()
+	codec := vocabcodec.New()
 	cases := []struct {
 		name string
 		raw  string

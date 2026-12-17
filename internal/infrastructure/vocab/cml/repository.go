@@ -62,6 +62,40 @@ func (r Repository) RecordedLanguage() (vocab.UbiquitousLanguage, bool, error) {
 // Record synchronizes modeled content while preserving foreign CML constructs.
 // An unchanged language does not format the file or perform any write.
 func (r Repository) Record(lang vocab.UbiquitousLanguage) error {
+	if err := vocabfs.WithRecordingLock(r.root, r.recording, func() error {
+		return r.recordUnlocked(lang)
+	}); err != nil {
+		return fmt.Errorf("record %s: %w", r.path, err)
+	}
+	return nil
+}
+
+// RecordIfRevision atomically checks expectedRevision under a cross-process lock before persisting lang.
+func (r Repository) RecordIfRevision(expectedRevision string, lang vocab.UbiquitousLanguage) (string, bool, error) {
+	var curRev string
+	var matched bool
+	if err := vocabfs.WithRecordingLock(r.root, r.recording, func() error {
+		current, _, err := r.RecordedLanguage()
+		if err != nil {
+			return fmt.Errorf("reload domain model: %w", err)
+		}
+		curRev = current.Revision()
+		if curRev != expectedRevision {
+			return nil
+		}
+		if err := r.recordUnlocked(lang); err != nil {
+			return fmt.Errorf("save domain model: %w", err)
+		}
+		matched = true
+		curRev = lang.Revision()
+		return nil
+	}); err != nil {
+		return "", false, fmt.Errorf("record %s: %w", r.path, err)
+	}
+	return curRev, matched, nil
+}
+
+func (r Repository) recordUnlocked(lang vocab.UbiquitousLanguage) error {
 	data, unchanged, err := r.draft(lang)
 	if err != nil || unchanged {
 		return err

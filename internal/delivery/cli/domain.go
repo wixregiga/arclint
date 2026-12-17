@@ -30,10 +30,100 @@ func NewDomainCommand(
 	publishSchema application.PublishDomainSchema,
 	export application.ExportDomainRecording,
 	convert application.ConvertDomainRecording,
+	workbench DomainWorkbench,
 	recording string,
 	render Renderer,
 ) Command {
 	runOverview := overviewRunner(overview, render)
+	wbSubs := domainWorkbenchSubcommands(workbench)
+	subcommands := make([]Command, 0, 10+len(wbSubs))
+	subcommands = append(subcommands,
+		Command{
+			Name:    "init",
+			Short:   "initialize the project's ubiquitous language file",
+			Long:    initDomainLong,
+			Example: initDomainExample,
+			MaxArgs: 0,
+			Flags:   []Flag{{Name: "project", Doc: "name of the software whose domain the file records; the repository directory's name by default"}},
+			Run:     initDomainRunner(initialize, render),
+		},
+		Command{
+			Name:    "overview",
+			Short:   "summarize the project's ubiquitous language for understanding",
+			Long:    overviewLong,
+			Example: overviewExample,
+			MaxArgs: 0,
+			Run:     runOverview,
+		},
+		Command{
+			Name:         "list",
+			Short:        "list the project's domain definitions",
+			Long:         listLong,
+			Example:      listExample,
+			MaxArgs:      1,
+			Flags:        []Flag{contextFlag()},
+			CompleteArgs: completeListings(),
+			Run:          listRunner(list, render),
+		},
+		Command{
+			Name:         "show",
+			Short:        "show one domain definition and the rules that enforce it",
+			Long:         showLong,
+			Example:      showExample,
+			MaxArgs:      2,
+			Flags:        []Flag{contextFlag(), ownerFlag()},
+			CompleteArgs: completeShowArgs(list),
+			Run:          showRunner(show, render),
+		},
+		Command{
+			Name:         "explain",
+			Short:        "explain ArcLint's supported domain concepts",
+			Long:         explainLong,
+			Example:      explainExample,
+			MaxArgs:      1,
+			CompleteArgs: completeConcepts(),
+			Run:          explainRunner(render),
+		},
+		Command{
+			Name:         "define",
+			Short:        "create or update a domain definition, or apply an evidence-gated batch",
+			Long:         defineLong,
+			Example:      defineExample,
+			MaxArgs:      2,
+			Flags:        defineFlags(list),
+			CompleteArgs: completeEditArgs(list, true),
+			Run:          defineRunner(define, workbench, recording, render),
+		},
+		Command{
+			Name:         "remove",
+			Short:        "remove a domain definition",
+			Long:         removeLong,
+			Example:      removeExample,
+			Aliases:      []string{"rm"},
+			MaxArgs:      2,
+			Flags:        append([]Flag{contextFlag(), ownerFlag()}, relationEndpointFlags(list)...),
+			CompleteArgs: completeEditArgs(list, false),
+			Run:          removeRunner(remove, render),
+		},
+		Command{
+			Name:    "export",
+			Short:   "translate the project's domain into another file, YAML or CML",
+			Long:    exportLong,
+			Example: exportExample,
+			MaxArgs: 1,
+			Run:     exportRunner(export, render),
+		},
+		Command{
+			Name:    "convert",
+			Short:   "move the project's domain into another file, YAML or CML",
+			Long:    convertLong,
+			Example: convertExample,
+			MaxArgs: 1,
+			Run:     convertRunner(convert, render),
+		},
+		domainSchemaCommand(publishSchema, workbench, render),
+	)
+	subcommands = append(subcommands, wbSubs...)
 	return Command{
 		Name:    domainCommand,
 		Short:   "inspect and maintain the project's ubiquitous language",
@@ -45,98 +135,7 @@ func NewDomainCommand(
 			}
 			return runOverview(ctx)
 		},
-		Subcommands: []Command{
-			{
-				Name:    "init",
-				Short:   "initialize the project's ubiquitous language file",
-				Long:    initDomainLong,
-				Example: initDomainExample,
-				MaxArgs: 0,
-				Flags:   []Flag{{Name: "project", Doc: "name of the software whose domain the file records; the repository directory's name by default"}},
-				Run:     initDomainRunner(initialize, render),
-			},
-			{
-				Name:    "overview",
-				Short:   "summarize the project's ubiquitous language for understanding",
-				Long:    overviewLong,
-				Example: overviewExample,
-				MaxArgs: 0,
-				Run:     runOverview,
-			},
-			{
-				Name:         "list",
-				Short:        "list the project's domain definitions",
-				Long:         listLong,
-				Example:      listExample,
-				MaxArgs:      1,
-				Flags:        []Flag{contextFlag()},
-				CompleteArgs: completeListings(),
-				Run:          listRunner(list, render),
-			},
-			{
-				Name:         "show",
-				Short:        "show one domain definition and the rules that enforce it",
-				Long:         showLong,
-				Example:      showExample,
-				MaxArgs:      2,
-				Flags:        []Flag{contextFlag(), ownerFlag()},
-				CompleteArgs: completeShowArgs(list),
-				Run:          showRunner(show, render),
-			},
-			{
-				Name:         "explain",
-				Short:        "explain ArcLint's supported domain concepts",
-				Long:         explainLong,
-				Example:      explainExample,
-				MaxArgs:      1,
-				CompleteArgs: completeConcepts(),
-				Run:          explainRunner(render),
-			},
-			{
-				Name:         "define",
-				Short:        "create or update a domain definition",
-				Long:         defineLong,
-				Example:      defineExample,
-				MaxArgs:      2,
-				Flags:        defineFlags(list),
-				CompleteArgs: completeEditArgs(list, true),
-				Run:          defineRunner(define, recording, render),
-			},
-			{
-				Name:         "remove",
-				Short:        "remove a domain definition",
-				Long:         removeLong,
-				Example:      removeExample,
-				Aliases:      []string{"rm"},
-				MaxArgs:      2,
-				Flags:        append([]Flag{contextFlag(), ownerFlag()}, relationEndpointFlags(list)...),
-				CompleteArgs: completeEditArgs(list, false),
-				Run:          removeRunner(remove, render),
-			},
-			{
-				Name:    "export",
-				Short:   "translate the project's domain into another file, YAML or CML",
-				Long:    exportLong,
-				Example: exportExample,
-				MaxArgs: 1,
-				Run:     exportRunner(export, render),
-			},
-			{
-				Name:    "convert",
-				Short:   "move the project's domain into another file, YAML or CML",
-				Long:    convertLong,
-				Example: convertExample,
-				MaxArgs: 1,
-				Run:     convertRunner(convert, render),
-			},
-			newSchemaCommand(
-				"print or write the JSON Schema accepted for the project's domain file",
-				schemaLong,
-				schemaExample,
-				publishSchema,
-				render,
-			),
-		},
+		Subcommands: subcommands,
 	}
 }
 
@@ -328,7 +327,15 @@ func defineFlags(list application.ListDomainDefinitions) []Flag {
 	for _, kind := range vocab.RelationKinds() {
 		kinds = append(kinds, string(kind))
 	}
-	return append(flags, Flag{Name: flagKind, Options: kinds, Doc: "published context_relation kind"}, Flag{Name: flagDescription, Doc: "relation description or the project description; an empty value clears it"})
+	return append(flags,
+		Flag{Name: flagKind, Options: kinds, Doc: "published context_relation kind"},
+		Flag{Name: flagDescription, Doc: "relation description or the project description; an empty value clears it"},
+		Flag{Name: flagApply, Bool: true, Doc: "apply validated evidence-gated batch changes atomically"},
+		Flag{Name: flagDryRun, Bool: true, Doc: "validate and preview evidence-gated batch changes without writing"},
+		Flag{Name: flagExpectedRev, Doc: "require live recording revision to match before applying a batch"},
+		Flag{Name: flagDigest, Doc: "require computed dry-run digest to match before applying a batch"},
+		Flag{Name: workbenchFmtFlag, Default: workbenchFmtMD, Doc: "output format for evidence-gated batch define: md, json", Options: []string{workbenchFmtMD, workbenchFmtJSON}},
+	)
 }
 
 // propertyFlags lists the flags a plain define reads into the change;
@@ -390,8 +397,11 @@ func changeFromFlags(ctx Context) (vocab.Change, error) {
 	return ch, nil
 }
 
-func defineRunner(define application.DefineDomainDefinition, recording string, render Renderer) func(Context) error {
+func defineRunner(define application.DefineDomainDefinition, wb DomainWorkbench, recording string, render Renderer) func(Context) error {
 	return func(ctx Context) error {
+		if isBatchDefineInvocation(ctx) {
+			return runBatchDefine(ctx, wb)
+		}
 		if ctx.Bool("guided") {
 			combined := len(ctx.Args) > 0 || ctx.Changed("context") || ctx.Changed("owner")
 			for _, name := range propertyFlags {

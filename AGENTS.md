@@ -8,7 +8,7 @@ it drifts). Add hand-written guidance outside the markers.
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 87 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 86 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -22,7 +22,7 @@ IMPORTANT: work in this order on every change.
    - Existing behavior ___ must remain intact.
 
    Resolve contradictions with the recorded domain and the user's instructions before proceeding. Ask only when an unresolved product decision needs the user's input. This statement is not an approval checkpoint.
-3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint meta` / `arclint domain define`) before writing code, using the domain-librarian skill. If it does not, say so.
+3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, using the domain-librarian skill. If it does not, say so.
 4. Implement one complete behavior path through the zones `arclint context` reported, keeping existing behavior intact unless the task changes it. Keep names and files understandable from their responsibilities: callers use contracts, and implementations own their specific decisions. Evans: "Isolate the expression of the domain model and the business logic, and eliminate any dependency on infrastructure, user interface, or even application logic that is not business logic." The application layer "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects in the next layer down." (Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read); Martin Fowler, AnemicDomainModel (2003-11-25), quoting Evans 2003, Application Layer (tier 2, read)).
 5. Verify the changed behavior through those contracts, then run `arclint check .` and the project's tests before finishing. Fix the findings in the code you changed, including baseline findings there; never weaken rules, baselines or exclusions to clear a finding. Copying code, or moving it only to clear a finding, is not a fix: when a rule refuses what the change needs, report the finding and propose the zone change that would allow it. Report the behavior verified, the checks passed and what remains open, separately.
 
@@ -31,11 +31,11 @@ IMPORTANT: work in this order on every change.
 - `arclint context [paths...]`: run before editing under any path: the owning zones, their import contracts, and the recorded domain in one answer (`--zone <names>`, `--format json`)
 - `arclint domain`: the ubiquitous language and its recording path: contexts, aggregates, value objects, invariants, relations
 - `arclint domain show <name>`: when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)
-- `arclint domain define`: record a meaning through validated commands; ArcLint writes the recording's format
+- `arclint domain discover --terms <csv> --claims <csv>`: inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision
+- `arclint domain evaluate [file|-]`: evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request
+- `arclint domain classify [file|-]`: classify candidate evidence against the canonical DDD meta-model
+- `arclint domain define`: record a meaning through validated commands or an evidence-gated batch (`--dry-run` / `--apply`); ArcLint writes the recording's format
 - `arclint domain remove`: remove an entry through validated commands
-- `arclint meta <schema|discover|evaluate|classify|define>`: discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries
-- `arclint meta discover --terms <csv> --claims <csv>`: inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision
-- `arclint meta evaluate [file|-]`: evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request
 - `arclint map serve`: show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)
 - `arclint rules [selector]`: every configured rule with its constraint and rationale; one match prints the complete rule
 - `arclint check .`: evaluate every rule; the findings are your to-do list; exit 1 on error-severity findings
@@ -51,7 +51,7 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 68 value objects, 106 invariants.
+7 contexts, 1 aggregates, 68 value objects, 107 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
 - **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification, EvidenceSource
@@ -85,9 +85,8 @@ A rule that selects several zones is stated once under Rules shared by several z
   - imports only: application, domain
   - sibling-languages-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [fanout], root: internal/infrastructure/language/) Rationale: Sibling language adapter folders stay decoupled and never import each other.
   - sibling-pattern-sources-independent: satisfies extension rule "adapter-folder-isolation" (excludeFolders: [files], root: internal/infrastructure/pattern/) Rationale: Sibling pattern source adapters stay decoupled and never import each other.
-  - sibling-vocab-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/vocab/) Rationale: Sibling vocabulary format adapters under vocab/ stay decoupled.
+  - sibling-vocab-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/vocab/) Rationale: Sibling vocabulary adapters under vocab/ stay decoupled.
   - sibling-agent-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/agents/) Rationale: Sibling coding-agent integration adapters stay decoupled.
-  - sibling-metamodel-adapters-independent: satisfies extension rule "adapter-folder-isolation" (root: internal/infrastructure/metamodel/) Rationale: Sibling metamodel solver adapters under metamodel/ stay decoupled.
   - no-panic (exact for its pattern; rationale not checked): contains no line matching /\bpanic\(/ Rationale: Outbound infrastructure adapters propagate errors instead of panicking, except VM host error propagation.
   - stdlib-table-present: contains files matching ["internal/infrastructure/language/golang/stdlib_gen.go"] Rationale: The Go language adapter embeds its generated stdlib table.
 - **delivery**: CLI adapters for inbound command translation and outbound Report rendering. (paths internal/delivery/**)
@@ -109,7 +108,7 @@ A rule that selects several zones is stated once under Rules shared by several z
   - imports only: delivery, application, domain; external imports forbidden
 - **lipgloss_report**: The only package permitted to import Lipgloss. (paths internal/delivery/cli/adapters/report/lipgloss/**)
   - imports only: delivery, application, domain
-- **meta_codec_adapter**: The YAML/JSON codec and formatter adapter for meta CLI commands. (paths internal/delivery/cli/adapters/meta/**)
+- **vocab_codec_adapter**: The YAML/JSON codec and formatter adapter for domain workbench CLI commands. (paths internal/delivery/cli/adapters/vocab/**)
   - imports only: delivery, application, domain
 - **mcp_interface**: Framework-neutral MCP tool definitions, schemas, and server adapter port. (paths internal/delivery/mcp/*.go)
   - imports only: application, domain; external imports forbidden
@@ -118,7 +117,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - **mcp_sdk_adapter**: The only package permitted to import the Go MCP SDK. (paths internal/delivery/mcp/adapters/gosdk/**)
   - imports only: delivery, mcp_interface, application, domain
 - **composition**: Composition roots selecting and connecting concrete adapters: the binary and the generators. (paths cmd/** tools/**)
-  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, meta_codec_adapter, mcp_interface, mcp_factory
+  - imports only: delivery, infrastructure, application, domain, cli_factory, cobra_adapter, report_factory, vocab_codec_adapter, mcp_interface, mcp_factory
   - main-present: contains files matching ["cmd/arclint/main.go"] Rationale: The arclint binary has a main.
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
@@ -201,7 +200,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - delivery/json-report-factory-only: Zone "json_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the JSON renderer.
 - delivery/lipgloss-report-factory-only: Zone "lipgloss_report" is imported only by ["report_factory"] Rationale: Only the report factory imports the Lipgloss renderer.
 - delivery/mcp-sdk-factory-only: Zone "mcp_sdk_adapter" is imported only by ["mcp_factory"] Rationale: Only the MCP factory imports the Go MCP SDK adapter.
-- delivery/meta-codec-composition-only: Zone "meta_codec_adapter" is imported only by ["composition"] Rationale: Only composition imports the meta CLI codec adapter.
+- delivery/vocab-codec-composition-only: Zone "vocab_codec_adapter" is imported only by ["composition"] Rationale: Only composition imports the domain workbench CLI codec adapter.
 - dependencies/acyclic: dependencies among ["composition", "delivery", "infrastructure", "application", "domain"] contain no cycle Rationale: Dependencies among the top-level Zones contain no cycle.
 
 ### Extension rules

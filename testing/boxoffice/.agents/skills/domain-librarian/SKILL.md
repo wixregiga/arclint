@@ -1,6 +1,6 @@
 ---
 name: domain-librarian
-description: Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint meta CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language.
+description: Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint domain CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language.
 ---
 
 # Domain Librarian
@@ -11,15 +11,15 @@ Maintain the project's Ubiquitous Language and implement domain changes through 
 
 | Step | MCP Tool | CLI Equivalent | Key Inputs | Key Outputs |
 |---|---|---|---|---|
-| 1. Discover | `domain_discover` | `arclint meta discover --terms <csv> --claims <csv> --format json` | `terms[]`, `claims[]`, optional `context`, `level` (1..4) | `revision`, `matches[]`, `homonyms[]`, scoped `concepts[]`, scoped `predicates[]`, `suggested_items[]` |
-| 2. Evaluate | `domain_evaluate` | `arclint meta evaluate - --format json` | `expected_revision`, optional `intent`, `audience`, `items[]`, `project`, `links` | `status`, `items[]`, grouped `questions[]`, `impact` (`diff`, `affected_refs`, `errors`), copy-ready `define_request` |
-| 3. Define | `domain_define` | `arclint meta define - --apply --format json` | Exact `define_request` (`expected_revision`, `digest`, `items[]`, optional `project`/`links`) | `status`, `applied`, new `revision`, `diff` |
+| 1. Discover | `domain_discover` | `arclint domain discover --terms <csv> --claims <csv> --format json` | `terms[]`, `claims[]`, optional `context`, `level` (1..4) | `revision`, `matches[]`, `homonyms[]`, scoped `concepts[]`, scoped `predicates[]`, `suggested_items[]` |
+| 2. Evaluate | `domain_evaluate` | `arclint domain evaluate - --format json` | `expected_revision`, optional `intent`, `audience`, `items[]`, `project`, `links` | `status`, `items[]`, grouped `questions[]`, `impact` (`diff`, `affected_refs`, `errors`), copy-ready `define_request` |
+| 3. Define | `domain_define` | `arclint domain define - --apply --format json` | Exact `define_request` (`expected_revision`, `digest`, `items[]`, optional `project`/`links`) | `status`, `applied`, new `revision`, `diff` |
 | 4. Remove | `domain_remove` | `arclint domain remove <concept> <name>` | `expected_revision`, `concept`, target (`context`/`owner`/`name` or `from`/`to`) | `status`, `removed`, new `revision`, `diff` |
 
 ## Reference
 
 - Load `VOCAB.yaml` (same directory) when checking canonical definitions, bibliography tiers, `declined_rules`, `distillation_rules`, `classification_workbench` predicates, or word limits.
-- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint meta` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits.
+- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint domain` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits.
 
 ## Protocol
 
@@ -45,4 +45,4 @@ Verify behavior, run arclint check . and the project's required finish gate, and
 
 ## Economy
 
-Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint meta` / `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: ["agents", "mcp"]`). Never ask what the input already answers.
+Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: ["agents", "mcp"]`). Never ask what the input already answers.
