@@ -30,8 +30,6 @@ check-ro = "make check-ro"
 ci = "make ci"
 release = "make release"
 clean = "make clean"
-clingo-audit = "python3 metamodel/clingo/classifier.py audit"
-clingo-bench = "python3 metamodel/clingo/benchmark.py"
 
 # The mirror of make generate. Each --only names one generator; repeat it
 # to run several. The Makefile owns the generators, their order and the
@@ -40,11 +38,3 @@ clingo-bench = "python3 metamodel/clingo/benchmark.py"
 description = "Regenerate every generated file, for the root and testing/boxoffice"
 usage = 'flag "--only <generator>" var=#true help="Run only this generator: web, go, schemas, cml, sdk, skill, agents-md or skill-copies; repeat for several"'
 run = 'make generate ONLY="${usage_only:-}"'
-
-[tasks.clingo-verify]
-description = "Audit the ASP classifier, compare its catalog, replay truth cases and benchmark the interview"
-run = [
-  "python3 -B metamodel/clingo/classifier.py audit",
-  "python3 -B metamodel/clingo/verify.py",
-  "python3 -B metamodel/clingo/benchmark.py --skip-audit",
-]

@@ -110,6 +110,9 @@ func (uc RemoveDomainDefinition) ExecuteGuarded(req GuardedRemoveRequest) (Guard
 	if exp == "" {
 		return GuardedRemoveResult{}, fmt.Errorf("remove domain: expected_revision is required")
 	}
+	mu := recordingLock(uc.knowledge.Recording().Path())
+	mu.Lock()
+	defer mu.Unlock()
 	before, _, err := uc.knowledge.RecordedLanguage()
 	if err != nil {
 		return GuardedRemoveResult{}, fmt.Errorf("load domain model: %w", err)

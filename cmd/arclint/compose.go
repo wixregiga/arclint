@@ -328,10 +328,6 @@ func run(args []string) int {
 	if err != nil {
 		return configError(err)
 	}
-	intakeDomain, err := application.NewIntakeDomain(knowledge, classifier)
-	if err != nil {
-		return configError(err)
-	}
 	defineClassified, err := application.NewDefineClassifiedDomain(knowledge, root, classifier, repository, extensions)
 	if err != nil {
 		return configError(err)
@@ -360,7 +356,7 @@ func run(args []string) int {
 		cli.NewRulesCommand(listRules, showRule, ruleTests, publishRuleSchema, renderer),
 		cli.NewContextCommand(getContext, renderer),
 		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, recording.Path(), renderer),
-		cli.NewMetaCommand(classifyDomain, discoverDomain, evaluateDomain, intakeDomain, defineClassified, metaadapter.New()),
+		cli.NewMetaCommand(classifyDomain, discoverDomain, evaluateDomain, defineClassified, metaadapter.New()),
 		cli.NewMapCommand(mapOverview, studio, renderer),
 		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand, mcpCommand),
 		cli.NewBaselineCommand(capture, refresh, renderer),
@@ -844,8 +840,6 @@ func repositoryPath(args []string) string {
 		return positionalAmong(args[1:], "--only", "--exclude")
 	case len(args) > 2 && args[0] == "map" && args[1] == "serve":
 		return positionalAmong(args[2:], "--addr")
-	case len(args) > 2 && args[0] == metaCommandName && args[1] == "intake":
-		return positionalAmong(args[2:], flagFormat)
 	case len(args) > 2 && args[0] == metaCommandName && args[1] == "discover":
 		return positionalAmong(args[2:], flagFormat, "--terms", "--claims", "--context", "--level")
 	case len(args) > 2 && args[0] == agentsCommandName && args[1] == "mcp":

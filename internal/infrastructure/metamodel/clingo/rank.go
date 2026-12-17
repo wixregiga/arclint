@@ -295,13 +295,18 @@ func (c *Classifier) rankQuestions(items []application.CandidateInput, states ma
 				byTier[tier] = append(byTier[tier], cr.pred)
 			}
 		}
-		base, seenBase := slices.Clone(it.Facts), map[string]bool{}
+		base, seenBase := slices.Clone(it.Facts), map[[2]string]bool{}
 		for _, f := range base {
-			seenBase[f.Predicate] = true
+			v := valNo
+			if f.Value {
+				v = valYes
+			}
+			seenBase[[2]string{f.Predicate, v}] = true
 		}
 		for _, df := range p.derived {
-			if !seenBase[df.Predicate] {
-				base, seenBase[df.Predicate] = append(base, application.Evidence{Predicate: df.Predicate, Value: df.Value == valYes, Source: "derived:" + df.RuleID}), true
+			k := [2]string{df.Predicate, df.Value}
+			if !seenBase[k] {
+				base, seenBase[k] = append(base, application.Evidence{Predicate: df.Predicate, Value: df.Value == valYes, Source: "derived:" + df.RuleID}), true
 			}
 		}
 		type scored struct {

@@ -237,6 +237,32 @@ func cloneContexts(in []BoundedContext) []BoundedContext {
 	return out
 }
 
+// ResolveContext returns name when set, or the sole context across l and extraContexts when omitted.
+func (l UbiquitousLanguage) ResolveContext(name string, extraContexts ...string) string {
+	if c := strings.TrimSpace(name); c != "" {
+		return c
+	}
+	seen := map[string]bool{}
+	only := ""
+	add := func(ctxName string) {
+		if ctxName = strings.TrimSpace(ctxName); ctxName == "" || seen[ctxName] {
+			return
+		}
+		seen[ctxName] = true
+		only = ctxName
+	}
+	for _, c := range l.Contexts {
+		add(c.Name)
+	}
+	for _, c := range extraContexts {
+		add(c)
+	}
+	if len(seen) == 1 {
+		return only
+	}
+	return ""
+}
+
 func cloneStrings(in []string) []string {
 	if in == nil {
 		return nil

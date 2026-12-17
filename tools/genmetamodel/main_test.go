@@ -117,6 +117,8 @@ func TestRenderAtomsRefusesAuditIssuesAndInvalidValues(t *testing.T) {
 		{"unknown evaluator", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","oracle","","error")`), `evaluator "oracle"`},
 		{"unknown severity", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","planned","","info")`), `severity "info"`},
 		{"unconsumed citation", append(append([]string{}, base...), `arclint_citation(block(ghost),1,"evans2015",0,"1","","",false)`), "unconsumed citation target block(ghost)"},
+		{"unexpected predicate", append(append([]string{}, base...), `arclint_surprise("x")`), `unexpected projected predicate "arclint_surprise"`},
+		{"wrong arity", append(append([]string{}, base...), `arclint_work(1,"w")`), "got 2 arg(s), want 11"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

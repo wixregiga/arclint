@@ -18,6 +18,7 @@ type trackingClassifier struct {
 
 func (t *trackingClassifier) Schema() (application.SchemaDocument, error) {
 	return application.SchemaDocument{
+		LinkKinds: map[string][]string{"exclusivity_for": {"forward: (immediate_exclusivity_required=yes) -> immediate_exclusivity_required=yes"}},
 		Predicates: []application.SchemaPredicate{
 			{Key: "identity", Participant: "domain_expert", Space: "problem_space"},
 			{Key: "continuity", Participant: "domain_expert", Space: "problem_space"},
@@ -240,5 +241,95 @@ func TestEvaluateDomainShortCircuitsValidatesGroupsAndCommitsViaDigest(t *testin
 	})
 	if err != nil || satisfied.Status != "already_satisfied" || satisfied.DefineRequest != nil {
 		t.Fatalf("expected already_satisfied on identical existing entry, got %+v err=%v", satisfied, err)
+	}
+}
+
+func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testing.T) {
+	t.Parallel()
+	repo := &memoryKnowledge{
+		found: true,
+		lang: vocab.UbiquitousLanguage{
+			Project: "library",
+			Contexts: []vocab.BoundedContext{{
+				Name:       "lending",
+				Definition: "Loans and returns.",
+				Aggregates: []vocab.Aggregate{
+					{
+						Name:       "Loan",
+						Definition: "Active checkout.",
+						Identity:   "LoanID",
+						Invariants: []vocab.Invariant{{Key: "non-empty", Statement: "Must be non-empty."}},
+					},
+					{
+						Name:       "Hold",
+						Definition: "Reservation hold.",
+						Identity:   "HoldID",
+					},
+				},
+				ValueObjects: []vocab.ValueObject{{
+					Name:       "Copy",
+					Definition: "Physical shelf copy.",
+					Aliases:    []string{"BookCopy"},
+				}},
+			}},
+		},
+	}
+	cls := &trackingClassifier{
+		reports: map[string]application.ItemReport{
+			"lending/non-empty": {ID: "lending/non-empty", Verdicts: []application.ConceptVerdict{{Concept: "invariant", Status: vocab.VerdictSupported}}},
+			"lending/BookCopy":  {ID: "lending/BookCopy", Verdicts: []application.ConceptVerdict{{Concept: "value_object", Status: vocab.VerdictSupported}}},
+			"lending/no-double": {ID: "lending/no-double", Verdicts: []application.ConceptVerdict{{Concept: "business_rule", Status: vocab.VerdictSupported}}},
+			"lending/Booking":   {ID: "lending/Booking", Verdicts: []application.ConceptVerdict{{Concept: "aggregate", Status: vocab.VerdictSupported}}},
+		},
+	}
+	def, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, err := application.NewEvaluateDomain(repo, cls, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nestedRes, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: repo.lang.Revision(),
+		Items: []application.EvaluateItem{{
+			ID: "lending/non-empty", Context: "lending", Owner: "Hold", Name: "non-empty", Claim: "invariant",
+			Statement: "Must be non-empty.",
+		}},
+	})
+	if err != nil || nestedRes.Status != "ready_to_define" || nestedRes.Items[0].ModelStatus != "supported_change" || nestedRes.DefineRequest == nil {
+		t.Fatalf("same invariant key under different owner must be supported_change/ready_to_define, got %+v err=%v", nestedRes, err)
+	}
+
+	aliasRes, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: repo.lang.Revision(),
+		Items: []application.EvaluateItem{{
+			ID: "lending/BookCopy", Context: "lending", Name: "BookCopy", Claim: "value_object",
+			Definition: "Updated shelf copy.",
+		}},
+	})
+	if err != nil || aliasRes.Status != "ready_to_define" || aliasRes.Impact == nil || len(aliasRes.Impact.Diff.Created) != 0 || len(aliasRes.Impact.Diff.Updated) != 1 || aliasRes.Impact.Diff.Updated[0] != "value_object:lending/Copy" {
+		t.Fatalf("editing via alias must update canonical Copy instead of creating BookCopy, got %+v err=%v", aliasRes, err)
+	}
+
+	linkedRes, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: repo.lang.Revision(),
+		Items: []application.EvaluateItem{
+			{ID: "lending/no-double", Context: "lending", Claim: "business_rule"},
+			{ID: "lending/Booking", Context: "lending", Name: "Booking", Claim: "aggregate", Definition: "Booked machine.", Identity: "BookingID"},
+		},
+		Links: []application.CandidateLink{{From: "lending/no-double", Kind: "exclusivity_for", To: "lending/Booking"}},
+	})
+	if err != nil || linkedRes.Status != "ready_to_define" || linkedRes.DefineRequest == nil || len(linkedRes.DefineRequest.Items) != 2 || !linkedRes.DefineRequest.Items[0].EvidenceOnly {
+		t.Fatalf("linked business_rule must remain evidence_only in define_request, got %+v err=%v", linkedRes, err)
+	}
+	batch, err := application.EvaluateItemsToDefineBatch(linkedRes.DefineRequest.Project, linkedRes.DefineRequest.Items, linkedRes.DefineRequest.Links, linkedRes.DefineRequest.ExpectedRevision, linkedRes.DefineRequest.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := def.Execute(batch, true)
+	if err != nil || !applied.Applied || len(applied.Diff.Created) != 1 || applied.Diff.Created[0] != "aggregate:lending/Booking" {
+		t.Fatalf("linked evidence_only apply failed: %+v err=%v", applied, err)
 	}
 }

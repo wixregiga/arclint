@@ -92,13 +92,14 @@ func evidenceSourceStrings() []string {
 
 func sharedDefs() map[string]any {
 	itemProps := map[string]any{
-		"id":         strProp(),
-		"label":      strProp(),
-		fieldContext: strProp(),
-		"owner":      strProp(),
-		"evidence":   refArrayProp("#/$defs/evidence"),
-		"claim":      strProp(),
-		"check":      strArrayProp(),
+		"id":            strProp(),
+		"label":         strProp(),
+		fieldContext:    strProp(),
+		"owner":         strProp(),
+		"evidence":      refArrayProp("#/$defs/evidence"),
+		"claim":         strProp(),
+		"check":         strArrayProp(),
+		"evidence_only": map[string]any{keyType: "boolean"},
 	}
 	containerProps := map[string]bool{
 		fieldProject: true, "description": true, "contexts": true, "relations": true,

@@ -91,6 +91,25 @@ func TestNewUbiquitousLanguageAcceptsACompleteDomain(t *testing.T) {
 	}
 }
 
+func TestUbiquitousLanguageResolveContext(t *testing.T) {
+	t.Parallel()
+	single := vocab.UbiquitousLanguage{Project: "lib", Contexts: []vocab.BoundedContext{{Name: "lending", Definition: "Loans."}}}
+	if got := single.ResolveContext(""); got != "lending" {
+		t.Fatalf("sole context = %q, want lending", got)
+	}
+	if got := single.ResolveContext("billing"); got != "billing" {
+		t.Fatalf("explicit context = %q, want billing", got)
+	}
+	multi := mustTicketing(t)
+	if got := multi.ResolveContext(""); got != "" {
+		t.Fatalf("multi context omission = %q, want empty", got)
+	}
+	empty := vocab.UbiquitousLanguage{Project: "lib"}
+	if got := empty.ResolveContext("", "lending"); got != "lending" {
+		t.Fatalf("extra sole context = %q, want lending", got)
+	}
+}
+
 func TestNewUbiquitousLanguageCopiesItsInput(t *testing.T) {
 	contexts, relations := ticketing()
 	lang, err := vocab.NewUbiquitousLanguage("boxoffice", "", contexts, relations)

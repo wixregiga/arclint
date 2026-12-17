@@ -58,7 +58,7 @@ func AgentCommandSurface() []AgentCommandDoc {
 		{"domain show", "domain show <name>", "when someone asks which rules enforce something: the invariants and assertions an entry records, the code enforcing each one, and its status from the current check (`--format json`)"},
 		{"domain define", "domain define", "record a meaning through validated commands; ArcLint writes the recording's format"},
 		{"domain remove", "domain remove", "remove an entry through validated commands"},
-		{"meta", "meta <schema|discover|evaluate|classify|intake|define>", "discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries"},
+		{"meta", "meta <schema|discover|evaluate|classify|define>", "discover existing terms, evaluate sourced DDD claims against the canonical meta-model, and record only Supported entries"},
 		{"meta discover", "meta discover --terms <csv> --claims <csv>", "inspect existing terms, cross-context homonyms, open questions, and scoped canonical predicates with revision"},
 		{"meta evaluate", "meta evaluate [file|-]", "evaluate sourced DDD claims without writing, returning statuses, grouped questions, impact diff, and copy-ready define_request"},
 		{"map serve", "map serve", "show the recorded ubiquitous language in a browser and edit it there: each entry stands Accepted, Proposed or Draft against the remote default branch; drafts publish through define and remove (`--addr host:port`)"},

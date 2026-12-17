@@ -20,16 +20,14 @@ func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	if err != nil || r != cli.RendererPlain || len(rest) != 5 || rest[3] != "yaml" {
 		t.Fatalf("meta should preserve --format untouched: r=%s rest=%v err=%v", r, rest, err)
 	}
-	// P1 #1: leading --format / --no-color before meta intake <path> must preserve <path> as repositoryPath!
-	r, rest, err = resolvePresentation([]string{"--format", "json", "meta", "intake", "/tmp/other-repo"}, "", true)
+	r, rest, err = resolvePresentation([]string{"--format", "json", "meta", "discover", "/tmp/other-repo"}, "", true)
 	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
-		t.Fatalf("leading --format before meta intake lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
+		t.Fatalf("leading --format before meta discover lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
-	r, rest, err = resolvePresentation([]string{"--no-color", "meta", "intake", "/tmp/other-repo"}, "", true)
+	r, rest, err = resolvePresentation([]string{"--no-color", "meta", "discover", "/tmp/other-repo"}, "", true)
 	if err != nil || r != cli.RendererPlain || repositoryPath(rest) != "/tmp/other-repo" {
-		t.Fatalf("leading --no-color before meta intake lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
+		t.Fatalf("leading --no-color before meta discover lost repo path: r=%s rest=%v repo=%s err=%v", r, rest, repositoryPath(rest), err)
 	}
-	// P1 #1: leading --format before meta define --apply -- - must forward --format before --.
 	r, rest, err = resolvePresentation([]string{"--format", "bogus", "meta", "define", "--apply", "--", "-"}, "", true)
 	if err != nil || r != cli.RendererPlain || strings.Join(rest, " ") != "meta define --format bogus --apply -- -" {
 		t.Fatalf("leading --format before -- lost flag: r=%s rest=%v err=%v", r, rest, err)
@@ -44,7 +42,6 @@ func TestMetaPresentationAndGlobalFlagRepoSelection(t *testing.T) {
 	}
 }
 
-// P1 #4: extract and execute BOTH published YAML examples from `arclint meta schema --format md`!
 func TestMetaSchemaExamplesExecuteCleanly(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -110,7 +107,6 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 		t.Fatalf("rejected define inputs wrote disk!")
 	}
 
-	// P1 #4: --stream with positional file path reads from that file!
 	streamFile := filepath.Join(dir, "batches.ndjson")
 	line := `{"items":[{"id":"e1","label":"Tracked item","check":["entity"],"facts":{"identity":true,"continuity":true}}]}` + "\n"
 	if err := os.WriteFile(streamFile, []byte(line+line), 0o644); err != nil {
@@ -121,7 +117,6 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 		t.Fatalf("expected 2 NDJSON lines from positional stream file, got %d:\n%s", len(lines), streamOut)
 	}
 
-	// P1 #4: Markdown shows all top-5 ranked questions on unfocused open candidate.
 	openMD := runMetaBin(t, dir, "items: [{id: blank, label: Open candidate}]\n", 0, "meta", "classify", "--format", "md", "-")
 	if !strings.Contains(openMD, "\n5. `") {
 		t.Fatalf("expected all top-5 questions in Markdown output:\n%s", openMD)
@@ -135,7 +130,6 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 		t.Fatalf("expected scoped concept schema:\n%s", scopedSchema)
 	}
 
-	// P1 #1: leading --format json and --no-color before meta intake <otherDir> reads <otherDir>!
 	otherDir := t.TempDir()
 	runMetaBin(t, otherDir, "", 0, "init")
 	otherDry := runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--dry-run", "--format", "json", "-")
@@ -147,16 +141,15 @@ func TestMetaCLIErgonomicsAndP0P1Regressions(t *testing.T) {
 		t.Fatalf("dry-run otherDir: err=%v out=%s", err, otherDry)
 	}
 	runMetaBin(t, otherDir, validOne, 0, "meta", "define", "--expected-revision", otherGuard.Revision, "--digest", otherGuard.Digest, "--apply", "-")
-	intakeJSON := runMetaBin(t, dir, "", 0, "--format", "json", "meta", "intake", otherDir)
-	if !strings.Contains(intakeJSON, `"id": "lending"`) {
-		t.Fatalf("expected --format json meta intake <otherDir> to read otherDir, got:\n%s", intakeJSON)
+	discJSON := runMetaBin(t, dir, "", 0, "--format", "json", "meta", "discover", "--terms", "lending", otherDir)
+	if !strings.Contains(discJSON, `"name": "lending"`) {
+		t.Fatalf("expected --format json meta discover <otherDir> to read otherDir, got:\n%s", discJSON)
 	}
-	intakeNoColor := runMetaBin(t, dir, "", 0, "--no-color", "meta", "intake", otherDir)
-	if !strings.Contains(intakeNoColor, "`lending`") {
-		t.Fatalf("expected --no-color meta intake <otherDir> to read otherDir, got:\n%s", intakeNoColor)
+	discNoColor := runMetaBin(t, dir, "", 0, "--no-color", "meta", "discover", "--terms", "lending", otherDir)
+	if !strings.Contains(discNoColor, "lending") {
+		t.Fatalf("expected --no-color meta discover <otherDir> to read otherDir, got:\n%s", discNoColor)
 	}
 
-	// P1 #2: real anti_slop.ts extension catches Cobra, CobraHandler, and "Co bra" during meta define!
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
@@ -197,7 +190,7 @@ rules:
 	}
 }
 
-func TestMetaEndToEndMultiContextTrapsAndCMLIntake(t *testing.T) {
+func TestMetaEndToEndMultiContextTrapsAndCMLDiscover(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	runMetaBin(t, dir, "", 0, "init")
@@ -361,9 +354,9 @@ relations:
 			t.Fatalf("%s modified domain.arclint.yaml!", name)
 		}
 	}
-	yamlIntake := runMetaBin(t, dir, "", 0, "meta", "intake", "--format", "json")
-	if !strings.Contains(yamlIntake, `"governs_boundary"`) || !strings.Contains(yamlIntake, `"open_questions"`) || !strings.Contains(yamlIntake, `"grace-period-days"`) {
-		t.Fatalf("expected structural links and open_questions in YAML intake: %s", yamlIntake)
+	yamlDisc := runMetaBin(t, dir, "", 0, "meta", "discover", "--context", "lending", "--level", "3", "--format", "json")
+	if !strings.Contains(yamlDisc, `"open_questions"`) || !strings.Contains(yamlDisc, `"grace-period-days"`) {
+		t.Fatalf("expected open_questions in YAML discover: %s", yamlDisc)
 	}
 	runMetaBin(t, dir, "", 0, "domain", "export", "domain.arclint.cml")
 	cmlDir := t.TempDir()
@@ -375,9 +368,9 @@ relations:
 		t.Fatalf("write cml copy: %v", err)
 	}
 	_ = os.Remove(filepath.Join(dir, "domain.arclint.cml"))
-	cmlIntake := runMetaBin(t, cmlDir, "", 0, "meta", "intake", "--format", "json")
-	if !strings.Contains(cmlIntake, `"found": true`) || !strings.Contains(cmlIntake, `"governs_boundary"`) {
-		t.Fatalf("expected valid CML intake: %s", cmlIntake)
+	cmlDisc := runMetaBin(t, cmlDir, "", 0, "meta", "discover", "--terms", "Loan", "--format", "json")
+	if !strings.Contains(cmlDisc, `"found": true`) || !strings.Contains(cmlDisc, `"Loan"`) {
+		t.Fatalf("expected valid CML discover: %s", cmlDisc)
 	}
 	checkOut := runMetaBin(t, dir, "", 0, "check", ".")
 	if !strings.Contains(checkOut, "0 active finding") {

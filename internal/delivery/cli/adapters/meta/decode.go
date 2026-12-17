@@ -36,27 +36,28 @@ type (
 		Cues    flexEv   `yaml:"cues"`
 	}
 	defineWireItem struct {
-		ID         string                      `yaml:"id"`
-		Label      string                      `yaml:"label"`
-		Context    string                      `yaml:"context"`
-		Evidence   []application.EvidenceBlock `yaml:"evidence"`
-		Concept    string                      `yaml:"concept"`
-		Claim      string                      `yaml:"claim"`
-		Check      []string                    `yaml:"check"`
-		Name       string                      `yaml:"name"`
-		Owner      string                      `yaml:"owner"`
-		Definition string                      `yaml:"definition"`
-		Statement  string                      `yaml:"statement"`
-		On         string                      `yaml:"on"`
-		Text       string                      `yaml:"text"`
-		Identity   string                      `yaml:"identity"`
-		Aliases    []string                    `yaml:"aliases"`
-		Repository string                      `yaml:"repository"`
-		Factory    string                      `yaml:"factory"`
-		RaisedBy   string                      `yaml:"raised_by"`
-		VerifiedBy []string                    `yaml:"verified_by"`
-		From       string                      `yaml:"from"`
-		To         string                      `yaml:"to"`
+		ID           string                      `yaml:"id"`
+		Label        string                      `yaml:"label"`
+		Context      string                      `yaml:"context"`
+		Evidence     []application.EvidenceBlock `yaml:"evidence"`
+		Concept      string                      `yaml:"concept"`
+		Claim        string                      `yaml:"claim"`
+		Check        []string                    `yaml:"check"`
+		Name         string                      `yaml:"name"`
+		Owner        string                      `yaml:"owner"`
+		Definition   string                      `yaml:"definition"`
+		Statement    string                      `yaml:"statement"`
+		On           string                      `yaml:"on"`
+		Text         string                      `yaml:"text"`
+		Identity     string                      `yaml:"identity"`
+		Aliases      []string                    `yaml:"aliases"`
+		Repository   string                      `yaml:"repository"`
+		Factory      string                      `yaml:"factory"`
+		RaisedBy     string                      `yaml:"raised_by"`
+		VerifiedBy   []string                    `yaml:"verified_by"`
+		From         string                      `yaml:"from"`
+		To           string                      `yaml:"to"`
+		EvidenceOnly bool                        `yaml:"evidence_only"`
 	}
 )
 
@@ -185,7 +186,7 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 			continue
 		}
 		out.Items = append(out.Items, application.DefineEntryInput{
-			ID: strings.TrimSpace(w.ID), Evidence: w.Evidence,
+			ID: strings.TrimSpace(w.ID), Evidence: w.Evidence, EvidenceOnly: w.EvidenceOnly,
 			Req: application.DefineDomainRequest{
 				Concept: concept, Context: strings.TrimSpace(w.Context), Owner: strings.TrimSpace(w.Owner), Name: strings.TrimSpace(w.Name),
 				Change: vocab.Change{

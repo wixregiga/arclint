@@ -74,17 +74,22 @@ func findClingo() (string, error) {
 	if p, err := exec.LookPath("clingo"); err == nil {
 		return p, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("locate clingo: %w", err)
+	var roots []string
+	if dataDir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dataDir != "" {
+		roots = append(roots, dataDir)
 	}
-	matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "mise", "installs", "conda-clingo", "*", "bin", "clingo"))
-	if err != nil {
-		return "", fmt.Errorf("glob clingo: %w", err)
+	if home, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, filepath.Join(home, ".local", "share", "mise"))
 	}
-	sort.Strings(matches)
-	if len(matches) > 0 {
-		return matches[len(matches)-1], nil
+	for _, root := range roots {
+		matches, err := filepath.Glob(filepath.Join(root, "installs", "conda-clingo", "*", "bin", "clingo"))
+		if err != nil {
+			return "", fmt.Errorf("glob clingo: %w", err)
+		}
+		sort.Strings(matches)
+		if len(matches) > 0 {
+			return matches[len(matches)-1], nil
+		}
 	}
 	return "", errors.New("clingo binary not found on PATH or mise conda-clingo install")
 }
@@ -355,6 +360,39 @@ var (
 		"error":   "severityError",
 		"warning": "severityWarning",
 	}
+	expectedArity = map[string]int{
+		"arclint_issue":                1,
+		"arclint_model":                3,
+		"turn_order":                   2,
+		"arclint_valid_space":          1,
+		"arclint_valid_role":           1,
+		"concept":                      5,
+		"arclint_concept_target":       3,
+		"formal_question":              4,
+		"space":                        2,
+		"effective_criterion":          4,
+		"arclint_concept_alias":        2,
+		"arclint_claim_chooser":        2,
+		"arclint_define_order":         2,
+		"arclint_work":                 11,
+		"arclint_work_author":          3,
+		"arclint_fact":                 3,
+		"arclint_fact_lang":            3,
+		"arclint_milestone":            3,
+		"arclint_milestone_unlock":     3,
+		"arclint_phase":                4,
+		"arclint_block":                7,
+		"arclint_property":             5,
+		"arclint_kind":                 4,
+		"arclint_invariant":            7,
+		"arclint_invariant_fact":       3,
+		"arclint_invariant_lang":       3,
+		"arclint_invariant_limitation": 3,
+		"arclint_guidance":             4,
+		"arclint_declined":             5,
+		"arclint_citation":             8,
+		"arclint_convention":           3,
+	}
 )
 
 func buildDocument(atoms []string) (document, error) {
@@ -400,6 +438,15 @@ func buildDocument(atoms []string) (document, error) {
 	sort.Strings(sorted)
 	for _, atom := range sorted {
 		pred, args := parseAtom(atom)
+		wantArity, known := expectedArity[pred]
+		if !known {
+			problems = append(problems, fmt.Errorf("unexpected projected predicate %q in %s", pred, atom))
+			continue
+		}
+		if len(args) != wantArity {
+			problems = append(problems, fmt.Errorf("%s: got %d arg(s), want %d", atom, len(args), wantArity))
+			continue
+		}
 		switch pred {
 		case "arclint_issue":
 			issues = append(issues, args[0])

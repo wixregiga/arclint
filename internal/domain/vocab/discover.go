@@ -514,3 +514,38 @@ var discoveryStopWords = func() map[string]bool {
 func isStopWord(w string) bool {
 	return discoveryStopWords[w]
 }
+
+// ScopeMatches filters discovery matches by context and, for nested entries, by owner.
+func ScopeMatches(matches []DiscoveryMatch, concept, ctxName, owner string) []DiscoveryMatch {
+	nested := concept == string(ConceptEntity) || concept == string(ConceptInvariant) || concept == string(ConceptAssertion)
+	var out []DiscoveryMatch
+	for _, m := range matches {
+		if ctxName != "" && m.Context != "" && !strings.EqualFold(m.Context, ctxName) {
+			continue
+		}
+		if nested && owner != "" && m.Owner != "" && !strings.EqualFold(m.Owner, owner) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// CanonicalAliasName returns the unique canonical entry name when matches hit a recorded alias.
+func CanonicalAliasName(matches []DiscoveryMatch, concept, ctxName, owner string) string {
+	found := ""
+	for _, m := range ScopeMatches(matches, concept, ctxName, owner) {
+		if m.MatchKind != matchAlias || m.Name == "" {
+			continue
+		}
+		sameConcept := m.Concept == concept || (concept == string(ConceptAggregateRoot) && m.Concept == string(ConceptAggregate))
+		if !sameConcept {
+			continue
+		}
+		if found != "" && found != m.Name {
+			return ""
+		}
+		found = m.Name
+	}
+	return found
+}

@@ -72,7 +72,7 @@ func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format str
 			return
 		}
 		audiences := strings.Join(vocab.Audiences(), "|")
-		fmt.Fprintf(b, "# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `meta evaluate [file|-] [--audience %s] [--expected-revision <rev>]`, `meta classify [file|-] [--compact] [--audience %s] [--all] [--no-rank] [--stream]`, `meta intake [--classify] [--all]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n%s\n", audiences, audiences, schemaExamples)
+		fmt.Fprintf(b, "# ArcLint Meta Contract\n\nCommands: `meta schema [--concepts <csv>]`, `meta discover [--terms <csv>] [--claims <csv>] [--context <name>] [--level 1..4]`, `meta evaluate [file|-] [--audience %s] [--expected-revision <rev>]`, `meta classify [file|-] [--compact] [--audience %s] [--all] [--no-rank] [--stream]`, `meta define [file|-] [--dry-run|--apply] [--expected-revision <rev>] [--digest <hash>]` (`--format md|json`, plus `yaml` on classify).\n\n%s\n", audiences, audiences, schemaExamples)
 		writeRequiredFieldsMD(b)
 		b.WriteString("\n## Link Kinds (from canonical transfer rules)\n")
 		for _, k := range slices.Sorted(maps.Keys(doc.LinkKinds)) {
@@ -284,30 +284,6 @@ func (Codec) WriteEvaluate(w io.Writer, res application.EvaluateResult, format s
 // WriteReport writes a classification report in md, json, or yaml.
 func (Codec) WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error {
 	return render(w, rep, format, compactJSON, func(b *strings.Builder) { formatReportMD(b, rep) })
-}
-
-// WriteIntake writes an intake result in md or json.
-func (Codec) WriteIntake(w io.Writer, res application.IntakeResult, format string) error {
-	return render(w, res, format, false, func(b *strings.Builder) {
-		if !res.Found {
-			fmt.Fprintf(b, "No domain recording found at `%s`.\n", res.Source)
-			return
-		}
-		if res.Report != nil {
-			formatReportMD(b, *res.Report)
-		} else {
-			fmt.Fprintf(b, "# Domain Intake: `%s` (%d items, %d links, %d open questions)\n\n", res.Source, len(res.Batch.Items), len(res.Batch.Links), len(res.OpenQuestions))
-			for _, it := range res.Batch.Items {
-				fmt.Fprintf(b, "- `%s` (`%s`): %s\n", it.ID, it.Context, strings.Join(it.Check, ", "))
-			}
-		}
-		if len(res.OpenQuestions) > 0 {
-			b.WriteString("\n## Open Questions\n")
-			for _, q := range res.OpenQuestions {
-				fmt.Fprintf(b, "- `%s/%s`: %s\n", q.Context, q.Key, q.Text)
-			}
-		}
-	})
 }
 
 // WriteDefine writes a define dry-run or apply result in md or json.

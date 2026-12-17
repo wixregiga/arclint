@@ -42,26 +42,27 @@ type (
 	}
 	// EvaluateItem describes one candidate with sourced evidence, canonical claim, and optional recording fields.
 	EvaluateItem struct {
-		ID         string          `json:"id" yaml:"id"`
-		Label      string          `json:"label,omitempty" yaml:"label,omitempty"`
-		Context    string          `json:"context,omitempty" yaml:"context,omitempty"`
-		Owner      string          `json:"owner,omitempty" yaml:"owner,omitempty"`
-		Name       string          `json:"name,omitempty" yaml:"name,omitempty"`
-		Evidence   []EvidenceBlock `json:"evidence,omitempty" yaml:"evidence,omitempty"`
-		Claim      string          `json:"claim,omitempty" yaml:"claim,omitempty"`
-		Check      []string        `json:"check,omitempty" yaml:"check,omitempty"`
-		Definition string          `json:"definition,omitempty" yaml:"definition,omitempty"`
-		Statement  string          `json:"statement,omitempty" yaml:"statement,omitempty"`
-		On         string          `json:"on,omitempty" yaml:"on,omitempty"`
-		Text       string          `json:"text,omitempty" yaml:"text,omitempty"`
-		Identity   string          `json:"identity,omitempty" yaml:"identity,omitempty"`
-		Aliases    []string        `json:"aliases,omitempty" yaml:"aliases,omitempty"`
-		Repository string          `json:"repository,omitempty" yaml:"repository,omitempty"`
-		Factory    string          `json:"factory,omitempty" yaml:"factory,omitempty"`
-		RaisedBy   string          `json:"raised_by,omitempty" yaml:"raised_by,omitempty"`
-		VerifiedBy []string        `json:"verified_by,omitempty" yaml:"verified_by,omitempty"`
-		From       string          `json:"from,omitempty" yaml:"from,omitempty"`
-		To         string          `json:"to,omitempty" yaml:"to,omitempty"`
+		ID           string          `json:"id" yaml:"id"`
+		Label        string          `json:"label,omitempty" yaml:"label,omitempty"`
+		Context      string          `json:"context,omitempty" yaml:"context,omitempty"`
+		Owner        string          `json:"owner,omitempty" yaml:"owner,omitempty"`
+		Name         string          `json:"name,omitempty" yaml:"name,omitempty"`
+		Evidence     []EvidenceBlock `json:"evidence,omitempty" yaml:"evidence,omitempty"`
+		Claim        string          `json:"claim,omitempty" yaml:"claim,omitempty"`
+		Check        []string        `json:"check,omitempty" yaml:"check,omitempty"`
+		Definition   string          `json:"definition,omitempty" yaml:"definition,omitempty"`
+		Statement    string          `json:"statement,omitempty" yaml:"statement,omitempty"`
+		On           string          `json:"on,omitempty" yaml:"on,omitempty"`
+		Text         string          `json:"text,omitempty" yaml:"text,omitempty"`
+		Identity     string          `json:"identity,omitempty" yaml:"identity,omitempty"`
+		Aliases      []string        `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+		Repository   string          `json:"repository,omitempty" yaml:"repository,omitempty"`
+		Factory      string          `json:"factory,omitempty" yaml:"factory,omitempty"`
+		RaisedBy     string          `json:"raised_by,omitempty" yaml:"raised_by,omitempty"`
+		VerifiedBy   []string        `json:"verified_by,omitempty" yaml:"verified_by,omitempty"`
+		From         string          `json:"from,omitempty" yaml:"from,omitempty"`
+		To           string          `json:"to,omitempty" yaml:"to,omitempty"`
+		EvidenceOnly bool            `json:"evidence_only,omitempty" yaml:"evidence_only,omitempty"`
 	}
 	// EvaluateProject carries optional project name and description edits.
 	EvaluateProject struct {
@@ -281,6 +282,9 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 		if resolvedClaim != "" {
 			resolvedItems[i].Claim = resolvedClaim
 		}
+		if canonical := vocab.CanonicalAliasName(ei.ExistingMatches, resolvedClaim, it.Context, it.Owner); canonical != "" {
+			resolvedItems[i].Name = canonical
+		}
 		if modelStatus == evalStatusSupportedChange {
 			res.RequiredChanges = append(res.RequiredChanges, it.ID)
 		}
@@ -324,17 +328,50 @@ func (uc EvaluateDomain) expandCheck(claim string, explicit []string) ([]string,
 }
 
 func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.UbiquitousLanguage, project *EvaluateProject, items []EvaluateItem, links []CandidateLink, liveRev string) {
-	recordable := make([]EvaluateItem, 0, len(items))
+	included := make([]bool, len(items))
+	activeIDs := map[string]bool{}
+	hasRecordable := false
 	for i, it := range items {
 		st := res.Items[i].ModelStatus
 		if st == evalStatusSupportedChange || st == evalStatusRecordableQ || st == evalStatusAlreadySatisfied {
-			recordable = append(recordable, it)
+			included[i] = true
+			activeIDs[it.ID] = true
+			hasRecordable = true
 		}
 	}
-	if len(recordable) == 0 && project == nil {
+	if !hasRecordable && project == nil {
 		return
 	}
-	defBatch, err := EvaluateItemsToDefineBatch(project, recordable, links, liveRev, "")
+	for changed := true; changed; {
+		changed = false
+		for i, it := range items {
+			if included[i] || res.Items[i].ModelStatus != evalStatusExcludedNonDomain {
+				continue
+			}
+			if itemTouchesActiveLinks(it, items, included, links, activeIDs) {
+				included[i] = true
+				activeIDs[it.ID] = true
+				changed = true
+			}
+		}
+	}
+	recordable := make([]EvaluateItem, 0, len(items))
+	for i, it := range items {
+		if !included[i] {
+			continue
+		}
+		if res.Items[i].ModelStatus == evalStatusExcludedNonDomain {
+			it.EvidenceOnly = true
+		}
+		recordable = append(recordable, it)
+	}
+	filteredLinks := make([]CandidateLink, 0, len(links))
+	for _, l := range links {
+		if activeIDs[l.From] && activeIDs[l.To] {
+			filteredLinks = append(filteredLinks, l)
+		}
+	}
+	defBatch, err := EvaluateItemsToDefineBatch(project, recordable, filteredLinks, liveRev, "")
 	if err != nil {
 		res.Errors = append(res.Errors, err.Error())
 		res.Status = evalStatusNeedsDetails
@@ -377,8 +414,36 @@ func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.Ubi
 		Digest:           dry.Digest,
 		Project:          project,
 		Items:            recordable,
-		Links:            links,
+		Links:            filteredLinks,
 	}
+}
+
+func itemTouchesActiveLinks(it EvaluateItem, items []EvaluateItem, included []bool, links []CandidateLink, activeIDs map[string]bool) bool {
+	for _, blk := range it.Evidence {
+		for _, l := range blk.Links {
+			if activeIDs[strings.TrimSpace(l.To)] {
+				return true
+			}
+		}
+	}
+	for i, other := range items {
+		if !included[i] {
+			continue
+		}
+		for _, blk := range other.Evidence {
+			for _, l := range blk.Links {
+				if strings.TrimSpace(l.To) == it.ID {
+					return true
+				}
+			}
+		}
+	}
+	for _, l := range links {
+		if (l.From == it.ID && activeIDs[l.To]) || (l.To == it.ID && activeIDs[l.From]) {
+			return true
+		}
+	}
+	return false
 }
 
 // EvaluateItemsToDefineBatch converts unified EvaluateItem entries into a DefineBatch for DefineClassifiedDomain.
@@ -422,8 +487,9 @@ func EvaluateItemsToDefineBatch(project *EvaluateProject, items []EvaluateItem, 
 			continue
 		}
 		batch.Items = append(batch.Items, DefineEntryInput{
-			ID:       it.ID,
-			Evidence: it.Evidence,
+			ID:           it.ID,
+			Evidence:     it.Evidence,
+			EvidenceOnly: it.EvidenceOnly,
 			Req: DefineDomainRequest{
 				Concept: it.Claim,
 				Context: it.Context,
@@ -642,10 +708,11 @@ func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.Discov
 		if ArclintKind(resolved) == arclintKindNotRecorded {
 			return resolved, evalStatusExcludedNonDomain
 		}
-		if hasClassificationDisagreement(resolved, matches) {
+		scoped := vocab.ScopeMatches(matches, resolved, it.Context, it.Owner)
+		if hasClassificationDisagreement(resolved, scoped) {
 			return resolved, evalStatusDisagreement
 		}
-		if matchesExistingNoMutation(it, resolved, matches) {
+		if matchesExistingNoMutation(it, resolved, scoped) {
 			return resolved, evalStatusAlreadySatisfied
 		}
 		return resolved, evalStatusSupportedChange

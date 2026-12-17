@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/wixregiga/arclint/internal/domain/conformance"
 	"github.com/wixregiga/arclint/internal/domain/rule"
@@ -23,9 +25,10 @@ type (
 	}
 	// DefineEntryInput pairs candidate evidence with a DefineDomainRequest.
 	DefineEntryInput struct {
-		ID       string
-		Evidence []EvidenceBlock
-		Req      DefineDomainRequest
+		ID           string
+		Evidence     []EvidenceBlock
+		EvidenceOnly bool
+		Req          DefineDomainRequest
 	}
 	// DefineBatch groups project, entries, links, and relations for gated recording.
 	DefineBatch struct {
@@ -81,15 +84,47 @@ func NewDefineClassifiedDomain(knowledge vocab.Repository, directory string, cla
 	return DefineClassifiedDomain{knowledge, directory, classifier, rules, extensions}, nil
 }
 
+var (
+	recordingLocksMu sync.Mutex
+	recordingLocks   = map[string]*sync.Mutex{}
+)
+
+func recordingLock(path string) *sync.Mutex {
+	key := filepath.Clean(strings.TrimSpace(path))
+	recordingLocksMu.Lock()
+	defer recordingLocksMu.Unlock()
+	if mu, ok := recordingLocks[key]; ok {
+		return mu
+	}
+	mu := &sync.Mutex{}
+	recordingLocks[key] = mu
+	return mu
+}
+
+func hasRecordableBatchItem(batch DefineBatch) bool {
+	if batch.Project != nil || len(batch.Relations) > 0 {
+		return true
+	}
+	for _, it := range batch.Items {
+		if !it.EvidenceOnly {
+			return true
+		}
+	}
+	return false
+}
+
 // Execute classifies, gates, stages, validates, and optionally commits batch.
 func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineResult, error) {
-	if batch.Project == nil && len(batch.Items) == 0 && len(batch.Relations) == 0 {
+	if !hasRecordableBatchItem(batch) {
 		return DefineResult{}, fmt.Errorf("define classified domain: empty definition batch")
 	}
 	if batch.Project != nil && !batch.Project.SetName && !batch.Project.SetDescription {
 		return DefineResult{}, fmt.Errorf("define classified domain: project requires name or description")
 	}
 	for _, it := range batch.Items {
+		if it.EvidenceOnly {
+			continue
+		}
 		if c := strings.TrimSpace(it.Req.Concept); c != "" {
 			if _, err := vocab.ParseRelationKind(c); err == nil {
 				label := strings.TrimSpace(it.ID)
@@ -148,6 +183,19 @@ func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineR
 		return DefineResult{}, fmt.Errorf("define classified domain: apply requires expected_revision and digest from evaluate or dry-run")
 	}
 	if staged.dirty {
+		mu := recordingLock(uc.knowledge.Recording().Path())
+		mu.Lock()
+		defer mu.Unlock()
+		current, _, err := uc.knowledge.RecordedLanguage()
+		if err != nil {
+			return DefineResult{}, fmt.Errorf("reload domain model: %w", err)
+		}
+		if curRev := current.Revision(); curRev != liveRev {
+			res.Status = "stale_revision"
+			res.Revision = curRev
+			res.Errors = []string{fmt.Sprintf("stale revision: expected %s, live recording is %s", liveRev, curRev)}
+			return res, nil
+		}
 		if err := uc.knowledge.Record(staged.lang); err != nil {
 			return DefineResult{}, fmt.Errorf("save domain model: %w", err)
 		}
@@ -257,15 +305,22 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 	}
 	supAgg, supProp := map[[2]string]bool{}, map[[4]string]bool{}
 	for i, it := range batch.Items {
+		if it.EvidenceOnly {
+			continue
+		}
+		ctxName := effectiveBatchContext(existing, batch, it.Req.Context)
 		if c := itemConcepts[i]; c != string(vocab.ConceptQuestion) && gate(itemIDs[i], c, false) {
 			if c == string(vocab.ConceptAggregate) {
-				supAgg[[2]string{it.Req.Context, itemNames[i]}] = true
+				supAgg[[2]string{ctxName, itemNames[i]}] = true
 			} else if c == conceptRepository || c == conceptFactory {
-				supProp[[4]string{c, it.Req.Context, it.Req.Owner, itemNames[i]}] = true
+				supProp[[4]string{c, ctxName, it.Req.Owner, itemNames[i]}] = true
 			}
 		}
 	}
 	for i, it := range batch.Items {
+		if it.EvidenceOnly {
+			continue
+		}
 		c := itemConcepts[i]
 		rep := reports[itemIDs[i]]
 		v, ok := rep.Verdict(c)
@@ -276,8 +331,9 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 		if err != nil || !cl.MutatesAggregate() {
 			continue
 		}
-		agg, exists := findAggregate(existing, it.Req.Context, itemNames[i])
-		if !exists && !supAgg[[2]string{it.Req.Context, itemNames[i]}] {
+		ctxName := effectiveBatchContext(existing, batch, it.Req.Context)
+		agg, exists := findAggregate(existing, ctxName, itemNames[i])
+		if !exists && !supAgg[[2]string{ctxName, itemNames[i]}] {
 			if err := cl.CanCreateAggregate(); err != nil {
 				refuse(itemIDs[i], c, v, rep, err.Error())
 			}
@@ -297,7 +353,7 @@ func (uc DefineClassifiedDomain) gateBatch(batch DefineBatch, existing vocab.Ubi
 				continue
 			}
 			if p.val != p.cur {
-				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, it.Req.Context, itemNames[i], p.val}]); err != nil {
+				if err := cl.CanMutateAggregateProperty(p.k, supProp[[4]string{p.k, ctxName, itemNames[i], p.val}]); err != nil {
 					refuse(itemIDs[i], p.k, ConceptVerdict{Status: vocab.VerdictOpen}, rep, err.Error())
 				}
 			}
@@ -329,6 +385,9 @@ func stageAll(stager DefineDomainDefinition, staged *stagedRepo, batch DefineBat
 			}
 		}
 		for _, it := range batch.Items {
+			if it.EvidenceOnly {
+				continue
+			}
 			concept := strings.TrimSpace(it.Req.Concept)
 			if concept != target {
 				continue
@@ -340,12 +399,13 @@ func stageAll(stager DefineDomainDefinition, staged *stagedRepo, batch DefineBat
 				req.Name = strings.TrimSpace(it.ID)
 			}
 			if target == conceptRepository || target == conceptFactory {
+				ctxName := effectiveBatchContext(staged.lang, batch, req.Context)
 				owner := strings.TrimSpace(req.Owner)
-				if _, ok := findAggregate(staged.lang, req.Context, owner); owner == "" || !ok {
-					errs = append(errs, fmt.Sprintf("%s %s: context %q records no owner aggregate %q", target, req.Name, req.Context, owner))
+				if _, ok := findAggregate(staged.lang, ctxName, owner); owner == "" || !ok {
+					errs = append(errs, fmt.Sprintf("%s %s: context %q records no owner aggregate %q", target, req.Name, ctxName, owner))
 					continue
 				}
-				req = DefineDomainRequest{string(vocab.ConceptAggregate), req.Context, "", owner, vocab.Change{SetRepository: target == conceptRepository, Repository: req.Name, SetFactory: target == conceptFactory, Factory: req.Name}}
+				req = DefineDomainRequest{string(vocab.ConceptAggregate), ctxName, "", owner, vocab.Change{SetRepository: target == conceptRepository, Repository: req.Name, SetFactory: target == conceptFactory, Factory: req.Name}}
 			}
 			out, err := stager.Execute(req)
 			rec(target+" "+req.Name, out, err)
@@ -416,6 +476,20 @@ func hasAnyDefineEvidence(batch DefineBatch) bool {
 		}
 	}
 	return false
+}
+
+func effectiveBatchContext(existing vocab.UbiquitousLanguage, batch DefineBatch, ctxName string) string {
+	var extra []string
+	for _, it := range batch.Items {
+		if !it.EvidenceOnly && strings.TrimSpace(it.Req.Concept) == string(vocab.ConceptBoundedContext) {
+			name := strings.TrimSpace(it.Req.Name)
+			if name == "" {
+				name = strings.TrimSpace(it.ID)
+			}
+			extra = append(extra, name)
+		}
+	}
+	return existing.ResolveContext(ctxName, extra...)
 }
 
 func findAggregate(lang vocab.UbiquitousLanguage, ctxName, aggName string) (vocab.Aggregate, bool) {

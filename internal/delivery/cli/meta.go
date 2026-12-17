@@ -33,12 +33,11 @@ type MetaCodec interface {
 	WriteDiscover(w io.Writer, res application.DiscoverResult, format string) error
 	WriteEvaluate(w io.Writer, res application.EvaluateResult, format string) error
 	WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error
-	WriteIntake(w io.Writer, res application.IntakeResult, format string) error
 	WriteDefine(w io.Writer, res application.DefineResult, format string) error
 }
 
-// NewMetaCommand builds `arclint meta` with schema, discover, evaluate, classify, intake, and define.
-func NewMetaCommand(classify application.ClassifyDomain, discover application.DiscoverDomain, evaluate application.EvaluateDomain, intake application.IntakeDomain, define application.DefineClassifiedDomain, codec MetaCodec) Command {
+// NewMetaCommand builds `arclint meta` with schema, discover, evaluate, classify, and define.
+func NewMetaCommand(classify application.ClassifyDomain, discover application.DiscoverDomain, evaluate application.EvaluateDomain, define application.DefineClassifiedDomain, codec MetaCodec) Command {
 	sub := func(name, short string, maxArgs int, fmts []string, extra []Flag, fn func(Context, string) error) Command {
 		flags := append([]Flag{{Name: metaFmtFlag, Default: metaFmtMD, Doc: "output format: " + strings.Join(fmts, ", "), Options: fmts}}, extra...)
 		return Command{
@@ -166,19 +165,6 @@ func NewMetaCommand(classify application.ClassifyDomain, discover application.Di
 				}
 				if err := codec.WriteReport(ctx.Stdout, rep, format, batch.Compact && format == metaFmtJSON); err != nil {
 					return fmt.Errorf("write report: %w", err)
-				}
-				return nil
-			}),
-			sub("intake", "extract candidate skeletons from the repository's domain file", 1, []string{metaFmtMD, metaFmtJSON}, []Flag{
-				{Name: "classify", Bool: true, Doc: "classify extracted candidates"},
-				{Name: metaFlagAll, Bool: true, Doc: "include full traces and alternatives in classified intake"},
-			}, func(ctx Context, format string) error {
-				res, err := intake.Execute(ctx.Bool("classify"), ctx.Bool(metaFlagAll))
-				if err != nil {
-					return fmt.Errorf("meta intake: %w", err)
-				}
-				if err := codec.WriteIntake(ctx.Stdout, res, format); err != nil {
-					return fmt.Errorf("write intake: %w", err)
 				}
 				return nil
 			}),

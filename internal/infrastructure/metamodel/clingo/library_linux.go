@@ -80,6 +80,13 @@ func openClingoLib() (*clingoLib, error) {
 			add(filepath.Join(filepath.Dir(rb), "..", "lib", "libclingo.so.4"))
 		}
 	}
+	if dataDir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dataDir != "" {
+		ms, _ := filepath.Glob(filepath.Join(dataDir, "installs/conda-clingo/*/lib/libclingo.so.4"))
+		sort.Sort(sort.Reverse(sort.StringSlice(ms)))
+		for _, m := range ms {
+			add(m)
+		}
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		ms, _ := filepath.Glob(filepath.Join(home, ".local/share/mise/installs/conda-clingo/*/lib/libclingo.so.4"))
 		sort.Sort(sort.Reverse(sort.StringSlice(ms)))

@@ -187,7 +187,11 @@ func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta 
 		cueDisp, baseProg, hasFacts, hasCues := compileComponent(cp, toASP, meta)
 		prog := c.progs.model + c.progs.engine
 		if hasFacts || hasCues {
-			prog += c.progs.trace
+			traceProg := c.progs.trace
+			if depth := len(cp.Items)*4 + 16; depth > 16 {
+				traceProg = strings.Replace(traceProg, "#const max_trace_depth = 16.", fmt.Sprintf("#const max_trace_depth = %d.", depth), 1)
+			}
+			prog += traceProg
 		}
 		ca, ba, err := c.lib.solveCautiousBrave(prog + baseProg)
 		if err != nil {

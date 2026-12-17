@@ -149,6 +149,37 @@ func TestMCPSchemasMatchDomainContracts(t *testing.T) {
 		if got, want := schemaProps(itemDef), jsonFields(application.EvaluateItem{}); !slices.Equal(got, want) {
 			t.Errorf("%s item props = %v, want %v", name, got, want)
 		}
+		itemProps := itemDef["properties"].(map[string]any)
+		rt := reflect.TypeOf(application.EvaluateItem{})
+		for i := range rt.NumField() {
+			field := rt.Field(i)
+			propName, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if propName == "" || propName == "-" {
+				continue
+			}
+			propSchema, _ := itemProps[propName].(map[string]any)
+			gotType, _ := propSchema["type"].(string)
+			switch field.Type.Kind() {
+			case reflect.String:
+				if gotType != "string" {
+					t.Errorf("%s item.%s type = %q, want string", name, propName, gotType)
+				}
+			case reflect.Bool:
+				if gotType != "boolean" {
+					t.Errorf("%s item.%s type = %q, want boolean", name, propName, gotType)
+				}
+			case reflect.Slice:
+				if gotType != "array" {
+					t.Errorf("%s item.%s type = %q, want array", name, propName, gotType)
+				}
+				if field.Type.Elem().Kind() == reflect.String {
+					itemsObj, _ := propSchema["items"].(map[string]any)
+					if elemType, _ := itemsObj["type"].(string); elemType != "string" {
+						t.Errorf("%s item.%s items.type = %q, want string", name, propName, elemType)
+					}
+				}
+			}
+		}
 		evDef := defs["evidence"].(map[string]any)
 		evProps := evDef["properties"].(map[string]any)
 		if got := enumStrings(evProps["source_kind"].(map[string]any)); !slices.Equal(got, wantSources) {

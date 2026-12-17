@@ -4,6 +4,7 @@
 
 #defined candidate_link/3.
 #defined local_all/3.
+#defined local_clean/3.
 #defined local_conflict/2.
 #defined stage2_all/3.
 #defined stage2_conflict/2.
@@ -54,11 +55,11 @@ stage2_transfer(A, B, P, R) :- transfer(A, B, P, R), R != xcand_agg_to_root.
 stage2_derived(B, Q, W, R, A) :-
     stage2_transfer(A, B, Q, R),
     transfer_input(R, W, _, _),
-    local_all(A, P, V) : transfer_input(R, W, P, V);
+    local_clean(A, P, V) : transfer_input(R, W, P, V);
     not local_conflict(A, P) : transfer_input(R, W, P, _).
 stage2_derived(B, root_entity, no, xcand_agg_to_root, A) :-
     transfer(A, B, root_entity, xcand_agg_to_root),
-    local_all(A, one_root, no),
+    local_clean(A, one_root, no),
     not local_conflict(A, one_root).
 
 % Stratum 2b: positive Agg -> Root designation ONLY when Agg is fully proven,

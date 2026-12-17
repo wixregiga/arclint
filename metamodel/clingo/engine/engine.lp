@@ -36,6 +36,8 @@ pred(P) :- implies_eff(_, _, P, _).
 local_all(C, P, V)   :- direct_fact(C, P, V, _).
 local_all(C, P2, V2) :- local_all(C, P1, V1), implies_eff(P1, V1, P2, V2).
 local_conflict(C, P) :- local_all(C, P, yes), local_all(C, P, no).
+local_clean(C, P, V)   :- direct_fact(C, P, V, _), not local_conflict(C, P).
+local_clean(C, P2, V2) :- local_clean(C, P1, V1), implies_eff(P1, V1, P2, V2), not local_conflict(C, P2).
 
 % Stratum 2: upstream cross-candidate transfer closure (gates Agg -> Root transfer)
 stage2_raw(C, P, V)   :- direct_fact(C, P, V, _).

@@ -73,48 +73,6 @@ func (e stubExtEval) Evaluate(_ string, _ map[string]any, _ rule.TimeLimit, _ co
 	return conformance.ExtensionRun{Findings: fs}, nil
 }
 
-func TestIntakeDomainPreservesUnknownCanonicalAnswersAndQuestions(t *testing.T) {
-	t.Parallel()
-	repo := &memoryKnowledge{
-		found: true,
-		lang: vocab.UbiquitousLanguage{
-			Project: "library",
-			Contexts: []vocab.BoundedContext{{
-				Name: "lending", Definition: "Loans and returns.",
-				Aggregates: []vocab.Aggregate{{
-					Name: "Loan", Definition: "Active checkout.",
-					Repository: "LoanRepository", Factory: "LoanFactory",
-					Invariants: []vocab.Invariant{{Key: "one-active-loan", Statement: "One active loan per copy."}},
-				}},
-				Questions: []vocab.Question{{Key: "grace-period", Text: "Is there a grace period?"}},
-			}},
-		},
-	}
-	uc, err := application.NewIntakeDomain(repo, stubClassifier{})
-	if err != nil {
-		t.Fatalf("new intake: %v", err)
-	}
-	res, err := uc.Execute(false, false)
-	if err != nil {
-		t.Fatalf("execute intake: %v", err)
-	}
-	if !res.Found || res.Revision == "" || len(res.Batch.Links) != 2 || !res.Batch.Compact {
-		t.Fatalf("expected found=true, non-empty revision, 2 links, compact=true; got %+v", res)
-	}
-	if len(res.OpenQuestions) != 1 || res.OpenQuestions[0].Key != "grace-period" {
-		t.Fatalf("expected recorded open question in intake, got %+v", res.OpenQuestions)
-	}
-	for _, it := range res.Batch.Items {
-		if len(it.Facts) != 0 || len(it.Cues) != 0 {
-			t.Fatalf("intake must not circularly assert canonical facts on %s: %+v", it.ID, it)
-		}
-	}
-	resAll, err := uc.Execute(false, true)
-	if err != nil || resAll.Batch.Compact || !resAll.Batch.ShowAll {
-		t.Fatalf("expected showAll=true compact=false, got batch=%+v err=%v", resAll.Batch, err)
-	}
-}
-
 func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 	t.Parallel()
 	repo := &memoryKnowledge{found: true, lang: vocab.UbiquitousLanguage{Project: "library"}}
@@ -292,13 +250,11 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 	if err != nil || len(applied.Refusals) != 0 || len(applied.Errors) != 0 || !applied.Applied || applied.Status != "applied" || applied.Revision == dry.Revision || repo.saves != 1 {
 		t.Fatalf("apply mismatch: res=%+v err=%v saves=%d", applied, err, repo.saves)
 	}
-	// Verify standalone repository & factory attached cleanly without clobbering Definition/Identity.
 	loan := repo.lang.Contexts[1].Aggregates[0]
 	if loan.Definition != "Active checkout." || loan.Identity != "LoanID" || loan.Repository != "LoanRepository" || loan.Factory != "LoanFactory" {
 		t.Fatalf("aggregate properties not preserved/attached cleanly: %+v", loan)
 	}
 
-	// P0 #1: aggregate_root mutating repository/factory on an EXISTING aggregate without independent support is refused.
 	unverifiedRootExisting, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "LoanRoot", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "Loan", Change: vocab.Change{SetRepository: true, Repository: "NotARepo", SetFactory: true, Factory: "NotAFactory"}}},
 	}}, true)
@@ -306,7 +262,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected 2 refusals for unverified repository/factory on existing aggregate via aggregate_root, got %+v err=%v saves=%d", unverifiedRootExisting, err, repo.saves)
 	}
 
-	// Whitespace-only repository/factory values cannot silently clear recorded properties.
 	for name, ch := range map[string]vocab.Change{
 		"blank-repo":    {SetRepository: true, Repository: " "},
 		"blank-factory": {SetFactory: true, Factory: " "},
@@ -322,6 +277,63 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		if got.Repository != "LoanRepository" || got.Factory != "LoanFactory" {
 			t.Fatalf("%s: existing aggregate properties were cleared: %+v", name, got)
 		}
+	}
+}
+
+func TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply(t *testing.T) {
+	t.Parallel()
+	repo := &memoryKnowledge{
+		found: true,
+		lang: vocab.UbiquitousLanguage{
+			Project: "library",
+			Contexts: []vocab.BoundedContext{{
+				Name:       "lending",
+				Definition: "Loans.",
+				Aggregates: []vocab.Aggregate{{Name: "Loan", Definition: "Active checkout.", Identity: "LoanID"}},
+			}},
+		},
+	}
+	cls := stubClassifier{verdicts: map[string]map[string]vocab.VerdictStatus{
+		"LoanRoot": {"aggregate_root": vocab.VerdictSupported},
+	}}
+	uc, err := application.NewDefineClassifiedDomain(repo, ".", cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRev := repo.lang.Revision()
+	batch1 := application.DefineBatch{
+		ExpectedRevision: baseRev,
+		Items: []application.DefineEntryInput{{
+			ID:  "LoanRoot",
+			Req: application.DefineDomainRequest{Concept: "aggregate_root", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Updated active checkout."}},
+		}},
+	}
+	dry1, err := uc.Execute(batch1, false)
+	if err != nil || len(dry1.Refusals) != 0 || len(dry1.Errors) != 0 || dry1.Digest == "" {
+		t.Fatalf("context-omitting aggregate_root dry-run should resolve sole context lending, got %+v err=%v", dry1, err)
+	}
+	batch1.Digest = dry1.Digest
+
+	batch2 := application.DefineBatch{
+		ExpectedRevision: baseRev,
+		Items: []application.DefineEntryInput{{
+			ID:  "LoanRoot",
+			Req: application.DefineDomainRequest{Concept: "aggregate_root", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Second concurrent update."}},
+		}},
+	}
+	dry2, err := uc.Execute(batch2, false)
+	if err != nil || dry2.Digest == "" {
+		t.Fatalf("second dry-run failed: %+v err=%v", dry2, err)
+	}
+	batch2.Digest = dry2.Digest
+
+	res1, err := uc.Execute(batch1, true)
+	if err != nil || !res1.Applied || res1.Status != "applied" {
+		t.Fatalf("first apply failed: %+v err=%v", res1, err)
+	}
+	res2, err := uc.Execute(batch2, true)
+	if err != nil || res2.Applied || res2.Status != "stale_revision" {
+		t.Fatalf("second apply with stale base revision must fail closed, got %+v err=%v", res2, err)
 	}
 }
 
