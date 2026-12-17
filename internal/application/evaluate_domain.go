@@ -705,6 +705,9 @@ func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.Discov
 	}
 	switch v.Status {
 	case vocab.VerdictSupported:
+		if cls, err := vocab.NewClassification(resolved, v.Status); err == nil && cls.RequiresSpecialization() {
+			return resolved, evalStatusUnresolved
+		}
 		if ArclintKind(resolved) == arclintKindNotRecorded {
 			return resolved, evalStatusExcludedNonDomain
 		}

@@ -280,6 +280,14 @@ contexts:
               an independent Supported classification for that property.
             verified_by:
               - internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts
+          umbrella-concept-requires-specialization:
+            statement: >-
+              A Classification on an umbrella concept like context_relation
+              requires resolving to a concrete recordable specialization before
+              it can be settled or excluded.
+            verified_by:
+              - internal/domain/vocab/classification_test.go:TestClassificationUmbrellaRequiresSpecialization
+              - internal/application/discover_evaluate_test.go:TestEvaluateUnclassifiedContextRelationStaysUnresolved
       EvidenceSource:
         definition: >-
           Provenance kind of a sourced evidence passage (customer quote, owner

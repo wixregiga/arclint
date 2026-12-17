@@ -114,3 +114,28 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		t.Fatalf("unknown status error = %v, want ErrClassificationStatus", err)
 	}
 }
+
+func TestClassificationUmbrellaRequiresSpecialization(t *testing.T) {
+	t.Parallel()
+	rel, err := NewClassification("context_relation", VerdictSupported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rel.RequiresSpecialization() {
+		t.Fatalf("expected context_relation to require specialization")
+	}
+	conf, err := NewClassification("conformist", VerdictSupported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conf.RequiresSpecialization() {
+		t.Fatalf("expected concrete relation kind conformist not to require specialization")
+	}
+	appSvc, err := NewClassification("application_service", VerdictSupported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appSvc.RequiresSpecialization() {
+		t.Fatalf("expected non-domain application_service not to require specialization")
+	}
+}

@@ -145,7 +145,7 @@ func writeSchema(buf *bytes.Buffer) error {
 				"type", "array",
 				"uniqueItems", true,
 				"description", b.def("domain", "relations"),
-				"items", ref("relation", "context_relation"),
+				"items", ref("relation", contextRelationKey),
 			),
 		),
 		"$defs", o(
@@ -208,15 +208,15 @@ func writeSchema(buf *bytes.Buffer) error {
 			"specification", entry("specification", []string{"definition"}, o(
 				"definition", str(b.def("specification", "definition")),
 			)),
-			"relation", entry("context_relation", []string{"from", "to", "kind"}, o(
-				"from", str(b.def("context_relation", "from")),
-				"to", str(b.def("context_relation", "to")),
+			"relation", entry(contextRelationKey, []string{"from", "to", "kind"}, o(
+				"from", str(b.def(contextRelationKey, "from")),
+				"to", str(b.def(contextRelationKey, "to")),
 				"kind", o(
 					"type", "string",
 					"enum", kindEnum,
 					"description", SchemaKindDescription(),
 				),
-				"description", str(b.def("context_relation", "description")),
+				"description", str(b.def(contextRelationKey, "description")),
 			)),
 		),
 	)

@@ -348,3 +348,54 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 		t.Fatalf("linked evidence_only apply failed: %+v err=%v", applied, err)
 	}
 }
+
+func TestEvaluateUnclassifiedContextRelationStaysUnresolved(t *testing.T) {
+	t.Parallel()
+	repo := &memoryKnowledge{
+		found: true,
+		lang: vocab.UbiquitousLanguage{
+			Project: "library",
+			Contexts: []vocab.BoundedContext{
+				{Name: "catalog", Definition: "Bibliographic catalog."},
+				{Name: "lending", Definition: "Book loans."},
+			},
+		},
+	}
+	cls := &trackingClassifier{
+		reports: map[string]application.ItemReport{
+			"catalog->lending": {
+				ID: "catalog->lending",
+				Verdicts: []application.ConceptVerdict{
+					{Concept: "context_relation", Status: vocab.VerdictSupported},
+					{Concept: "conformist", Status: vocab.VerdictOpen},
+				},
+				NextQuestions: []application.RankedQuestion{{
+					Key:         "connected",
+					Prompt:      "Do the two contexts integrate directly?",
+					Participant: "developer",
+					Space:       "solution",
+				}},
+			},
+		},
+	}
+	def, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, err := application.NewEvaluateDomain(repo, cls, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: repo.lang.Revision(),
+		Items: []application.EvaluateItem{{
+			ID: "catalog->lending", Claim: "context_relation", From: "catalog", To: "lending",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "unresolved" || len(res.Items) != 1 || res.Items[0].ModelStatus != "unresolved" || len(res.Questions) == 0 {
+		t.Fatalf("unclassified context_relation must remain unresolved with questions, got %+v", res)
+	}
+}

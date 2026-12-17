@@ -78,7 +78,7 @@ func RelationKinds() []RelationKind {
 // documented by its spelling alone.
 func RelationKindDocs() []RelationKindDoc {
 	model := DDD()
-	block, _ := model.Block("context_relation")
+	block, _ := model.Block(contextRelationKey)
 	docs := make([]RelationKindDoc, 0, len(RelationKinds()))
 	for _, k := range RelationKinds() {
 		doc := RelationKindDoc{Kind: k}

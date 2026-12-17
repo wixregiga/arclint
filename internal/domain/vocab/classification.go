@@ -17,6 +17,8 @@ const (
 	VerdictOpen         VerdictStatus = "Open"
 	VerdictContradicted VerdictStatus = "Contradicted"
 	VerdictConflict     VerdictStatus = "Conflict"
+
+	contextRelationKey = "context_relation"
 )
 
 // Domain errors naming their classification subject.
@@ -83,6 +85,13 @@ func (c Classification) CanRecord() error {
 		return fmt.Errorf("%w: concept %q is not a recordable domain concept", ErrClassificationRefused, c.conceptKey)
 	}
 	return nil
+}
+
+// RequiresSpecialization reports whether this classification targets an umbrella
+// concept that must resolve to a concrete recordable specialization before it
+// can be treated as settled or excluded.
+func (c Classification) RequiresSpecialization() bool {
+	return c.conceptKey == contextRelationKey
 }
 
 // CanCreateAggregate enforces that creating a new aggregate requires Supported aggregate evidence.

@@ -128,6 +128,8 @@ BoundedContext vocabulary {
       def void ensureAggregateCreationRequiresAggregateSupport() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
       "Setting or changing an aggregate's repository or factory requires an independent Supported classification for that property."
       def void ensureAggregatePropertyRequiresIndependentSupport() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
+      "A Classification on an umbrella concept like context_relation requires resolving to a concrete recordable specialization before it can be settled or excluded."
+      def void ensureUmbrellaConceptRequiresSpecialization() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationUmbrellaRequiresSpecialization,arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateUnclassifiedContextRelationStaysUnresolved";
     }
 
     "Provenance kind of a sourced evidence passage (customer quote, owner answer, recording, code, test, or developer decision) governing which metamodel participant and space predicates it may assert."
