@@ -212,10 +212,6 @@ func run(args []string) int {
 	if err != nil {
 		return configError(err)
 	}
-	publishSkillVocabulary, err := application.NewPublishSkillVocabulary(artifactWriter)
-	if err != nil {
-		return configError(err)
-	}
 	publishDomainSchema, err := application.NewPublishDomainSchema(artifactWriter)
 	if err != nil {
 		return configError(err)
@@ -364,7 +360,7 @@ func run(args []string) int {
 		cli.NewContextCommand(getContext, renderer),
 		cli.NewDomainCommand(initDomain, getDomainOverview, listDomainDefinitions, showDomainDefinition, defineDomainDefinition, removeDomainDefinition, publishDomainSchema, exportDomainRecording, convertDomainRecording, domainWorkbench, recording.Path(), renderer),
 		cli.NewMapCommand(mapOverview, studio, renderer),
-		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishSkillVocabulary, publishDomainSchema, renderer, hooksCommand, mcpCommand),
+		cli.NewAgentsCommand(publishAgents, publishSkillProtocol, publishDomainSchema, renderer, hooksCommand, mcpCommand),
 		cli.NewBaselineCommand(capture, refresh, renderer),
 		cli.NewPatternsCommand(patternCommands, renderer),
 		cli.NewSDKCommand(initializeSDK, renderer),

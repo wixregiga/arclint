@@ -13,6 +13,9 @@ func Render(lang vocab.UbiquitousLanguage) ([]byte, error) {
 	if _, err := vocab.NewUbiquitousLanguage(lang.Project, lang.Description, lang.Contexts, lang.Relations); err != nil {
 		return nil, fmt.Errorf("render CML: %w", err)
 	}
+	if err := carriesNoUseCases(lang); err != nil {
+		return nil, fmt.Errorf("render CML: %w", err)
+	}
 	file := freshFile(lang)
 	data, err := syntax.FormatChecked(file)
 	if err != nil {
@@ -27,6 +30,15 @@ func Render(lang vocab.UbiquitousLanguage) ([]byte, error) {
 		return nil, fmt.Errorf("rendered CML does not preserve the recorded language")
 	}
 	return data, nil
+}
+
+func carriesNoUseCases(lang vocab.UbiquitousLanguage) error {
+	for _, c := range lang.Contexts {
+		if len(c.UseCases) > 0 {
+			return fmt.Errorf("context %q records use cases, which a CML recording does not carry yet; record the domain in YAML to keep them", c.Name)
+		}
+	}
+	return nil
 }
 
 type writer struct {
@@ -181,10 +193,6 @@ func (w *writer) context(c vocab.BoundedContext, handle string) *syntax.BoundedC
 	}
 	for _, s := range c.Services {
 		bc.DomainServices = append(bc.DomainServices, &syntax.Service{Node: w.node(c.Name, s.Name), Name: w.term(c.Name, s.Name), Doc: s.Definition, Operations: freshServiceOperations(s.Assertions)})
-	}
-	for _, u := range c.UseCases {
-		args := append([]string{u.Name, u.Definition}, u.Aliases...)
-		bc.TrailingComments = append(bc.TrailingComments, directive(useCaseDirective, args...))
 	}
 	for _, q := range c.Questions {
 		bc.TrailingComments = append(bc.TrailingComments, directive(questionDirective, q.Key, q.Text))

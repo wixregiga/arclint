@@ -54,6 +54,12 @@ arclint_invariant_fact("domain_isolation/model-imports-nothing-outside-itself", 
 arclint_invariant_fact("domain_isolation/model-imports-nothing-outside-itself", 3, "imports").
 arclint_invariant_lang("domain_isolation/model-imports-nothing-outside-itself", 1, "all").
 arclint_citation(invariant("domain_isolation/model-imports-nothing-outside-itself"), 1, "evans2015", 0, "10", "Layered Architecture", "", false).
+arclint_invariant(domain_isolation, 2, "domain_isolation/model-imports-no-usecase", "The model of a bounded context imports no unit that declares a use case, a unit being the package or file that declares it.", "domain", "error").
+arclint_invariant_fact("domain_isolation/model-imports-no-usecase", 1, "file_tree").
+arclint_invariant_fact("domain_isolation/model-imports-no-usecase", 2, "declarations").
+arclint_invariant_fact("domain_isolation/model-imports-no-usecase", 3, "imports").
+arclint_invariant_lang("domain_isolation/model-imports-no-usecase", 1, "all").
+arclint_citation(invariant("domain_isolation/model-imports-no-usecase"), 1, "evans2015", 0, "10", "Layered Architecture", "", false).
 
 arclint_invariant(entity, 1, "entity/identity", "An entity declares a field whose type is its recorded identity, distinguishing it from every other object of its kind regardless of attributes.", "domain", "error").
 arclint_invariant_fact("entity/identity", 1, "file_tree").
@@ -267,3 +273,48 @@ arclint_invariant_fact("factory/declared", 1, "file_tree").
 arclint_invariant_fact("factory/declared", 2, "declarations").
 arclint_invariant_lang("factory/declared", 1, "all").
 arclint_citation(invariant("factory/declared"), 1, "evans2015", 0, "18", "Factories", "", false).
+
+arclint_invariant(use_case, 1, "usecase/changes-and-reads-its-own-aggregates", "A use case lists under changes and reads only aggregates of its own bounded context, each once.", "loader", "error").
+arclint_invariant_lang("usecase/changes-and-reads-its-own-aggregates", 1, "all").
+arclint_citation(invariant("usecase/changes-and-reads-its-own-aggregates"), 1, "evans2015", 0, "2", "Bounded Context", "", false).
+arclint_citation(invariant("usecase/changes-and-reads-its-own-aggregates"), 2, "evans2015", 0, "16", "Aggregates", "", false).
+arclint_invariant(use_case, 2, "usecase/decided-by-its-own-service", "A use case's decided_by names a domain service of its own bounded context.", "loader", "error").
+arclint_invariant_lang("usecase/decided-by-its-own-service", 1, "all").
+arclint_citation(invariant("usecase/decided-by-its-own-service"), 1, "evans2015", 0, "2", "Bounded Context", "", false).
+arclint_citation(invariant("usecase/decided-by-its-own-service"), 2, "evans2015", 0, "14", "Services", "", false).
+arclint_invariant(use_case, 3, "usecase/declared", "A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it.", "domain", "error").
+arclint_invariant_fact("usecase/declared", 1, "file_tree").
+arclint_invariant_fact("usecase/declared", 2, "declarations").
+arclint_invariant_lang("usecase/declared", 1, "all").
+arclint_invariant_limitation("usecase/declared", 1, "it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it").
+arclint_invariant_limitation("usecase/declared", 2, "a method declared by an interface, and any declaration in a test file, is never taken for it").
+arclint_citation(invariant("usecase/declared"), 1, "evans2015", 0, "10", "Layered Architecture", "", false).
+arclint_citation(invariant("usecase/declared"), 2, "evans2015", 0, "17", "Repositories", "", false).
+arclint_invariant(use_case, 4, "usecase/changes-one-aggregate", "A use case changes at most one aggregate.", "domain", "warning").
+arclint_invariant_lang("usecase/changes-one-aggregate", 1, "all").
+arclint_citation(invariant("usecase/changes-one-aggregate"), 1, "evans2015", 0, "16", "Aggregates", "", false).
+arclint_citation(invariant("usecase/changes-one-aggregate"), 2, "vernon-iddd-sample-pages", 0, "360", "Rule: Reference Other Aggregates by Identity", "", false).
+arclint_citation(invariant("usecase/changes-one-aggregate"), 3, "vernon-part2", 0, "10", "Reasons To Break the Rules", "", false).
+arclint_invariant(use_case, 5, "usecase/loaded-aggregates-have-repositories", "Every aggregate a use case changes or reads records a repository.", "domain", "error").
+arclint_invariant_lang("usecase/loaded-aggregates-have-repositories", 1, "all").
+arclint_citation(invariant("usecase/loaded-aggregates-have-repositories"), 1, "evans2015", 0, "17", "Repositories", "", false).
+arclint_invariant(use_case, 6, "usecase/lists-every-aggregate-it-uses", "A use case's code holds no repository of an aggregate the use case does not list under changes or reads.", "domain", "error").
+arclint_invariant_fact("usecase/lists-every-aggregate-it-uses", 1, "file_tree").
+arclint_invariant_fact("usecase/lists-every-aggregate-it-uses", 2, "declarations").
+arclint_invariant_fact("usecase/lists-every-aggregate-it-uses", 3, "calls").
+arclint_invariant_fact("usecase/lists-every-aggregate-it-uses", 4, "resolved_calls").
+arclint_invariant_fact("usecase/lists-every-aggregate-it-uses", 5, "field_types").
+arclint_invariant_lang("usecase/lists-every-aggregate-it-uses", 1, "all").
+arclint_invariant_limitation("usecase/lists-every-aggregate-it-uses", 1, "a use case spelled as a type is judged by the fields of that type; one spelled as a function or method by the repository calls inside it").
+arclint_invariant_limitation("usecase/lists-every-aggregate-it-uses", 2, "a repository passed in as a parameter and never called is not seen").
+arclint_citation(invariant("usecase/lists-every-aggregate-it-uses"), 1, "evans2015", 0, "4", "Ubiquitous Language", "", false).
+arclint_citation(invariant("usecase/lists-every-aggregate-it-uses"), 2, "evans2015", 0, "17", "Repositories", "", false).
+arclint_convention(invariant("usecase/lists-every-aggregate-it-uses"), 1, "holds no repository of an aggregate the use case does not list").
+arclint_invariant(use_case, 7, "usecase/calls-its-domain-service", "A use case that names decided_by calls an operation of that domain service.", "domain", "error").
+arclint_invariant_fact("usecase/calls-its-domain-service", 1, "file_tree").
+arclint_invariant_fact("usecase/calls-its-domain-service", 2, "declarations").
+arclint_invariant_fact("usecase/calls-its-domain-service", 3, "calls").
+arclint_invariant_fact("usecase/calls-its-domain-service", 4, "resolved_calls").
+arclint_invariant_lang("usecase/calls-its-domain-service", 1, "all").
+arclint_citation(invariant("usecase/calls-its-domain-service"), 1, "evans2015", 0, "14", "Services", "", false).
+arclint_citation(invariant("usecase/calls-its-domain-service"), 2, "evans2015", 0, "10", "Layered Architecture", "", false).

@@ -275,7 +275,10 @@ type DomainTermInfo struct {
 type DomainUseCaseInfo struct {
 	Name       string   `json:"name"`
 	Definition string   `json:"definition"`
-	Aliases    []string `json:"aliases,omitempty"`
+	StartedBy  string   `json:"startedBy,omitempty"`
+	DecidedBy  string   `json:"decidedBy,omitempty"`
+	Changes    []string `json:"changes,omitempty"`
+	Reads      []string `json:"reads,omitempty"`
 	Line       int      `json:"line"`
 }
 

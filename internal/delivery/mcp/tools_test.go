@@ -58,8 +58,8 @@ func TestDomainToolsSchemasCompileAndStayWithinTokenBudget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal tools list: %v", err)
 	}
-	if len(payload) > 5400 {
-		t.Fatalf("serialized 4-tool surface too large (%d bytes, target <= 5400 / ~1350 tokens):\n%s", len(payload), string(payload))
+	if len(payload) > 5800 {
+		t.Fatalf("serialized 4-tool surface too large (%d bytes, target <= 5800 / ~1450 tokens):\n%s", len(payload), string(payload))
 	}
 }
 

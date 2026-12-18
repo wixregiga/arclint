@@ -62,6 +62,9 @@ func Concepts() []Concept {
 
 // ParseConcept accepts a singular concept spelling (underscore form).
 func ParseConcept(s string) (Concept, error) {
+	if s == "usecase" {
+		return ConceptUseCase, nil
+	}
 	for _, c := range Concepts() {
 		if Concept(s) == c {
 			return c, nil

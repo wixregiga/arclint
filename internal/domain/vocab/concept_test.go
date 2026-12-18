@@ -91,7 +91,7 @@ func TestListingSpellings(t *testing.T) {
 		vocab.ConceptAggregateRoot:  "aggregate_roots",
 		vocab.ConceptDomainEvent:    "events",
 		vocab.ConceptDomainService:  "services",
-		vocab.ConceptUseCase:        "use_cases",
+		vocab.ConceptUseCase:        "usecases",
 		vocab.ConceptBoundedContext: "contexts",
 		vocab.ConceptBusinessRule:   "business_rules",
 		vocab.ConceptQuestion:       "questions",

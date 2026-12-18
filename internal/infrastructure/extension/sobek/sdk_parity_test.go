@@ -47,7 +47,9 @@ func TestSDKDomainInfoCoversMetaModelRecordings(t *testing.T) {
 		}
 		for _, prop := range block.Records.Properties {
 			want := prop.Name
-			if cased, err := rule.CaseTerm(prop.Name, "camelCase"); err == nil {
+			if prop.Name == "usecases" {
+				want = "useCases"
+			} else if cased, err := rule.CaseTerm(prop.Name, "camelCase"); err == nil {
 				want = cased
 			}
 			if !fields[want] {

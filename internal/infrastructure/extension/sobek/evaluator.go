@@ -435,7 +435,15 @@ func specificationInfos(specs []vocab.Specification) []DomainTermInfo {
 func useCaseInfos(useCases []vocab.UseCase) []DomainUseCaseInfo {
 	out := make([]DomainUseCaseInfo, len(useCases))
 	for i, u := range useCases {
-		out[i] = DomainUseCaseInfo{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...), Line: u.Line}
+		out[i] = DomainUseCaseInfo{
+			Name:       u.Name,
+			Definition: u.Definition,
+			StartedBy:  u.StartedBy,
+			DecidedBy:  u.DecidedBy,
+			Changes:    append([]string(nil), u.Changes...),
+			Reads:      append([]string(nil), u.Reads...),
+			Line:       u.Line,
+		}
 	}
 	return out
 }

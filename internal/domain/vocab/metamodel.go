@@ -306,7 +306,7 @@ const (
 	SectionAggregates     Section = "aggregates"
 	SectionEvents         Section = "events"
 	SectionServices       Section = "services"
-	SectionUseCases       Section = "use_cases"
+	SectionUseCases       Section = "usecases"
 	SectionQuestions      Section = "questions"
 )
 

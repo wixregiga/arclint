@@ -208,6 +208,16 @@ func Overview(p *out.Printer, st Style, o application.DomainOverview) {
 				writeSourceLine(p, st, "      ", contractSource(o.Matrix, ctx.Name, application.ContractSpecification, "", s.Name))
 			}
 		}
+		if len(ctx.UseCases) > 0 {
+			p.Println()
+			p.Printf("  %s\n", st.Bold("Use cases"))
+			for _, u := range ctx.UseCases {
+				p.Printf("    %s\n", namedLine(u.Name, u.Definition))
+				if line := useCaseUses(u); line != "" {
+					p.Printf("      %s\n", st.Muted(line))
+				}
+			}
+		}
 		if len(ctx.Questions) > 0 {
 			p.Println()
 			p.Printf("  %s\n", st.Bold("Questions"))
@@ -241,6 +251,7 @@ func CountsLine(c vocab.Counts) string {
 		{c.Specifications, "specification", "specifications"},
 		{c.Events, "event", "events"},
 		{c.Services, "service", "services"},
+		{c.UseCases, "use case", "use cases"},
 		{c.Questions, "question", "questions"},
 		{c.Relations, "relation", "relations"},
 	} {
@@ -431,6 +442,23 @@ func listUseCases(p *out.Printer, st Style, ctx vocab.BoundedContext) {
 	}
 }
 
+func useCaseUses(u vocab.UseCase) string {
+	var parts []string
+	if u.StartedBy != "" {
+		parts = append(parts, "started by "+u.StartedBy)
+	}
+	if u.DecidedBy != "" {
+		parts = append(parts, "decided by "+u.DecidedBy)
+	}
+	if len(u.Changes) > 0 {
+		parts = append(parts, "changes "+strings.Join(u.Changes, ", "))
+	}
+	if len(u.Reads) > 0 {
+		parts = append(parts, "reads "+strings.Join(u.Reads, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func listQuestions(p *out.Printer, st Style, ctx vocab.BoundedContext) {
 	if len(ctx.Questions) == 0 {
 		return
@@ -531,8 +559,20 @@ func Show(p *out.Printer, st Style, v application.DomainEntryView) {
 	case vocab.ConceptSpecification:
 		showDefinition(p, st, v.Specification.Definition)
 	case vocab.ConceptUseCase:
-		showDefinition(p, st, v.UseCase.Definition)
-		showAliases(p, st, v.UseCase.Aliases)
+		u := v.UseCase
+		showDefinition(p, st, u.Definition)
+		if u.StartedBy != "" {
+			p.Printf("%s %s\n", st.Bold("Started by:"), u.StartedBy)
+		}
+		if u.DecidedBy != "" {
+			p.Printf("%s %s\n", st.Bold("Decided by:"), u.DecidedBy)
+		}
+		if len(u.Changes) > 0 {
+			p.Printf("%s %s\n", st.Bold("Changes:"), strings.Join(u.Changes, ", "))
+		}
+		if len(u.Reads) > 0 {
+			p.Printf("%s %s\n", st.Bold("Reads:"), strings.Join(u.Reads, ", "))
+		}
 	case vocab.ConceptQuestion:
 		p.Printf("%s %s\n", st.Bold("Text:"), v.Question.Text)
 	case vocab.ConceptAggregateRoot, vocab.ConceptBusinessRule:

@@ -50,6 +50,10 @@ type (
 		Repository   string                      `yaml:"repository"`
 		Factory      string                      `yaml:"factory"`
 		RaisedBy     string                      `yaml:"raised_by"`
+		StartedBy    string                      `yaml:"started_by"`
+		DecidedBy    string                      `yaml:"decided_by"`
+		Changes      []string                    `yaml:"changes"`
+		Reads        []string                    `yaml:"reads"`
 		VerifiedBy   []string                    `yaml:"verified_by"`
 		From         string                      `yaml:"from"`
 		To           string                      `yaml:"to"`
@@ -188,6 +192,8 @@ func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 					SetText: w.Text != "", Text: w.Text, SetIdentity: w.Identity != "", Identity: w.Identity,
 					SetAliases: len(w.Aliases) > 0, Aliases: w.Aliases, SetRepository: w.Repository != "", Repository: strings.TrimSpace(w.Repository),
 					SetFactory: w.Factory != "", Factory: strings.TrimSpace(w.Factory), SetRaisedBy: w.RaisedBy != "", RaisedBy: w.RaisedBy,
+					SetStartedBy: w.StartedBy != "", StartedBy: w.StartedBy, SetDecidedBy: w.DecidedBy != "", DecidedBy: w.DecidedBy,
+					SetChanges: len(w.Changes) > 0, Changes: w.Changes, SetReads: len(w.Reads) > 0, Reads: w.Reads,
 				},
 			},
 		})

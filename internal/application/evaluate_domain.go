@@ -57,6 +57,10 @@ type (
 		Repository   string          `json:"repository,omitempty" yaml:"repository,omitempty"`
 		Factory      string          `json:"factory,omitempty" yaml:"factory,omitempty"`
 		RaisedBy     string          `json:"raised_by,omitempty" yaml:"raised_by,omitempty"`
+		StartedBy    string          `json:"started_by,omitempty" yaml:"started_by,omitempty"`
+		DecidedBy    string          `json:"decided_by,omitempty" yaml:"decided_by,omitempty"`
+		Changes      []string        `json:"changes,omitempty" yaml:"changes,omitempty"`
+		Reads        []string        `json:"reads,omitempty" yaml:"reads,omitempty"`
 		VerifiedBy   []string        `json:"verified_by,omitempty" yaml:"verified_by,omitempty"`
 		From         string          `json:"from,omitempty" yaml:"from,omitempty"`
 		To           string          `json:"to,omitempty" yaml:"to,omitempty"`
@@ -494,6 +498,10 @@ func EvaluateItemsToDefineBatch(project *EvaluateProject, items []EvaluateItem, 
 					SetRepository: it.Repository != "", Repository: strings.TrimSpace(it.Repository),
 					SetFactory: it.Factory != "", Factory: strings.TrimSpace(it.Factory),
 					SetRaisedBy: it.RaisedBy != "", RaisedBy: it.RaisedBy,
+					SetStartedBy: it.StartedBy != "", StartedBy: it.StartedBy,
+					SetDecidedBy: it.DecidedBy != "", DecidedBy: it.DecidedBy,
+					SetChanges: len(it.Changes) > 0, Changes: it.Changes,
+					SetReads: len(it.Reads) > 0, Reads: it.Reads,
 				},
 			},
 		})
@@ -738,6 +746,7 @@ func matchesExistingNoMutation(it EvaluateItem, resolved string, matches []vocab
 			(it.Repository != "" && strings.TrimSpace(it.Repository) != m.Repository) ||
 			(it.Factory != "" && strings.TrimSpace(it.Factory) != m.Factory) ||
 			(it.RaisedBy != "" && it.RaisedBy != m.RaisedBy) ||
+			it.StartedBy != "" || it.DecidedBy != "" || len(it.Changes) > 0 || len(it.Reads) > 0 ||
 			len(it.Aliases) > 0 || len(it.VerifiedBy) > 0
 		return !hasEdit
 	}

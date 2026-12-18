@@ -5,7 +5,7 @@ description: Beta. Review a plan, issue or diff for where each DDD decision and 
 
 # DDD design review (beta)
 
-You review a design. You do not edit code or the domain recording; a change of meaning goes to the domain-librarian skill.
+You review a design. You do not edit code or the domain recording; a change of meaning goes to the arclint-domain skill.
 
 ## Source standard
 
@@ -19,7 +19,7 @@ You review a design. You do not edit code or the domain recording; a change of m
 
 ## Where the grounds are
 
-- `internal/domain/vocab/metamodel.arclint.yaml`: `works` is the bibliography; each building block's `invariants` are rules and its `guidance` is advice, each with sources.
+- `metamodel/clingo/`: canonical concepts, sources, and ArcLint enforcement/declined bindings compiled into `internal/domain/vocab/metamodel_gen.go`.
 - Declined rules: the meta-model's `declined` section (issue #144); until it merges, the list in `gh issue view 144`. A declined entry reopens only on new literature or a new owner decision, never on a request alone.
 - `arclint context <paths>` and `arclint domain` for the zones and the recorded domain.
 

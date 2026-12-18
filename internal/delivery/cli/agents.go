@@ -7,30 +7,23 @@ import (
 	"github.com/wixregiga/arclint/internal/application"
 )
 
-// NewAgentsCommand is the agents command group: md installs or prints the
-// AGENTS.md architecture block; skill emits domain-librarian artifacts.
-// Status lines for write operations use the injected Renderer; raw
-// markdown remains a raw byte product.
 func NewAgentsCommand(
 	publish application.PublishAgentsContext,
 	publishProtocol application.PublishSkillProtocol,
-	publishVocabulary application.PublishSkillVocabulary,
 	publishSchema application.PublishDomainSchema,
 	render Renderer,
 	extraCommands ...Command,
 ) Command {
 	return Command{
 		Name:  "agents",
-		Short: "AGENTS.md architecture block and domain-librarian skill artifacts",
+		Short: "AGENTS.md architecture block and arclint-domain skill artifacts",
 		Subcommands: append([]Command{
 			newAgentsMDCommand(publish, render),
-			newAgentsSkillCommand(publishProtocol, publishVocabulary, publishSchema, render),
+			newAgentsSkillCommand(publishProtocol, publishSchema, render),
 		}, extraCommands...),
 	}
 }
 
-// newAgentsMDCommand renders the AGENTS.md architecture block to stdout,
-// or installs it under --write.
 func newAgentsMDCommand(publish application.PublishAgentsContext, render Renderer) Command {
 	return Command{
 		Name:    "md",
@@ -64,19 +57,14 @@ func newAgentsMDCommand(publish application.PublishAgentsContext, render Rendere
 	}
 }
 
-// newAgentsSkillCommand writes SKILL.md and VOCAB.yaml into every
-// --dir (default: every directory an agent harness loads the skill
-// from) and the Ubiquitous Language schema for human YAML editors into
-// the project's schema directory.
 func newAgentsSkillCommand(
 	protocol application.PublishSkillProtocol,
-	vocabulary application.PublishSkillVocabulary,
 	schema application.PublishDomainSchema,
 	render Renderer,
 ) Command {
 	return Command{
 		Name:  "skill",
-		Short: "write domain-librarian skill artifacts (SKILL.md, VOCAB.yaml, references/examples.md) and the domain schema for human YAML editors",
+		Short: "write arclint-domain skill artifacts (SKILL.md, agents/openai.yaml, references/*.md) and the domain schema for human YAML editors",
 		Flags: []Flag{
 			{
 				Name:   "dir",
@@ -86,26 +74,16 @@ func newAgentsSkillCommand(
 		},
 		Run: func(ctx Context) error {
 			dirs := application.SkillDirectories(ctx.Strings("dir"))
-			writes := make([]ArtifactWrite, 0, 3*len(dirs)+1)
+			writes := make([]ArtifactWrite, 0, len(protocol.Artifacts())*len(dirs)+1)
 
 			for _, dir := range dirs {
-				changed, path, err := protocol.Execute(dir)
+				published, err := protocol.ExecuteAll(dir)
 				if err != nil {
 					return ConfigError(err)
 				}
-				writes = append(writes, ArtifactWrite{Changed: changed, Path: path})
-
-				changed, path, err = vocabulary.Execute(dir)
-				if err != nil {
-					return ConfigError(err)
+				for _, w := range published {
+					writes = append(writes, ArtifactWrite{Changed: w.Changed, Path: w.Path})
 				}
-				writes = append(writes, ArtifactWrite{Changed: changed, Path: path})
-
-				changed, path, err = protocol.ExecuteExamples(dir)
-				if err != nil {
-					return ConfigError(err)
-				}
-				writes = append(writes, ArtifactWrite{Changed: changed, Path: path})
 			}
 
 			changed, path, err := schema.Execute(application.SchemaDirectory)

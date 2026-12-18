@@ -104,10 +104,10 @@ func sharedDefs() map[string]any {
 	containerProps := map[string]bool{
 		fieldProject: true, "description": true, "contexts": true, "relations": true,
 		"aggregates": true, "value_objects": true, "events": true, "services": true,
-		"specifications": true, "use_cases": true, "questions": true, "entities": true, "invariants": true,
+		"specifications": true, "usecases": true, "questions": true, "entities": true, "invariants": true,
 		"assertions": true, "key": true, fieldKind: true,
 	}
-	arrayProps := map[string]bool{"aliases": true, "verified_by": true}
+	arrayProps := map[string]bool{"aliases": true, "verified_by": true, "changes": true, "reads": true}
 	for _, block := range vocab.DDD().Blocks {
 		for _, prop := range block.Records.Properties {
 			if containerProps[prop.Name] {

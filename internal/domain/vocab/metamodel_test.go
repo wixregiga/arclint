@@ -76,7 +76,7 @@ func TestDDDLevelsAndWarnings(t *testing.T) {
 	if seen[LevelRecording] == 0 || seen[LevelCheck] == 0 {
 		t.Fatalf("expected both recording and check invariants, got %v", seen)
 	}
-	want := "aggregate/protects-an-invariant,aggregate/commands-named-for-behavior"
+	want := "aggregate/protects-an-invariant,aggregate/commands-named-for-behavior,usecase/changes-one-aggregate"
 	if strings.Join(warnings, ",") != want {
 		t.Fatalf("warnings = %v, want %s", warnings, want)
 	}

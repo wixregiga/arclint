@@ -24,7 +24,7 @@ const (
 	keyEvents         = "events"
 	keyServices       = "services"
 	keySpecifications = "specifications"
-	keyUseCases       = "use_cases"
+	keyUseCases       = "usecases"
 	keyQuestions      = "questions"
 	keyIdentity       = "identity"
 	keyAliases        = "aliases"
@@ -37,6 +37,10 @@ const (
 	keyStatement      = "statement"
 	keyVerifiedBy     = "verified_by"
 	keyRaisedBy       = "raised_by"
+	keyStartedBy      = "started_by"
+	keyDecidedBy      = "decided_by"
+	keyChanges        = "changes"
+	keyReads          = "reads"
 	keyFrom           = "from"
 	keyTo             = "to"
 	keyKind           = "kind"
@@ -57,7 +61,7 @@ var (
 	eventKeys         = []string{keyDefinition, keyRaisedBy}
 	serviceKeys       = []string{keyDefinition, keyAssertions}
 	specificationKeys = []string{keyDefinition}
-	useCaseKeys       = []string{keyDefinition, keyAliases}
+	useCaseKeys       = []string{keyDefinition, keyStartedBy, keyDecidedBy, keyChanges, keyReads}
 	relationKeys      = []string{keyFrom, keyTo, keyKind, keyDescription}
 )
 
@@ -410,7 +414,10 @@ func (s source) context(e entry) (vocab.BoundedContext, error) {
 	}
 	for _, m := range f.keyed(keyUseCases) {
 		g := s.fields(m.value, fmt.Sprintf("%s: use case %q", f.what, m.key), useCaseKeys)
-		c.UseCases = append(c.UseCases, vocab.UseCase{Name: m.key, Definition: g.text(keyDefinition), Aliases: g.list(keyAliases), Line: m.line})
+		c.UseCases = append(c.UseCases, vocab.UseCase{
+			Name: m.key, Definition: g.text(keyDefinition), StartedBy: g.text(keyStartedBy), DecidedBy: g.text(keyDecidedBy),
+			Changes: g.list(keyChanges), Reads: g.list(keyReads), Line: m.line,
+		})
 		if g.err != nil {
 			return vocab.BoundedContext{}, g.err
 		}

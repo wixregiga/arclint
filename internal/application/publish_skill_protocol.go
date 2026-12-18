@@ -6,13 +6,15 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// PublishSkillProtocol renders and writes the domain-librarian SKILL.md
-// protocol file from domain-owned skill taxonomy constants.
+type PublishedSkillFile struct {
+	Changed bool
+	Path    string
+}
+
 type PublishSkillProtocol struct {
 	writer ArtifactWriter
 }
 
-// NewPublishSkillProtocol requires the artifact writer port.
 func NewPublishSkillProtocol(writer ArtifactWriter) (PublishSkillProtocol, error) {
 	if writer == nil {
 		return PublishSkillProtocol{}, fmt.Errorf("publish skill protocol: missing artifact writer")
@@ -20,13 +22,14 @@ func NewPublishSkillProtocol(writer ArtifactWriter) (PublishSkillProtocol, error
 	return PublishSkillProtocol{writer: writer}, nil
 }
 
-// Render returns the SKILL.md content byte-exact to the litmus file.
 func (uc PublishSkillProtocol) Render() string {
 	return vocab.SkillMarkdown()
 }
 
-// Execute writes SKILL.md under dir, one of SkillDirectories, reporting
-// whether the file changed and its path.
+func (uc PublishSkillProtocol) Artifacts() []vocab.SkillArtifact {
+	return vocab.SkillArtifacts()
+}
+
 func (uc PublishSkillProtocol) Execute(dir string) (changed bool, path string, err error) {
 	content := []byte(uc.Render())
 	changed, path, err = uc.writer.Write(dir, vocab.SkillProtocolFile, content)
@@ -36,15 +39,15 @@ func (uc PublishSkillProtocol) Execute(dir string) (changed bool, path string, e
 	return changed, path, nil
 }
 
-func (uc PublishSkillProtocol) RenderExamples() string {
-	return vocab.SkillExamplesMarkdown()
-}
-
-func (uc PublishSkillProtocol) ExecuteExamples(dir string) (changed bool, path string, err error) {
-	content := []byte(uc.RenderExamples())
-	changed, path, err = uc.writer.Write(dir, vocab.SkillExamplesFile, content)
-	if err != nil {
-		return false, path, fmt.Errorf("publish skill examples: %w", err)
+func (uc PublishSkillProtocol) ExecuteAll(dir string) ([]PublishedSkillFile, error) {
+	artifacts := vocab.SkillArtifacts()
+	writes := make([]PublishedSkillFile, 0, len(artifacts))
+	for _, a := range artifacts {
+		changed, path, err := uc.writer.Write(dir, a.Path, []byte(a.Render()))
+		if err != nil {
+			return nil, fmt.Errorf("publish skill artifact %s: %w", a.Path, err)
+		}
+		writes = append(writes, PublishedSkillFile{Changed: changed, Path: path})
 	}
-	return changed, path, nil
+	return writes, nil
 }

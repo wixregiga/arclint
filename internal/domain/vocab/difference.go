@@ -142,7 +142,8 @@ func withoutLines(v any) any {
 	case UseCase:
 		x = x.clone()
 		x.Line = 0
-		x.Aliases = nilWhenEmpty(x.Aliases)
+		x.Changes = nilWhenEmpty(x.Changes)
+		x.Reads = nilWhenEmpty(x.Reads)
 		return x
 	case Question:
 		x.Line = 0

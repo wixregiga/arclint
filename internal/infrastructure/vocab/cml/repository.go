@@ -114,6 +114,9 @@ func (r Repository) draft(lang vocab.UbiquitousLanguage) ([]byte, bool, error) {
 	if _, err := vocab.NewUbiquitousLanguage(lang.Project, lang.Description, lang.Contexts, lang.Relations); err != nil {
 		return nil, false, fmt.Errorf("record CML: %w", err)
 	}
+	if err := carriesNoUseCases(lang); err != nil {
+		return nil, false, fmt.Errorf("record CML: %w", err)
+	}
 	path, err := vocabfs.ResolveRecording(r.root, r.recording)
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve domain recording: %w", err)

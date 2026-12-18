@@ -10,13 +10,14 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// skillArtifactNames are the domain-librarian skill files the agents
-// skill command must emit byte-exact to the committed litmus.
-var skillArtifactNames = []string{
-	"SKILL.md",
-	"VOCAB.yaml",
-	"references/examples.md",
-}
+var skillArtifactNames = func() []string {
+	artifacts := vocab.SkillArtifacts()
+	names := make([]string, len(artifacts))
+	for i, a := range artifacts {
+		names[i] = a.Path
+	}
+	return names
+}()
 
 const (
 	// skillLitmusDir is the committed copy every generated copy is

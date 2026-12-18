@@ -59,6 +59,14 @@ type Change struct {
 	Factory       string
 	SetRaisedBy   bool
 	RaisedBy      string
+	SetStartedBy  bool
+	StartedBy     string
+	SetDecidedBy  bool
+	DecidedBy     string
+	SetChanges    bool
+	Changes       []string
+	SetReads      bool
+	Reads         []string
 }
 
 // The recorded property names, as the meta-model spells them.
@@ -73,6 +81,10 @@ const (
 	propRepository = "repository"
 	propFactory    = "factory"
 	propRaisedBy   = "raised_by"
+	propStartedBy  = "started_by"
+	propDecidedBy  = "decided_by"
+	propChanges    = "changes"
+	propReads      = "reads"
 	propName       = "name"
 	propKey        = "key"
 	// propDescription is the project's description, recorded at the top
@@ -94,6 +106,10 @@ func (ch Change) set() []string {
 	add(ch.SetRepository, propRepository)
 	add(ch.SetFactory, propFactory)
 	add(ch.SetRaisedBy, propRaisedBy)
+	add(ch.SetStartedBy, propStartedBy)
+	add(ch.SetDecidedBy, propDecidedBy)
+	add(ch.SetChanges, propChanges)
+	add(ch.SetReads, propReads)
 	add(ch.SetOn, propOn)
 	add(ch.SetStatement, propStatement)
 	add(ch.SetVerifiedBy, propVerifiedBy)
@@ -620,7 +636,10 @@ func (c *BoundedContext) defineUseCase(name string, ch Change) (DefineResult, er
 	u := &c.UseCases[i]
 	var changed []string
 	setString(&u.Definition, ch.SetDefinition, ch.Definition, propDefinition, &changed)
-	setStrings(&u.Aliases, ch.SetAliases, ch.Aliases, propAliases, &changed)
+	setString(&u.StartedBy, ch.SetStartedBy, ch.StartedBy, propStartedBy, &changed)
+	setString(&u.DecidedBy, ch.SetDecidedBy, ch.DecidedBy, propDecidedBy, &changed)
+	setStrings(&u.Changes, ch.SetChanges, ch.Changes, propChanges, &changed)
+	setStrings(&u.Reads, ch.SetReads, ch.Reads, propReads, &changed)
 	return outcome(created, changed), nil
 }
 

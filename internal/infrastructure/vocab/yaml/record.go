@@ -535,21 +535,33 @@ func specifications(c vocab.BoundedContext) keyed[vocab.Specification] {
 func useCases(c vocab.BoundedContext) keyed[vocab.UseCase] {
 	return keyed[vocab.UseCase]{
 		key: keyUseCases, order: contextKeys, items: c.UseCases,
-		name: func(u vocab.UseCase) string { return u.Name },
-		build: func(u vocab.UseCase) *yaml.Node {
-			m := definitionOnly(u.Definition)
-			appendAliases(m, u.Aliases)
-			return m
-		},
+		name:  func(u vocab.UseCase) string { return u.Name },
+		build: buildUseCase,
 		update: func(n *yaml.Node, u vocab.UseCase) {
 			if n.Kind != yaml.MappingNode {
-				*n = *useCases(c).build(u)
+				*n = *buildUseCase(u)
 				return
 			}
 			setText(n, keyDefinition, u.Definition, useCaseKeys)
-			setAliases(n, u.Aliases, useCaseKeys)
+			setText(n, keyStartedBy, u.StartedBy, useCaseKeys)
+			setText(n, keyDecidedBy, u.DecidedBy, useCaseKeys)
+			setList(n, keyChanges, u.Changes, useCaseKeys)
+			setList(n, keyReads, u.Reads, useCaseKeys)
 		},
 	}
+}
+
+func buildUseCase(u vocab.UseCase) *yaml.Node {
+	m := definitionOnly(u.Definition)
+	if u.StartedBy != "" {
+		appendKV(m, keyStartedBy, textScalar(u.StartedBy))
+	}
+	if u.DecidedBy != "" {
+		appendKV(m, keyDecidedBy, stringScalar(u.DecidedBy))
+	}
+	appendList(m, keyChanges, u.Changes)
+	appendList(m, keyReads, u.Reads)
+	return m
 }
 
 func questions(c vocab.BoundedContext) keyed[vocab.Question] {
@@ -667,12 +679,16 @@ func setText(mapping *yaml.Node, key, value string, order []string) {
 	setField(mapping, key, textScalar(value), order)
 }
 
-func setAliases(mapping *yaml.Node, values, order []string) {
+func setList(mapping *yaml.Node, key string, values, order []string) {
 	if len(values) == 0 {
-		removeField(mapping, keyAliases)
+		removeField(mapping, key)
 		return
 	}
-	setField(mapping, keyAliases, stringSequence(values), order)
+	setField(mapping, key, stringSequence(values), order)
+}
+
+func setAliases(mapping *yaml.Node, values, order []string) {
+	setList(mapping, keyAliases, values, order)
 }
 
 // statementAlone is an invariant mapping that no longer names tests,
@@ -799,10 +815,14 @@ func scalarValues(seq *yaml.Node) []string {
 	return out
 }
 
-func appendAliases(mapping *yaml.Node, values []string) {
+func appendList(mapping *yaml.Node, key string, values []string) {
 	if len(values) > 0 {
-		appendKV(mapping, keyAliases, stringSequence(values))
+		appendKV(mapping, key, stringSequence(values))
 	}
+}
+
+func appendAliases(mapping *yaml.Node, values []string) {
+	appendList(mapping, keyAliases, values)
 }
 
 // setScalar rewrites a scalar in place, keeping its comments and

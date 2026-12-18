@@ -47,8 +47,9 @@ type domainCheck struct {
 	// judge replaces run for a check reading resolved facts: besides
 	// its violations it returns every reference it could not follow,
 	// which leaves an evaluation without a violation undetermined.
-	judge      func(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error)
-	needsZones bool
+	judge           func(r rule.Rule, subject rule.Subject, cc contextCode, code domainCode) ([]Violation, []string, error)
+	needsZones      bool
+	locatesUseCases bool
 	// readsTests marks a check that reads the test files verified_by
 	// names, wherever they are: what the context's own code supplies
 	// does not decide whether it can judge.
@@ -87,6 +88,12 @@ var domainChecks = map[string]domainCheck{
 	"domain_service/records-an-assertion":                   {run: checkServiceRecordsAssertion},
 	"repository/declared":                                   {run: checkRepositoryDeclared},
 	"factory/declared":                                      {run: checkFactoryDeclared},
+	"domain_isolation/model-imports-no-usecase":             {judge: checkModelImportsNoUseCase, locatesUseCases: true},
+	"usecase/declared":                                      {run: checkUseCaseDeclared, locatesUseCases: true},
+	"usecase/changes-one-aggregate":                         {run: checkUseCaseChangesOneAggregate},
+	"usecase/loaded-aggregates-have-repositories":           {run: checkUseCaseLoadedAggregatesHaveRepositories},
+	"usecase/lists-every-aggregate-it-uses":                 {judge: checkUseCaseListsEveryAggregateItUses, locatesUseCases: true},
+	"usecase/calls-its-domain-service":                      {judge: checkUseCaseCallsItsDomainService, locatesUseCases: true},
 }
 
 // evaluateDomain judges one built-in domain Rule: the block invariant
@@ -111,6 +118,9 @@ func evaluateDomain(r rule.Rule, facts Facts, knowledge vocab.UbiquitousLanguage
 	code, err := resolveDomain(facts, knowledge)
 	if err != nil {
 		return nil, fmt.Errorf("rule %s: %w", r.ID(), err)
+	}
+	if check.locatesUseCases {
+		code.locateUseCases()
 	}
 	var out []Evaluation
 	for _, cc := range code.contexts {
@@ -216,6 +226,7 @@ type contextCode struct {
 	scopeParseFailures    int
 	aggregates            map[string]aggregateCode
 	terms                 map[string]termLocation
+	useCases              map[string]termLocation
 	files                 []string
 	idx                   contractIndex
 	imports               []fileImport
@@ -369,7 +380,7 @@ func importSupport(files []string, supplied Facts) int {
 func (cc contextCode) termNames() []string {
 	var out []string
 	for _, t := range cc.ctx.Terms() {
-		if t.Concept == vocab.ConceptAggregate {
+		if t.Concept == vocab.ConceptAggregate || t.Concept == vocab.ConceptUseCase {
 			continue
 		}
 		out = append(out, t.Name)
@@ -2158,7 +2169,7 @@ func checkServiceRecordsAssertion(r rule.Rule, subject rule.Subject, cc contextC
 		file, line := cc.recordAnchor(s.Line)
 		v, err := newViolation(r, subject, file, line,
 			fmt.Sprintf("domain service %s of context %s records no assertion: what does its operation guarantee?", s.Name, cc.ctx.Name),
-			fmt.Sprintf("record the guarantee in the domain expert's words, through the domain-librarian skill: arclint domain define assertion <key> --owner %s --on <operation> --statement \"<the guarantee>\" --context %s", s.Name, cc.ctx.Name))
+			fmt.Sprintf("record the guarantee in the domain expert's words, through the %s skill: arclint domain define assertion <key> --owner %s --on <operation> --statement \"<the guarantee>\" --context %s", vocab.SkillName, s.Name, cc.ctx.Name))
 		if err != nil {
 			return nil, err
 		}

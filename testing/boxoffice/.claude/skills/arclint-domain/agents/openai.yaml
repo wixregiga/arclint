@@ -1,0 +1,6 @@
+interface:
+  display_name: "ArcLint Domain"
+  short_description: "Interview the owner, classify domain concepts through ArcLint's workbench, and drive test-first domain implementation."
+  default_prompt: "Use $arclint-domain to clarify requirements, evaluate and record domain rules through ArcLint's workbench, and drive the change test-first."
+policy:
+  allow_implicit_invocation: true

@@ -227,6 +227,7 @@ func ddd() MetaModel {
 		},
 		ConceptAliases: []ConceptAlias{
 			{Alias: "relation", Canonical: "context_relation"},
+			{Alias: "usecase", Canonical: "use_case"},
 		},
 		ClaimChooser: []string{"bounded_context", "aggregate", "aggregate_root", "entity", "value_object", "invariant", "assertion", "specification", "domain_event", "domain_service", "application_service", "repository", "factory", "context_relation", "use_case"},
 		DefineOrder:  []string{"bounded_context", "aggregate", "aggregate_root", "repository", "factory", "entity", "value_object", "domain_service", "domain_event", "specification", "use_case", "invariant", "assertion", "question"},
@@ -508,7 +509,7 @@ func ddd() MetaModel {
 						{Name: "events", Required: false, Definition: "The context's domain events."},
 						{Name: "services", Required: false, Definition: "The context's domain services."},
 						{Name: "specifications", Required: false, Definition: "The context's specifications."},
-						{Name: "use_cases", Required: false, Definition: "The context's use cases."},
+						{Name: "usecases", Required: false, Definition: "The context's use cases, each naming the aggregates it changes and reads and the one domain service that decides for it."},
 						{Name: "questions", Required: false, Definition: "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it."},
 					},
 				},
@@ -766,6 +767,19 @@ func ddd() MetaModel {
 					{
 						ID:        "domain_isolation/model-imports-nothing-outside-itself",
 						Statement: "Code of a bounded context imports no code of a declared Zone that no context holds; whatever the architecture, dependencies run toward the model and never out of it. Without a declared Zone there is no outside to judge, and the invariant does not apply.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Facts:     []string{"file_tree", "declarations", "imports"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "domain_isolation/model-imports-no-usecase",
+						Statement: "The model of a bounded context imports no unit that declares a use case, a unit being the package or file that declares it.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
 						},
@@ -1472,11 +1486,113 @@ func ddd() MetaModel {
 				},
 				Records: Recording{
 					Section: SectionUseCases,
-					Note:    "A map keyed by the use case's name.",
+					Note:    "A map keyed by the use case's name, under the bounded context it belongs to. A use case is a term of its context. It names the aggregates it changes and reads and the one domain service that decides for it, and records no rule of its own.",
 					Properties: []Property{
-						{Name: "name", Required: true, Definition: "The use case's name in the ubiquitous language; the map key."},
-						{Name: "definition", Required: true, Definition: "The user goal achieved through the system."},
-						{Name: "aliases", Required: false, Definition: "Other names the team uses for the same use case."},
+						{Name: "name", Required: true, Definition: "The action the use case performs, in the ubiquitous language, and the name its operation carries in the code; the map key."},
+						{Name: "definition", Required: true, Definition: "The goal the use case reaches, as the one who starts it would say it."},
+						{Name: "started_by", Required: false, Definition: "Who or what starts the use case: a person, an external system, a schedule, or an event of another context."},
+						{Name: "decided_by", Required: false, Definition: "The one domain service of the context whose operation makes the business decision the use case carries out."},
+						{Name: "changes", Required: false, Definition: "The aggregates of the context whose instances the use case adds, saves, or removes."},
+						{Name: "reads", Required: false, Definition: "The aggregates of the context the use case loads and does not change."},
+					},
+				},
+				Invariants: []BlockInvariant{
+					{
+						ID:        "usecase/changes-and-reads-its-own-aggregates",
+						Statement: "A use case lists under changes and reads only aggregates of its own bounded context, each once.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "2", Section: "Bounded Context"},
+							{Work: "evans2015", Page: "16", Section: "Aggregates"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorLoader,
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "usecase/decided-by-its-own-service",
+						Statement: "A use case's decided_by names a domain service of its own bounded context.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "2", Section: "Bounded Context"},
+							{Work: "evans2015", Page: "14", Section: "Services"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorLoader,
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "usecase/declared",
+						Statement: "A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
+							{Work: "evans2015", Page: "17", Section: "Repositories"},
+						},
+						Enforcement: Enforcement{
+							By:          EvaluatorDomain,
+							Facts:       []string{"file_tree", "declarations"},
+							Languages:   Languages{All: true},
+							Severity:    severityError,
+							Limitations: []string{"it is looked for in every observed file, and an operation of a recorded aggregate, entity, value object, domain service or specification is never taken for it", "a method declared by an interface, and any declaration in a test file, is never taken for it"},
+						},
+					},
+					{
+						ID:        "usecase/changes-one-aggregate",
+						Statement: "A use case changes at most one aggregate.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "16", Section: "Aggregates"},
+							{Work: "vernon-iddd-sample-pages", Page: "360", Section: "Rule: Reference Other Aggregates by Identity"},
+							{Work: "vernon-part2", Page: "10", Section: "Reasons To Break the Rules"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Languages: Languages{All: true},
+							Severity:  severityWarning,
+						},
+					},
+					{
+						ID:        "usecase/loaded-aggregates-have-repositories",
+						Statement: "Every aggregate a use case changes or reads records a repository.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "17", Section: "Repositories"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
+					},
+					{
+						ID:        "usecase/lists-every-aggregate-it-uses",
+						Statement: "A use case's code holds no repository of an aggregate the use case does not list under changes or reads.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "4", Section: "Ubiquitous Language"},
+							{Work: "evans2015", Page: "17", Section: "Repositories"},
+						},
+						Conventions: []string{"holds no repository of an aggregate the use case does not list"},
+						Enforcement: Enforcement{
+							By:          EvaluatorDomain,
+							Facts:       []string{"file_tree", "declarations", "calls", "resolved_calls", "field_types"},
+							Languages:   Languages{All: true},
+							Severity:    severityError,
+							Limitations: []string{"a use case spelled as a type is judged by the fields of that type; one spelled as a function or method by the repository calls inside it", "a repository passed in as a parameter and never called is not seen"},
+						},
+					},
+					{
+						ID:        "usecase/calls-its-domain-service",
+						Statement: "A use case that names decided_by calls an operation of that domain service.",
+						Sources: []Citation{
+							{Work: "evans2015", Page: "14", Section: "Services"},
+							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
+						},
+						Enforcement: Enforcement{
+							By:        EvaluatorDomain,
+							Facts:     []string{"file_tree", "declarations", "calls", "resolved_calls"},
+							Languages: Languages{All: true},
+							Severity:  severityError,
+						},
 					},
 				},
 			},

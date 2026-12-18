@@ -49,7 +49,7 @@ lint:
 #   cml        arclint domain export: the root's domain.arclint.cml, the
 #              Context Mapper copy of domain.arclint.yaml
 #   sdk        arclint sdk init: .arclint/extensions/arclint.d.ts and tsconfig.json
-#   skill      arclint agents skill: the domain-librarian skill, one copy
+#   skill      arclint agents skill: the arclint-domain skill, one copy
 #              for Codex and one for Claude Code
 #   agents-md  arclint agents md --write: the AGENTS.md architecture block
 #   skill-copies  the Claude Code copy of each of this repository's skills:
@@ -116,7 +116,7 @@ _generate-agents-md:
 		(cd $$project && $(ARCLINT) agents md --write) || exit 1; \
 	done
 
-# Runs after skill, so the domain-librarian copy it replaces holds the
+# Runs after skill, so the arclint-domain copy it replaces holds the
 # same bytes arclint agents skill just wrote there.
 _generate-skill-copies:
 	mkdir -p .claude/skills

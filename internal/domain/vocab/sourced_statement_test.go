@@ -80,7 +80,13 @@ func TestAgentFacingTextCitesNoFreeTextSource(t *testing.T) {
 	for _, s := range vocab.SourcedStatements() {
 		texts = append(texts, s.Text)
 	}
-	texts = append(texts, vocab.SkillAgentWorkflow, vocab.SkillIntro, vocab.SkillReference)
+	texts = append(texts, vocab.SkillIntro, vocab.SkillEconomy)
+	for _, a := range vocab.SkillArtifacts() {
+		if a.Path == vocab.SkillRefProtocol {
+			continue
+		}
+		texts = append(texts, a.Render())
+	}
 	for _, text := range texts {
 		if loc := freeTextSource.FindStringIndex(text); loc != nil {
 			t.Errorf("free-text source %q in: %s", text[loc[0]:min(len(text), loc[0]+60)], text)

@@ -5,49 +5,32 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// On failure of any litmus drift test below: regenerate the committed
-// skill artifacts via arclint agents skill, or fix the generator;
-// never edit fixtures by hand.
-
-func TestSkillMarkdownMatchesLitmus(t *testing.T) {
-	wantPath := filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "SKILL.md")
-	want, err := os.ReadFile(wantPath)
-	if err != nil {
-		t.Fatalf("read litmus SKILL.md: %v", err)
+func TestSkillArtifactsMatchLitmus(t *testing.T) {
+	for _, artifact := range vocab.SkillArtifacts() {
+		t.Run(artifact.Path, func(t *testing.T) {
+			got := []byte(artifact.Render())
+			if bytes.ContainsRune(got, '\u2014') {
+				t.Fatalf("%s contains an em dash", artifact.Path)
+			}
+			wantPath := filepath.Join(repoRoot(t), filepath.FromSlash(vocab.AgentsSkillDirectory), filepath.FromSlash(artifact.Path))
+			want, err := os.ReadFile(wantPath)
+			if err != nil {
+				t.Fatalf("read litmus %s: %v", artifact.Path, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s drifted from litmus; regenerate via arclint agents skill\n--- first diff hint ---\n%s", artifact.Path, firstDiff(got, want))
+			}
+		})
 	}
-	got := []byte(vocab.SkillMarkdown())
-	if !bytes.Equal(got, want) {
-		t.Fatalf("vocab.SkillMarkdown() drifted from litmus SKILL.md; regenerate the committed skill artifacts via arclint agents skill, or fix the generator; never edit fixtures by hand\n--- first diff hint ---\n%s", firstDiff(got, want))
-	}
-}
-
-// TestVocabularyYAMLMatchesLitmus pins the single published vocabulary.
-func TestVocabularyYAMLMatchesLitmus(t *testing.T) {
-	wantPath := filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "VOCAB.yaml")
-	want, err := os.ReadFile(wantPath)
-	if err != nil {
-		t.Fatalf("read litmus VOCAB.yaml: %v", err)
-	}
-	got := []byte(vocab.VocabularyYAML())
-	if !bytes.Equal(got, want) {
-		t.Fatalf("vocab.VocabularyYAML() drifted from litmus VOCAB.yaml; regenerate the committed skill artifacts via arclint agents skill, or fix the generator; never edit fixtures by hand\n--- first diff hint ---\n%s", firstDiff(got, want))
-	}
-}
-
-func TestSkillExamplesMatchesLitmus(t *testing.T) {
-	wantPath := filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "references", "examples.md")
-	want, err := os.ReadFile(wantPath)
-	if err != nil {
-		t.Fatalf("read litmus references/examples.md: %v", err)
-	}
-	got := []byte(vocab.SkillExamplesMarkdown())
-	if !bytes.Equal(got, want) {
-		t.Fatalf("vocab.SkillExamplesMarkdown() drifted from litmus references/examples.md; regenerate via arclint agents skill\n--- first diff hint ---\n%s", firstDiff(got, want))
+	lines := strings.Count(vocab.SkillMarkdown(), "\n")
+	if lines > 110 {
+		t.Fatalf("SKILL.md has %d lines, want <= 110", lines)
 	}
 }
 

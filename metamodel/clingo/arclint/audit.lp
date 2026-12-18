@@ -1,6 +1,6 @@
 arclint_valid_role(test; any; discuss).
 arclint_valid_space(problem_space; solution_space).
-arclint_valid_section(top; none; contexts; relations; entities; value_objects; invariants; assertions; specifications; aggregates; events; services; use_cases; questions).
+arclint_valid_section(top; none; contexts; relations; entities; value_objects; invariants; assertions; specifications; aggregates; events; services; usecases; questions).
 arclint_valid_evaluator("loader"; "domain").
 arclint_valid_severity("error"; "warning").
 arclint_valid_fact("file_tree"; "imports"; "declarations"; "calls"; "resolved_calls"; "field_types").

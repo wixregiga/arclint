@@ -16,7 +16,7 @@ IMPORTANT: ask arclint before reading around. `make arclint` builds the arclint 
 <!-- arclint:agents:begin -->
 ## Architecture contracts (arclint)
 
-Enforced from rules.arclint.yaml: 60 rules over languages [go, typescript].
+Enforced from rules.arclint.yaml: 66 rules over languages [go, typescript].
 
 ### Workflow
 
@@ -30,7 +30,7 @@ IMPORTANT: work in this order on every change.
    - Existing behavior ___ must remain intact.
 
    Resolve contradictions with the recorded domain and the user's instructions before proceeding. Ask only when an unresolved product decision needs the user's input. This statement is not an approval checkpoint.
-3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, using the domain-librarian skill. If it does not, say so.
+3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, using the arclint-domain skill. If it does not, say so.
 4. Implement one complete behavior path through the zones `arclint context` reported, keeping existing behavior intact unless the task changes it. Keep names and files understandable from their responsibilities: callers use contracts, and implementations own their specific decisions. Evans: "Isolate the expression of the domain model and the business logic, and eliminate any dependency on infrastructure, user interface, or even application logic that is not business logic." The application layer "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects in the next layer down." (Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read); Martin Fowler, AnemicDomainModel (2003-11-25), quoting Evans 2003, Application Layer (tier 2, read)).
 5. Verify the changed behavior through those contracts, then run `arclint check .` and the project's tests before finishing. Fix the findings in the code you changed, including baseline findings there; never weaken rules, baselines or exclusions to clear a finding. Copying code, or moving it only to clear a finding, is not a fix: when a rule refuses what the change needs, report the finding and propose the zone change that would allow it. Report the behavior verified, the checks passed and what remains open, separately.
 
@@ -53,7 +53,7 @@ IMPORTANT: work in this order on every change.
 - `arclint agents hooks status`: show which configuration files list the workflow hooks and when a hook event last reached this project; Codex runs them after you trust them in /hooks
 - `arclint agents mcp [path]`: serve the deterministic DDD domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) over stdio MCP
 - `arclint agents md --write`: refresh this block after changing rules.arclint.yaml or the vocabulary
-- `arclint agents skill`: write the domain-librarian skill to `.agents/skills/domain-librarian/` for Codex and `.claude/skills/domain-librarian/` for Claude Code when your harness lacks it
+- `arclint agents skill`: write the arclint-domain skill to `.agents/skills/arclint-domain/` for Codex and `.claude/skills/arclint-domain/` for Claude Code when your harness lacks it
 - `arclint baseline`: manage the committed baseline of adopted findings
 - `arclint patterns`: list the Patterns that resolve offline (embedded, vendored, authored); `patterns install <pattern>` extends rules.arclint.yaml with one, `patterns vendor` copies one under `.arclint/patterns`
 
@@ -113,13 +113,14 @@ Relations: catalog → ordering (conformist); catalog → capacity (conformist);
 
 ### Built-in rules
 
-27 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
+33 rules built in from the DDD meta-model judge the recorded domain against the code, and 1 rule built in from the word limits of the domain file judges the recorded text; no Pattern distributes them. Change one through an Override under its id in rules.arclint.yaml (severity, or disable with a reason).
 
 - ubiquitous_language/terms-declared-in-code: Every recorded member entity, value object, and identity names one type declaration in the context's code, spelled with the recorded name in the language's type case (in Go, a name the package's own name completes, so rule.ID spells RuleID); a name no declaration spells, or one that two declarations spell with nothing to choose between them, is a finding. Aggregates, events, services, specifications, repositories, and factories state the same for themselves.
 - bounded_context/code-held-by-one-context: A file of a bounded context's code belongs to no other context; two contexts hold the same code only under a recorded shared_kernel relation between them, because a boundary two models straddle is not a boundary.
 - bounded_context/isolated: Code of one bounded context imports code of another only along a recorded relation between the two; an import between contexts the context map does not relate is a finding.
 - context_relation/imports-follow-influence: Under a one-way kind (customer_supplier, conformist, anticorruption_layer, open_host_service, published_language) only the downstream context's code imports the upstream's; under partnership or shared_kernel both may import each other; under separate_ways neither imports the other.
 - domain_isolation/model-imports-nothing-outside-itself: Code of a bounded context imports no code of a declared Zone that no context holds; whatever the architecture, dependencies run toward the model and never out of it. Without a declared Zone there is no outside to judge, and the invariant does not apply.
+- domain_isolation/model-imports-no-usecase: The model of a bounded context imports no unit that declares a use case, a unit being the package or file that declares it.
 - entity/identity: An entity declares a field whose type is its recorded identity, distinguishing it from every other object of its kind regardless of attributes.
 - value_object/constructed-through-one-door: A value object with a recorded invariant declares a constructor: a function of its module that returns it, or a constructor or __init__ of its class, or a factory method on it named create, from, of, parse, new, or build (optionally prefixed with try or try_); the invariant is enforced there, so a value that violates it never exists.
 - value_object/no-setters: A value object declares no method whose name begins with set; nothing changes a value after construction.
@@ -139,6 +140,11 @@ Relations: catalog → ordering (conformist); catalog → capacity (conformist);
 - domain_service/declared: A recorded service is a declared type spelled with the service's name in the language's type case.
 - domain_service/not-held-by-aggregates: No aggregate root or member entity declares a field whose type is a recorded domain service; a service reaches an aggregate only as a parameter of one command.
 - domain_service/records-an-assertion: A recorded domain service records at least one assertion, a guarantee of one of its operations; an invariant holds at all times for an aggregate or a value. The rule reads only the recording, never the code's interfaces or protocols.
+- usecase/declared: A recorded use case names one operation of the application layer: a function or method spelled with its name, or a type spelled with its name whose methods run it.
+- usecase/changes-one-aggregate (warning): A use case changes at most one aggregate.
+- usecase/loaded-aggregates-have-repositories: Every aggregate a use case changes or reads records a repository.
+- usecase/lists-every-aggregate-it-uses: A use case's code holds no repository of an aggregate the use case does not list under changes or reads. ArcLint's own convention, which no cited source states: "holds no repository of an aggregate the use case does not list".
+- usecase/calls-its-domain-service: A use case that names decided_by calls an operation of that domain service.
 - repository/declared: A recorded repository is a declared type (interface, or class in a language without interfaces) spelled with the recorded name in the language's type case, declared in the context's code. ArcLint's own convention, which no cited source states: "(interface, or class in a language without interfaces)".
 - repository/not-called-from-aggregates: No method of an aggregate root or of its members calls a repository.
 - factory/declared: A recorded factory is a declared type or function spelled with the recorded name in the language's case, declared in the context's code.

@@ -388,7 +388,7 @@ func entryCandidates(lang vocab.UbiquitousLanguage, context, owner string) []mat
 			add(vocab.ConceptSpecification, ctx.Name, "", s.Name)
 		}
 		for _, u := range ctx.UseCases {
-			add(vocab.ConceptUseCase, ctx.Name, "", u.Name, u.Aliases...)
+			add(vocab.ConceptUseCase, ctx.Name, "", u.Name)
 		}
 		for _, q := range ctx.Questions {
 			add(vocab.ConceptQuestion, ctx.Name, "", q.Key)

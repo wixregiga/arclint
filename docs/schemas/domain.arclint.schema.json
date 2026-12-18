@@ -65,11 +65,11 @@
           "propertyNames": { "pattern": "^\\S(.*\\S)?$" },
           "additionalProperties": { "$ref": "#/$defs/specification", "description": "A criterion for matching candidates, expressed separately from the candidates." }
         },
-        "use_cases": {
+        "usecases": {
           "type": "object",
-          "description": "The context's use cases.",
+          "description": "The context's use cases, each naming the aggregates it changes and reads and the one domain service that decides for it.",
           "propertyNames": { "pattern": "^\\S(.*\\S)?$" },
-          "additionalProperties": { "$ref": "#/$defs/use_case", "description": "A way of using a system to achieve a user goal." }
+          "additionalProperties": { "$ref": "#/$defs/usecase", "description": "A way of using a system to achieve a user goal." }
         },
         "questions": {
           "type": "object",
@@ -224,18 +224,26 @@
         "definition": { "type": "string", "minLength": 1, "description": "The criteria it states, in the ubiquitous language." }
       }
     },
-    "use_case": {
+    "usecase": {
       "type": "object",
       "description": "A way of using a system to achieve a user goal.",
       "additionalProperties": false,
       "required": ["definition"],
       "properties": {
-        "definition": { "type": "string", "minLength": 1, "description": "The user goal achieved through the system." },
-        "aliases": {
+        "definition": { "type": "string", "minLength": 1, "description": "The goal the use case reaches, as the one who starts it would say it." },
+        "started_by": { "type": "string", "minLength": 1, "description": "Who or what starts the use case: a person, an external system, a schedule, or an event of another context." },
+        "decided_by": { "type": "string", "minLength": 1, "description": "The one domain service of the context whose operation makes the business decision the use case carries out." },
+        "changes": {
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 },
-          "description": "Other names the team uses for the same use case."
+          "description": "The aggregates of the context whose instances the use case adds, saves, or removes."
+        },
+        "reads": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The aggregates of the context the use case loads and does not change."
         }
       }
     },

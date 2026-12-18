@@ -324,7 +324,7 @@ func (c BoundedContext) validate() error {
 		}
 	}
 	for _, u := range c.UseCases {
-		if err := u.validate(); err != nil {
+		if err := u.validate(c); err != nil {
 			return err
 		}
 	}

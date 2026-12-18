@@ -235,7 +235,10 @@ func languageEntries(l UbiquitousLanguage) map[string]map[string]string {
 		for _, uc := range c.UseCases {
 			entries["use_case:"+c.Name+"/"+uc.Name] = map[string]string{
 				propDefinition: uc.Definition,
-				propAliases:    strings.Join(uc.Aliases, ", "),
+				propStartedBy:  uc.StartedBy,
+				propDecidedBy:  uc.DecidedBy,
+				propChanges:    strings.Join(uc.Changes, ", "),
+				propReads:      strings.Join(uc.Reads, ", "),
 			}
 		}
 		for _, q := range c.Questions {

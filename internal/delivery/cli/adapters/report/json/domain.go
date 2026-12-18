@@ -25,6 +25,7 @@ type domainCountsJSON struct {
 	Specifications int `json:"specifications"`
 	Events         int `json:"events"`
 	Services       int `json:"services"`
+	UseCases       int `json:"useCases,omitempty"`
 	Questions      int `json:"questions"`
 	Relations      int `json:"relations"`
 }
@@ -40,6 +41,7 @@ func countsDoc(c vocab.Counts) domainCountsJSON {
 		Specifications: c.Specifications,
 		Events:         c.Events,
 		Services:       c.Services,
+		UseCases:       c.UseCases,
 		Questions:      c.Questions,
 		Relations:      c.Relations,
 	}
@@ -121,7 +123,16 @@ type domainContextJSON struct {
 type domainUseCaseJSON struct {
 	Name       string   `json:"name"`
 	Definition string   `json:"definition"`
-	Aliases    []string `json:"aliases,omitempty"`
+	StartedBy  string   `json:"startedBy,omitempty"`
+	DecidedBy  string   `json:"decidedBy,omitempty"`
+	Changes    []string `json:"changes,omitempty"`
+	Reads      []string `json:"reads,omitempty"`
+}
+
+func useCaseJSONDoc(u vocab.UseCase) domainUseCaseJSON {
+	return domainUseCaseJSON{
+		Name: u.Name, Definition: u.Definition, StartedBy: u.StartedBy, DecidedBy: u.DecidedBy, Changes: u.Changes, Reads: u.Reads,
+	}
 }
 
 type domainRelationJSON struct {
@@ -180,7 +191,7 @@ func contextJSONDoc(ctx vocab.BoundedContext) domainContextJSON {
 		doc.Specifications = append(doc.Specifications, domainTermJSON{Name: s.Name, Definition: s.Definition})
 	}
 	for _, u := range ctx.UseCases {
-		doc.UseCases = append(doc.UseCases, domainUseCaseJSON{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...)})
+		doc.UseCases = append(doc.UseCases, useCaseJSONDoc(u))
 	}
 	for _, q := range ctx.Questions {
 		doc.Questions = append(doc.Questions, domainQuestionJSON{Key: q.Key, Text: q.Text})
@@ -373,7 +384,7 @@ func listedSection(ctx vocab.BoundedContext, c vocab.Concept) (any, bool) {
 	case vocab.ConceptUseCase:
 		var out []domainUseCaseJSON
 		for _, u := range ctx.UseCases {
-			out = append(out, domainUseCaseJSON{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...)})
+			out = append(out, useCaseJSONDoc(u))
 		}
 		return out, true
 	case vocab.ConceptDomainEvent:
@@ -545,9 +556,19 @@ func showJSONDoc(v application.DomainEntryView) map[string]any {
 	case vocab.ConceptSpecification:
 		doc["definition"] = v.Specification.Definition
 	case vocab.ConceptUseCase:
-		doc["definition"] = v.UseCase.Definition
-		if len(v.UseCase.Aliases) > 0 {
-			doc["aliases"] = v.UseCase.Aliases
+		u := useCaseJSONDoc(v.UseCase)
+		doc["definition"] = u.Definition
+		if u.StartedBy != "" {
+			doc["startedBy"] = u.StartedBy
+		}
+		if u.DecidedBy != "" {
+			doc["decidedBy"] = u.DecidedBy
+		}
+		if len(u.Changes) > 0 {
+			doc["changes"] = u.Changes
+		}
+		if len(u.Reads) > 0 {
+			doc["reads"] = u.Reads
 		}
 	case vocab.ConceptQuestion:
 		doc["text"] = v.Question.Text

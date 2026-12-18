@@ -243,7 +243,7 @@ var (
 		"aggregates":     "SectionAggregates",
 		"events":         "SectionEvents",
 		"services":       "SectionServices",
-		"use_cases":      "SectionUseCases",
+		"usecases":       "SectionUseCases",
 		"questions":      "SectionQuestions",
 	}
 	severities = map[string]string{

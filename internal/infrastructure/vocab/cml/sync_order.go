@@ -562,9 +562,9 @@ func syncQuestions(bc *syntax.BoundedContext, want vocab.BoundedContext) {
 		var kept, pending []syntax.Comment
 		for _, comment := range comments {
 			instruction, owned, err := readDirective(comment)
-			if err == nil && owned && (instruction.kind == questionDirective || instruction.kind == useCaseDirective) {
-				leading[instruction.kind+"\x00"+instruction.args[0]] = append([]syntax.Comment(nil), pending...)
-				authored = append(authored, authoredQuestion{instruction.kind + "\x00" + instruction.args[0], comment.Pos.Offset})
+			if err == nil && owned && instruction.kind == questionDirective {
+				leading[instruction.args[0]] = append([]syntax.Comment(nil), pending...)
+				authored = append(authored, authoredQuestion{instruction.args[0], comment.Pos.Offset})
 				pending = nil
 				continue
 			}
@@ -590,17 +590,9 @@ func syncQuestions(bc *syntax.BoundedContext, want vocab.BoundedContext) {
 	})
 	var ordered []syntax.Comment
 	retained := map[string]bool{}
-	for _, u := range want.UseCases {
-		k := useCaseDirective + "\x00" + u.Name
-		retained[k] = true
-		ordered = append(ordered, leading[k]...)
-		args := append([]string{u.Name, u.Definition}, u.Aliases...)
-		ordered = append(ordered, directive(useCaseDirective, args...))
-	}
 	for _, question := range questions {
-		k := questionDirective + "\x00" + question.Key
-		retained[k] = true
-		ordered = append(ordered, leading[k]...)
+		retained[question.Key] = true
+		ordered = append(ordered, leading[question.Key]...)
 		ordered = append(ordered, directive(questionDirective, question.Key, question.Text))
 	}
 	sort.SliceStable(authored, func(i, j int) bool { return authored[i].offset < authored[j].offset })

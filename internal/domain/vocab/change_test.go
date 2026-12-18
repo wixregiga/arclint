@@ -465,7 +465,7 @@ func TestDefineAndRemoveUseCase(t *testing.T) {
 	lang := mustTicketing(t)
 	next, res, err := lang.Define(vocab.ConceptUseCase, vocab.Locator{Context: "sales", Name: "SubmitOrder"}, vocab.Change{
 		SetDefinition: true, Definition: "Submit a customer order for fulfillment.",
-		SetAliases: true, Aliases: []string{"PlaceOrder"},
+		SetStartedBy: true, StartedBy: "customer",
 	})
 	if err != nil {
 		t.Fatalf("define use_case: %v", err)
@@ -475,7 +475,7 @@ func TestDefineAndRemoveUseCase(t *testing.T) {
 	}
 	ctx, _ := next.Context("sales")
 	uc, ok := ctx.UseCase("SubmitOrder")
-	if !ok || uc.Definition != "Submit a customer order for fulfillment." || len(uc.Aliases) != 1 || uc.Aliases[0] != "PlaceOrder" {
+	if !ok || uc.Definition != "Submit a customer order for fulfillment." || uc.StartedBy != "customer" {
 		t.Fatalf("unexpected stored use_case: %+v ok=%v", uc, ok)
 	}
 	if _, _, err := next.Define(vocab.ConceptValueObject, vocab.Locator{Context: "sales", Name: "SubmitOrder"}, vocab.Change{

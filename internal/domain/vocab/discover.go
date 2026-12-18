@@ -265,7 +265,6 @@ func (l UbiquitousLanguage) indexEntries() ([]indexedEntry, map[string][]string)
 				Concept:    string(ConceptUseCase),
 				Name:       uc.Name,
 				Definition: uc.Definition,
-				Aliases:    cloneStrings(uc.Aliases),
 			})
 		}
 	}

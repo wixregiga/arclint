@@ -841,7 +841,7 @@ func extractJSONBlock(t *testing.T, md, heading string) string {
 
 func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "domain-librarian", "references", "examples.md"))
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".agents", "skills", "arclint-domain", "references", "examples.md"))
 	if err != nil {
 		t.Fatalf("read examples.md: %v", err)
 	}

@@ -427,7 +427,7 @@ func TestEvaluateAndDefineUseCase(t *testing.T) {
 		ExpectedRevision: lang.Revision(),
 		Items: []application.EvaluateItem{{
 			ID: "orders/SubmitOrder", Context: "orders", Name: "SubmitOrder", Claim: "use_case",
-			Definition: "Submit a customer order.", Aliases: []string{"PlaceOrder"},
+			Definition: "Submit a customer order.", StartedBy: "customer",
 		}},
 	})
 	if err != nil {

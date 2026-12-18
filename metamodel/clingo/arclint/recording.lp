@@ -4,6 +4,7 @@ arclint_structural_block(question, "Open Question", "Something about a bounded c
 arclint_unrecorded_concept(layered_architecture).
 arclint_unrecorded_concept(supporting_subdomain).
 arclint_concept_alias(relation, context_relation).
+arclint_concept_alias(usecase, use_case).
 
 arclint_claim_chooser(1, bounded_context).
 arclint_claim_chooser(2, aggregate).
@@ -63,7 +64,7 @@ arclint_property(bounded_context, 4, value_objects, false, "Value objects of the
 arclint_property(bounded_context, 5, events, false, "The context's domain events.").
 arclint_property(bounded_context, 6, services, false, "The context's domain services.").
 arclint_property(bounded_context, 7, specifications, false, "The context's specifications.").
-arclint_property(bounded_context, 8, use_cases, false, "The context's use cases.").
+arclint_property(bounded_context, 8, usecases, false, "The context's use cases, each naming the aggregates it changes and reads and the one domain service that decides for it.").
 arclint_property(bounded_context, 9, questions, false, "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it.").
 
 arclint_block(6, context_map, relations, "The context map is the set of recorded relations; it has no entry of its own.").
@@ -136,10 +137,13 @@ arclint_property(domain_service, 1, name, true, "The service's name, the name of
 arclint_property(domain_service, 2, definition, true, "The business decision it makes and across which aggregates.").
 arclint_property(domain_service, 3, assertions, false, "The service's contract: a map keyed by the assertion's name, each with on and statement.").
 
-arclint_block(24, use_case, use_cases, "A map keyed by the use case's name.").
-arclint_property(use_case, 1, name, true, "The use case's name in the ubiquitous language; the map key.").
-arclint_property(use_case, 2, definition, true, "The user goal achieved through the system.").
-arclint_property(use_case, 3, aliases, false, "Other names the team uses for the same use case.").
+arclint_block(24, use_case, usecases, "A map keyed by the use case's name, under the bounded context it belongs to. A use case is a term of its context. It names the aggregates it changes and reads and the one domain service that decides for it, and records no rule of its own.").
+arclint_property(use_case, 1, name, true, "The action the use case performs, in the ubiquitous language, and the name its operation carries in the code; the map key.").
+arclint_property(use_case, 2, definition, true, "The goal the use case reaches, as the one who starts it would say it.").
+arclint_property(use_case, 3, started_by, false, "Who or what starts the use case: a person, an external system, a schedule, or an event of another context.").
+arclint_property(use_case, 4, decided_by, false, "The one domain service of the context whose operation makes the business decision the use case carries out.").
+arclint_property(use_case, 5, changes, false, "The aggregates of the context whose instances the use case adds, saves, or removes.").
+arclint_property(use_case, 6, reads, false, "The aggregates of the context the use case loads and does not change.").
 
 arclint_block(25, application_service, none, "Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them.").
 arclint_block(26, repository, aggregates, "Recorded as the `repository` property of its aggregate; it has no entry of its own.").

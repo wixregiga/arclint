@@ -118,7 +118,7 @@ func TestPublishAgentsContextRendersAndInstalls(t *testing.T) {
 		"1. Run `arclint context <paths>` on the files you will read or change, before opening them.",
 		"do not learn the architecture by reading file after file",
 		"2. Before editing, state in the project's language:\n   - This change does ___.\n   - These decisions belong to ___.\n   - The caller uses ___.\n   - Existing behavior ___ must remain intact.",
-		"3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, using the domain-librarian skill.",
+		"3. If the change introduces or changes a meaning, evaluate sourced evidence and record it through the domain workbench (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, or `arclint domain discover`, `arclint domain evaluate`, `arclint domain define`) before writing code, using the arclint-domain skill.",
 		"4. Implement one complete behavior path through the zones `arclint context` reported",
 		"and implementations own their specific decisions. " +
 			`Evans: "Isolate the expression of the domain model and the business logic, and eliminate any dependency on infrastructure, user interface, or even application logic that is not business logic." ` +
@@ -126,7 +126,7 @@ func TestPublishAgentsContextRendersAndInstalls(t *testing.T) {
 			"(Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read); " +
 			"Martin Fowler, AnemicDomainModel (2003-11-25), quoting Evans 2003, Application Layer (tier 2, read)).\n5. ",
 		"### Commands",
-		"- `arclint agents skill`: write the domain-librarian skill to `.agents/skills/domain-librarian/` for Codex and `.claude/skills/domain-librarian/` for Claude Code when your harness lacks it",
+		"- `arclint agents skill`: write the arclint-domain skill to `.agents/skills/arclint-domain/` for Codex and `.claude/skills/arclint-domain/` for Claude Code when your harness lacks it",
 		"### The recorded domain",
 		"2 contexts, 2 aggregates, 1 value objects, 1 invariants.",
 		"- **catalog**: aggregates Event (Organizer); value objects Price; events EventPublished",

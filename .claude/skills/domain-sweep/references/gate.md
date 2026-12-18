@@ -1,12 +1,12 @@
 # Placement gate
 
-Apply after the owner evidence is quoted. Rule ids are the protocol numbers in `.agents/skills/domain-librarian/SKILL.md` and the `distillation_rules` ids in its `VOCAB.yaml`. Each decision below names the issue that records it and, once arclint carries it, the rule or the `VOCAB.yaml` section that does. Where a command or flag a decision describes does not exist in the arclint you built, say so in the report and do not write the command.
+Apply after the owner evidence is quoted. Rule ids are the protocol numbers in `.agents/skills/arclint-domain/SKILL.md` and the distillation rule ids in `.agents/skills/arclint-domain/references/protocol.md`. Each decision below names the issue that records it and, once arclint carries it, the rule or `references/protocol.md` section that does. Where a command or flag a decision describes does not exist in the arclint you built, say so in the report and do not write the command.
 
 ## Order of checks
 
 For each statement, in this order:
 
-1. **Declined rules.** Compare it with `declined_rules` in the librarian's `VOCAB.yaml` (protocol rule 11). A match is placed `declined`, with the entry's id, reason and basis. Do not propose the rule again.
+1. **Declined rules.** Compare it with the Declined Rules table in `.agents/skills/arclint-domain/references/protocol.md`. A match is placed `declined`, with the entry's id, reason and basis. Do not propose the rule again.
 2. **Disagreement.** When two owner sources state it differently, it is a question, whatever row it would otherwise fit. Record the discrepancy with both sources.
 3. **Placement.** Otherwise the first row of the placement table whose conditions hold decides.
 4. **Domain services.** When the owner is a domain service, apply that section.
@@ -25,7 +25,7 @@ For each statement, in this order:
 
 | placement | conditions | deciding rules | example |
 |---|---|---|---|
-| declined | the statement matches an entry of VOCAB's `declined_rules` | Declined rules (rule 11), issue #144 | `factory/required-for-every-aggregate` (Evans 2015, p. 18) |
+| declined | the statement matches an entry in `references/protocol.md` Declined Rules | Declined rules, issue #144 | `factory/required-for-every-aggregate` (Evans 2015, p. 18) |
 | already recorded | the project's recording at the merge base states it, under the right owner, in equivalent words | Evidence (rule 1) | a statement the change only repeats |
 | change to an existing entry | an entry recorded at the merge base is wrong, incomplete, over its word limit, or silent on a case the change now covers | Precedence (rule 9), Description style (rule 15), `domain_recording/text-within-word-limit` | an entry that says nothing about the file a symlink reaches |
 | invariant under a value object | value integrity, holds at every observable time, one violation, enforceable in the constructor, owner is the subject | Invariant gate (rule 10), invariant-ownership, value-test | PR #96: `DomainRecording / spelled-with-slashes` (the owner's docs: a domain file path is "written with slashes") |
@@ -42,7 +42,7 @@ A rule found inside a recorded definition is a statement like any other. Wording
 
 ## Declined rules
 
-Recorded in issue #144, and carried in the librarian's `VOCAB.yaml` under `declined_rules`: the rules arclint deliberately does not enforce, each with an id, the statement declined, the reason, and its basis (a tier and page of literature, or an owner decision's issue). Read that list; do not copy it here, so it cannot drift. When a candidate states what an entry declines, place it `declined` and cite the entry's id, reason and basis. As the librarian's rule 11 says, new tier 1 or 2 literature or a new owner decision in an issue reopens an entry; a request alone does not, so say which of the two would.
+Recorded in issue #144, and carried in `.agents/skills/arclint-domain/references/protocol.md` under Declined Rules: the rules arclint deliberately does not enforce, each with an id, the statement declined, the reason, and its basis (a tier and page of literature, or an owner decision's issue). Read that list; do not copy it here, so it cannot drift. When a candidate states what an entry declines, place it `declined` and cite the entry's id, reason and basis. New tier 1 or 2 literature or a new owner decision in an issue reopens an entry; a request alone does not, so say which of the two would.
 
 ## Domain services
 
@@ -71,7 +71,7 @@ A definition says what a word means. When the meaning will not fit, keep what th
 
 ## Sources
 
-The owner's source standard, recorded in issue #151. The librarian's `VOCAB.yaml` carries it: the tiers under `source_tiers`, and every work a source may cite under `bibliography`, by key, with its tier and whether its text was verified:
+The owner's source standard, recorded in issue #151. `.agents/skills/arclint-domain/references/protocol.md` carries the tiers and every work a source may cite under Source Tiers and Bibliography, by key, with its tier and whether its text was verified:
 
 | tier | works | may |
 |---|---|---|

@@ -361,7 +361,10 @@ export interface DomainTermInfo {
 export interface DomainUseCaseInfo {
   name: string;
   definition: string;
-  aliases?: string[];
+  startedBy?: string;
+  decidedBy?: string;
+  changes?: string[];
+  reads?: string[];
   line: number /* int */;
 }
 /**

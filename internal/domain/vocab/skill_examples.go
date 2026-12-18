@@ -1,7 +1,7 @@
 package vocab
 
 func SkillExamplesMarkdown() string {
-	return `# Domain Librarian Executable Reference Examples
+	return `# ArcLint Domain Executable Reference Examples
 
 Use these shapes directly with the connected ` + "`arclint`" + ` MCP tools (` + "`domain_discover`" + `, ` + "`domain_evaluate`" + `, ` + "`domain_define`" + `, ` + "`domain_remove`" + `) or the equivalent ` + "`arclint domain`" + ` CLI commands.
 
@@ -12,7 +12,7 @@ MCP ` + "`domain_discover`" + `:
 ` + "```json" + `
 {
   "terms": ["Loan", "CallNumber"],
-  "claims": ["entity", "invariant"],
+  "claims": ["entity", "invariant", "use_case"],
   "context": "lending",
   "level": 3
 }
@@ -21,7 +21,7 @@ MCP ` + "`domain_discover`" + `:
 CLI equivalent:
 
 ` + "```sh" + `
-arclint domain discover --terms Loan,CallNumber --claims entity,invariant --context lending --level 3 --format json
+arclint domain discover --terms Loan,CallNumber --claims entity,invariant,use_case --context lending --level 3 --format json
 ` + "```" + `
 
 ## 2. Evaluate Sourced Claims and Preview Impact
@@ -152,6 +152,24 @@ MCP ` + "`domain_evaluate`" + ` (or pipe the same JSON into ` + "`arclint domain
       "claim": "domain_event",
       "definition": "A Loan was checked out to a member.",
       "raised_by": "Loan"
+    },
+    {
+      "id": "lending/CheckoutCopies",
+      "context": "lending",
+      "name": "CheckoutCopies",
+      "evidence": [
+        {
+          "source_kind": "owner_answer",
+          "source": "Operations Owner",
+          "quote": "A member checks out copies through the checkout flow to borrow books.",
+          "yes": ["user_goal"]
+        }
+      ],
+      "claim": "use_case",
+      "definition": "Check out one or more copies to a member.",
+      "started_by": "member",
+      "decided_by": "FineCalculator",
+      "changes": ["Loan"]
     },
     {
       "id": "lending/grace-period-days",
