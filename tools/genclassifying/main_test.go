@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
-	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
 const repoRoot = "../.."
@@ -104,28 +102,6 @@ func TestDedentKeepsRelativeIndentation(t *testing.T) {
 	}
 	if got := dedent([]string{"", " \t"}); got != "" {
 		t.Errorf("dedent of blank lines = %q, want empty", got)
-	}
-}
-
-func TestDecidedNamesOnlyTerms(t *testing.T) {
-	p := &page{m: vocab.DDD()}
-	cases := map[string][]string{
-		"entity vs value_object":                        {"entity", "value_object"},
-		"assertion owner (aggregate vs domain_service)": {"aggregate", "domain_service"},
-		"specification vs invariant or assertion":       {"specification", "invariant", "assertion"},
-		"entity vs value_object vs domain_event":        {"entity", "value_object", "domain_event"},
-		"value integrity vs cluster invariant":          nil,
-		"domain contract vs programming-only guard":     nil,
-		"bounded_context assignment":                    {"bounded_context"},
-	}
-	for decides, want := range cases {
-		var got []string
-		for _, b := range p.decided(decides) {
-			got = append(got, b.Term)
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("decided(%q) = %v, want %v", decides, got, want)
-		}
 	}
 }
 

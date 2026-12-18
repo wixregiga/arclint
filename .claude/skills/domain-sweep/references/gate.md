@@ -1,6 +1,6 @@
 # Placement gate
 
-Apply after the owner evidence is quoted. Rule ids are the protocol numbers in `.agents/skills/arclint-domain/SKILL.md` and the distillation rule ids in `.agents/skills/arclint-domain/references/protocol.md`. Each decision below names the issue that records it and, once arclint carries it, the rule or `references/protocol.md` section that does. Where a command or flag a decision describes does not exist in the arclint you built, say so in the report and do not write the command.
+Apply after the owner evidence is quoted. Rule ids are the protocol numbers in `.agents/skills/arclint-domain/SKILL.md` and the canonical Clingo workbench rules in `domain_evaluate`. Each decision below names the issue that records it and, once arclint carries it, the rule or `references/protocol.md` section that does. Where a command or flag a decision describes does not exist in the arclint you built, say so in the report and do not write the command.
 
 ## Order of checks
 
@@ -38,7 +38,7 @@ For each statement, in this order:
 
 Split an "and" of independently violable clauses into one candidate per clause before placing it; the split applies to entries, not to no-entry rows. A clause the owner cannot check, such as where a link on disk leads, keeps its entry, is labelled `split` under enforcement, and names the test that proves the rest.
 
-A rule found inside a recorded definition is a statement like any other. Wording alone does not make a rule: "must-always/must-never wording alone does not establish one" (invariant-ownership, `internal/domain/vocab/distillation.go:32`). A definition is read for what it forbids, whatever its words.
+A rule found inside a recorded definition is a statement like any other. Wording alone does not make a rule: must-always or must-never wording alone does not establish an invariant without domain consistency and an owner. A definition is read for what it forbids, whatever its words.
 
 ## Declined rules
 

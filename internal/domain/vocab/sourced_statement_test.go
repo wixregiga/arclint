@@ -74,9 +74,6 @@ var freeTextSource = regexp.MustCompile(`\((Evans|Vernon|Fowler|Stafford)[ ,']`)
 func TestAgentFacingTextCitesNoFreeTextSource(t *testing.T) {
 	var texts []string
 	texts = append(texts, vocab.SkillProtocolRules()...)
-	for _, r := range vocab.DistillationRules() {
-		texts = append(texts, r.Rule, r.Example)
-	}
 	for _, s := range vocab.SourcedStatements() {
 		texts = append(texts, s.Text)
 	}

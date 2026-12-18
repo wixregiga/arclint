@@ -33,7 +33,7 @@ Load only the reference file needed for your current phase:
 | Clarify requirements, run plain-English owner interview rounds, or persist `questions.md` | [references/interview.md](references/interview.md) |
 | Run spec-driven delivery (`.arclint/specs/{draft,inprogress,done}/<name>/`), EARS, `.feature`, 3-way promotion, or fail-first handoff | [references/spec-lifecycle.md](references/spec-lifecycle.md) |
 | Triage bugs or refactors, decide ownership, or add `rules.arclint.yaml` / `.arclint/extensions/` protection | [references/triage-and-protection.md](references/triage-and-protection.md) |
-| Check canonical recording fields, word limits, distillation rules, declined rules, or bibliography tiers | [references/protocol.md](references/protocol.md) |
+| Check canonical recording fields, word limits, declined rules, or bibliography tiers | [references/protocol.md](references/protocol.md) |
 | Build MCP JSON or `arclint domain` CLI payloads (including `use_case`, deferred boundaries, removals, or short-circuits) | [references/examples.md](references/examples.md) |
 
 ## Protocol

@@ -652,20 +652,15 @@ func (p *page) fence(lang, file, text string) {
 	p.printf("`%s`\n\n```%s\n%s\n```\n\n", file, lang, text)
 }
 
-// questions writes the librarian's clarification protocol and its
-// distillation rules, word for word as the skill carries them.
 func (p *page) questions() {
 	p.printf("## The questions that decide\n\n")
-	p.printf("When the input does not say where a rule lives, the arclint-domain skill asks rather than guesses. Its policy: %s\n\n", vocab.ClarificationPolicy)
-	p.printf("### When the input is not enough\n\n")
-	p.questionTable(vocab.InsufficientInfoQuestions())
-	p.printf("### When the input conflicts with the record\n\n")
-	p.questionTable(vocab.ConflictQuestions())
-	p.printf("### Distillation rules\n\n")
-	p.printf("The rules the skill applies to turn what an expert said into recorded terms.\n\n")
-	p.printf("| Rule | States | Example |\n|---|---|---|\n")
-	for _, r := range vocab.DistillationRules() {
-		p.printf("| `%s` | %s%s | %s |\n", r.ID, cell(r.Labelled()), p.cite(r.Sources), cell(r.Example))
+	p.printf("When the input does not say where a rule lives, ArcLint's Clingo meta-model ranks the canonical predicate questions below to narrow what remains open.\n\n")
+	p.printf("| Predicate | Question | Audience | Space |\n|---|---|---|---|\n")
+	for _, pred := range p.m.Predicates {
+		if pred.Prompt == "" {
+			continue
+		}
+		p.printf("| `%s` | %s | `%s` | `%s` |\n", pred.Key, cell(pred.Prompt), pred.Participant, pred.Space)
 	}
 	p.printf("\n")
 }
@@ -706,46 +701,6 @@ func (p *page) basis(d vocab.DeclinedRule) string {
 	}
 	return strings.Join(labeled, "<br>")
 }
-
-func (p *page) questionTable(qs []vocab.ClarificationQuestion) {
-	p.printf("| Question | Decides | Defined by |\n|---|---|---|\n")
-	for _, q := range qs {
-		var grounds []string
-		for _, b := range p.decided(q.Decides) {
-			grounds = append(grounds, b.Title+p.cite(b.Definition.Sources))
-		}
-		p.printf("| %s | %s | %s |\n", cell(q.Question), cell(q.Decides), strings.Join(grounds, "<br>"))
-	}
-	p.printf("\n")
-}
-
-// decided lists the building blocks a question decides between: every
-// alternative of Decides that is a term by itself, and every term spelled
-// in snake_case anywhere in it. "entity vs value_object" names two;
-// "value integrity vs cluster invariant" names none, because neither
-// alternative is a term.
-func (p *page) decided(decides string) []vocab.BuildingBlock {
-	var out []vocab.BuildingBlock
-	seen := map[string]bool{}
-	add := func(term string) {
-		if b, ok := p.m.Block(term); ok && !seen[term] {
-			seen[term] = true
-			out = append(out, b)
-		}
-	}
-	for _, alt := range alternatives.Split(decides, -1) {
-		alt = strings.TrimSpace(alt)
-		add(alt)
-		for _, word := range strings.Fields(alt) {
-			if strings.Contains(word, "_") {
-				add(word)
-			}
-		}
-	}
-	return out
-}
-
-var alternatives = regexp.MustCompile(` vs | or |\(|\)`)
 
 // references writes the numbered works the page cited.
 func (p *page) references() {

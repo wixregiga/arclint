@@ -490,37 +490,13 @@ const (
 	structuralPhase = "structural"
 )
 
-var (
-	rulePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	issueNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
-)
+var issueNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 func (m MetaModel) Validate() error {
 	v := &metaModelValidation{model: m, invariants: map[string]BlockInvariant{}}
 	v.blocks()
 	v.declined()
 	v.canonicalSurface()
-	return errors.Join(v.failures...)
-}
-
-func (m MetaModel) ValidateDistillationRules(rules []DistillationRule) error {
-	v := &metaModelValidation{model: m}
-	seen := map[string]bool{}
-	for _, r := range rules {
-		subject := "distillation rule " + r.ID
-		switch {
-		case !rulePattern.MatchString(r.ID):
-			v.failf("distillation rules: id %q is not lowercase kebab case", r.ID)
-		case seen[r.ID]:
-			v.failf("distillation rules: id %q recorded twice", r.ID)
-		}
-		seen[r.ID] = true
-		v.citations(subject, r.Sources)
-		if len(r.Sources) > 0 {
-			v.grounded(subject, r.Sources, TierPublished)
-		}
-		v.conventions(subject, r.Rule, r.Conventions)
-	}
 	return errors.Join(v.failures...)
 }
 

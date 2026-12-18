@@ -40,7 +40,7 @@ func SkillMarkdown() string {
 	b.WriteString("| Clarify requirements, run plain-English owner interview rounds, or persist `questions.md` | [references/interview.md](references/interview.md) |\n")
 	b.WriteString("| Run spec-driven delivery (`.arclint/specs/{draft,inprogress,done}/<name>/`), EARS, `.feature`, 3-way promotion, or fail-first handoff | [references/spec-lifecycle.md](references/spec-lifecycle.md) |\n")
 	b.WriteString("| Triage bugs or refactors, decide ownership, or add `rules.arclint.yaml` / `.arclint/extensions/` protection | [references/triage-and-protection.md](references/triage-and-protection.md) |\n")
-	b.WriteString("| Check canonical recording fields, word limits, distillation rules, declined rules, or bibliography tiers | [references/protocol.md](references/protocol.md) |\n")
+	b.WriteString("| Check canonical recording fields, word limits, declined rules, or bibliography tiers | [references/protocol.md](references/protocol.md) |\n")
 	b.WriteString("| Build MCP JSON or `arclint domain` CLI payloads (including `use_case`, deferred boundaries, removals, or short-circuits) | [references/examples.md](references/examples.md) |\n\n")
 	b.WriteString("## Protocol\n\n")
 	for i, rule := range SkillProtocolRules() {

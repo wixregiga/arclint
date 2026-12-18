@@ -869,65 +869,84 @@ questions:
 
 ## The questions that decide
 
-When the input does not say where a rule lives, the arclint-domain skill asks rather than guesses. Its policy: Ask the single question that unblocks; batch only when several concepts block at once; never ask what the input already answers.
+When the input does not say where a rule lives, ArcLint's Clingo meta-model ranks the canonical predicate questions below to narrow what remains open.
 
-### When the input is not enough
-
-| Question | Decides | Defined by |
-|---|---|---|
-| Does <X> have an identity that survives attribute changes, or are two <X> with the same values interchangeable? | entity vs value_object | Entity [[24]](#ref-24)<br>Value Object [[25]](#ref-25)[[26]](#ref-26) |
-| What is <Identity> made of? If any part can change while the <X> stays the same, the identity cannot be that part. | identity vs attribute (entity) | Entity [[24]](#ref-24) |
-| What must never be violated about <X>, even for an instant? | invariants and owner |  |
-| Does <rule> hold even while nothing runs, or only when <operation> runs? | invariant vs assertion | Invariant [[2]](#ref-2)[[3]](#ref-3)<br>Assertion [[4]](#ref-4) |
-| Which operation guarantees <rule>, and who performs it: one aggregate, or a process that spans aggregates? | assertion owner (aggregate vs domain_service) | Aggregate [[2]](#ref-2)[[27]](#ref-27)[[3]](#ref-3)[[28]](#ref-28)[[29]](#ref-29)<br>Domain Service [[9]](#ref-9)[[15]](#ref-15) |
-| Which domain service performs <X>, and which operations does it offer, each named for its effect in the ubiquitous language? | the domain_service and its operations, each the on of its assertions | Domain Service [[9]](#ref-9)[[15]](#ref-15) |
-| Does <X> change anything, or does it only answer a question? | command vs query | Command [[12]](#ref-12)[[13]](#ref-13)<br>Query [[14]](#ref-14) |
-| Can one <Aggregate> do <X> with what it already holds, or does <X> need another aggregate or knowledge none of them holds? | command vs domain_service | Command [[12]](#ref-12)[[13]](#ref-13)<br>Domain Service [[9]](#ref-9)[[15]](#ref-15) |
-| Is <X> a result the business names, or a step the software takes to deliver one? | domain_service vs usecase | Domain Service [[9]](#ref-9)[[15]](#ref-15) |
-| Who or what starts <X>, and is their goal met when <X> ends, or is <X> one step toward it? | usecase vs step of a use case |  |
-| Do experts pass this predicate around as a thing they name, rather than as a rule that simply holds? | specification vs invariant or assertion | Specification [[10]](#ref-10)<br>Invariant [[2]](#ref-2)[[3]](#ref-3)<br>Assertion [[4]](#ref-4) |
-| Is this a property of the value itself (constructor) or of the cluster that must stay consistent on every command? | value integrity vs cluster invariant |  |
-| Would you say this to an expert who never saw the language? | domain contract vs programming-only guard |  |
-| When <X> changes, what else must change in the same transaction? | aggregate boundary |  |
-| Does the business care about <X>'s lifecycle (created, changed, closed)? | entity vs value_object vs domain_event | Entity [[24]](#ref-24)<br>Value Object [[25]](#ref-25)[[26]](#ref-26)<br>Domain Event [[19]](#ref-19)[[20]](#ref-20) |
-| Which people/teams use the term <X>, and do they mean the same thing? | bounded_context assignment | Bounded Context [[30]](#ref-30)[[31]](#ref-31) |
-
-### When the input conflicts with the record
-
-| Question | Decides | Defined by |
-|---|---|---|
-| <X> is already defined as <def> in context <C>: (a) same concept, (b) different concept needing its own context, or (c) a correction? | reuse vs split vs update |  |
-| This change breaks invariant <rule> owned by <owner>. Is the invariant wrong, or is this a different concept? | revision vs new term |  |
-
-### Distillation rules
-
-The rules the skill applies to turn what an expert said into recorded terms.
-
-| Rule | States | Example |
-|---|---|---|
-| `identity-test` | Concept keeps its business identity while attributes change -> entity. | order keeps its number when status changes |
-| `identity-regardless-of-history` | Define a means of distinguishing each object regardless of its form or history. The model decides what sameness is. An identifier may come from outside the system, or it may be a symbol created for the system. A part that can change while the object stays the same is not part of its identity. [[32]](#ref-32) | an order keeps its id when its status changes; a username is the identity only when no operation changes it |
-| `value-test` | Two instances with identical values are interchangeable -> value_object. | any two USD 10 amounts are the same money |
-| `invariant-ownership` | First establish a domain consistency rule and its capable owner; must-always/must-never wording alone does not establish one. Contributor workflow, host guarantees, delivery validation and programming guards are not automatically invariants or assertions. A justified rule holding at all observable times -> the owner's invariants, keyed; a justified guarantee of a named domain operation -> the owner's assertions, keyed, with on: the aggregate's for its command, the domain service's for its operation. A value object's key names value integrity checked at construction; an aggregate's key names the root method that enforces the cluster rule. | total = sum of lines -> Order.invariants.total-is-sum-of-lines; every tier priced before Publish -> Order.assertions.tiers-priced on Publish |
-| `specification-as-thing` | Experts pass the predicate around as a thing -> specifications, a type with SatisfiedBy; never a flag on a value object and never an invariant. | preferred customer is handed to pricing as a spec, not inlined as a must-always |
-| `language-not-guards` | Record only what you would say to an expert who never saw the language; programming-only guards are not domain contracts. | nil receiver check is not an invariant; a Price is never negative is |
-| `transaction-boundary` | Smallest cluster consistent in one transaction -> one aggregate; everything else by ID, eventually. | reject: customer and all orders save together |
-| `thing-first` | A behavior goes to the entity or value that naturally owns it before any service is considered; a service that could be a method on one root is a wrong home. | Tenant.Deactivate, not TenantService.Deactivate(tenant) |
-| `command-vs-query` | Changes the state of one aggregate and returns no domain information -> a command of that root; changes nothing and answers a question -> a query of the root or value; never both in one operation. Neither is recorded. | Tenant.Deactivate is a command; Tenant.IsRegistrationAvailableThrough is a query |
-| `domain-service-when-no-owner` | Does it make a business decision that no one aggregate can make alone? Yes -> domain_service, recorded under services with its contract; it may read through repositories, never commits, never publishes. ArcLint's own convention, which no cited source states: "never commits, never publishes". | TenantProvisioningService over Tenant, User, and Role; Encrypter for knowledge no aggregate holds |
-| `application-service-holds-no-rule` | If I delete every step here, is any business decision lost? No -> usecase: loading, invoking, committing, publishing, notifying, translating; recorded under its context's usecases with no rule. Yes -> the decision is placed under its owner and reported as a finding. | the ProvisionTenant use case runs the service in one unit of work and publishes; it holds no rule |
-| `usecase-test` | Someone or something outside the context starts it, and their goal is met when it ends -> a use case under its context, named for the action; a step toward that goal -> a command of a root or an operation of a domain service. | UninstallItems is a use case; InstallTargets.Decide is a step of InstallItems |
-| `contract-of-a-service` | A guarantee of one operation of a domain service -> the service's assertions, keyed, with on naming the operation; the set is the service's contract. | TenantProvisioningService.assertions.tenant-name-unique on ProvisionTenant |
-| `verified-by-tests` | An invariant or assertion the code cannot state in a body (an effect the model cannot see) -> its verified_by, each test as path:name from the repository root; arclint checks the test exists, never that it proves the statement. | Discounter.assertions.never-exceeds-total on Discount, verified_by internal/pricing/discounter_test.go:TestDiscountNeverExceedsTotal |
-| `precondition-as-assertion` | A rule that holds only when one named command runs, not at every instant -> the owner's assertions with on that command; the statement stays as the expert said it and is never rewritten into a post-condition. | Tenant.assertions.invites-only-while-active on OfferRegistrationInvitation, not a Tenant invariant, because a deactivated tenant is legal |
-| `not-a-domain-rule` | A promise about delivery (notify, export, retry, transaction control) or a programming guard -> no entry; the application service or the code does it. | notify billing on TenantProvisioned is a subscriber, not an assertion |
-| `intention-revealing-name` | Name a service and its operations for effect and purpose in the ubiquitous language, never for the means; a name ending in Manager, Helper, Handler, or Processor is a finding to rename, not a kind. An application service's input is named for the request, never with the word command. ArcLint's own convention, which no cited source states: "never with the word command". | TenantProvisioningService.ProvisionTenant, not TenantManager.Handle; ProvisionTenantRequest, not ProvisionTenantCommand |
-| `event-detection` | State change experts say in past tense -> domain_event; technical changes are not events. | OrderConfirmed yes, RowUpdated no |
-| `context-split` | Same word, materially different meaning per team -> separate bounded_contexts + relation. | Product: price in Catalog, weight in Shipping |
-| `language-fidelity` | Record terms exactly as experts say them; reject developer jargon. | policy renewal, not ContractUpdateManager |
-| `synonym-collapse` | One meaning, one canonical term per context; synonyms become aliases. | client/customer/account -> customer |
-| `repository-gate` | Repositories only for aggregate roots; inner entity wanting one = wrong boundary. | reject OrderLineRepository; reject "we must list comps, so Comp is a root" |
-| `minimal-evidence` | Classify on the fewest deciding facts; two plausible kinds -> ask, never guess. | 'we track shipments' alone decides nothing -> ask |
+| Predicate | Question | Audience | Space |
+|---|---|---|---|
+| `abstraction` | Does this represent selected aspects of the domain through abstractions? | `team` | `solution_space` |
+| `adopts_model` | Does the downstream team follow the upstream model as given? | `developer` | `solution_space` |
+| `atomic_change` | Does that rule require consistency inside this boundary in the same transaction? | `developer` | `solution_space` |
+| `business_asset` | Does this capture the distinctive business value of the model? | `domain_expert` | `problem_space` |
+| `business_decision` | Does this operation itself decide a business rule? | `team` | `problem_space` |
+| `changes_state` | Does the operation change observable state? | `domain_expert` | `problem_space` |
+| `characteristic` | Does it describe or compute a characteristic of a thing? | `team` | `problem_space` |
+| `cluster` | Are these domain objects treated as one unit for changes? | `developer` | `solution_space` |
+| `cohesive` | Is the design inside each layer cohesive? | `developer` | `solution_space` |
+| `collection` | Does it offer collection-like access to those roots? | `developer` | `solution_space` |
+| `concept_group` | Does this grouping bring together a cohesive set of domain concepts? | `team` | `solution_space` |
+| `connected` | Have the contexts chosen to integrate with each other? | `team` | `solution_space` |
+| `consistent_terms` | Do concepts and terms retain consistent meanings inside it? | `team` | `solution_space` |
+| `consultation` | Are changes discussed with the other team first? | `team` | `solution_space` |
+| `containment` | Has the team drawn a boundary around the mixed area? | `developer` | `solution_space` |
+| `continuity` | Does its identity persist through time, lifecycle, or different representations (whether its attributes change or stay fixed)? | `domain_expert` | `problem_space` |
+| `creation_encapsulated` | Does this encapsulate construction of a complex object or aggregate? | `developer` | `solution_space` |
+| `current_terrain` | Does it describe today's relationships? | `team` | `solution_space` |
+| `customer_role` | Is the downstream team a customer of the upstream team? | `team` | `problem_space` |
+| `delegation` | Does it delegate the domain work to domain objects? | `developer` | `solution_space` |
+| `distilled` | Can the team distinguish it from supporting concepts? | `team` | `solution_space` |
+| `domain_name` | Does its name belong to the team's shared language? | `team` | `solution_space` |
+| `downward` | Does each layer depend only on layers below it? | `developer` | `solution_space` |
+| `enforcement` | Does the root or a designated framework mechanism enforce the invariant? | `developer` | `solution_space` |
+| `exchange` | Do participants translate into or out of this language where necessary? | `developer` | `solution_space` |
+| `expert_interest` | Do domain experts care about this occurrence? | `domain_expert` | `problem_space` |
+| `expert_rule` | Does the rule govern the problem domain itself? | `domain_expert` | `problem_space` |
+| `explicit_guarantee` | Does this statement explicitly say what must be true after an operation or in every valid state? | `developer` | `solution_space` |
+| `generic_model` | Can this part be modeled independently of the project's specialties? | `team` | `problem_space` |
+| `happened` | Does this describe something that has already happened? | `domain_expert` | `problem_space` |
+| `identity` | Must two instances with the same attributes still be distinguished by identity? | `domain_expert` | `problem_space` |
+| `immediate_exclusivity_required` | Must conflicting changes be prevented immediately rather than reconciled later? | `domain_expert` | `problem_space` |
+| `immutable` | Do changes replace the value instead of modifying it in place? | `developer` | `solution_space` |
+| `independent_reasoning` | Can people reason about these concepts independently? | `team` | `solution_space` |
+| `invariant_boundary` | Is there a business invariant that requires these parts to stay consistent together? | `domain_expert` | `problem_space` |
+| `joint_planning` | Do both teams plan their integration together? | `team` | `problem_space` |
+| `map_contacts` | Does it show how the models meet or remain separate? | `team` | `solution_space` |
+| `mixed_models` | Are different models mixed together with inconsistent boundaries? | `developer` | `solution_space` |
+| `model_boundary` | Does this boundary specify where one particular model applies? | `team` | `solution_space` |
+| `model_language` | Do these terms and relationships express the model? | `team` | `solution_space` |
+| `models_in_play` | Does this describe the models in play on the project? | `team` | `solution_space` |
+| `natural_owner` | Is the operation a natural responsibility of an entity or value object? | `developer` | `solution_space` |
+| `observable` | Must the rule hold in every valid state that observers can see? | `domain_expert` | `problem_space` |
+| `one_relationship` | Does this describe the relationship between particular bounded contexts? | `team` | `solution_space` |
+| `one_root` | Is one entity the root through which outside objects keep references? | `developer` | `solution_space` |
+| `open_protocol` | Can clients integrate through a common service protocol the provider makes available to them? | `developer` | `solution_space` |
+| `operation_guarantee` | Does the statement specify the contract of a service or a change to an entity? | `developer` | `solution_space` |
+| `outside_dependency` | Does the model depend on infrastructure, UI or application logic unrelated to the business? | `developer` | `solution_space` |
+| `partition` | Is the program divided into layers? | `developer` | `solution_space` |
+| `predicate` | Can the condition determine whether a candidate matches? | `team` | `problem_space` |
+| `priorities` | Do downstream priorities affect upstream planning? | `team` | `problem_space` |
+| `project_motivation` | Is this subdomain itself the primary motivation for the project? | `domain_expert` | `problem_space` |
+| `protects_model` | Does this translation layer isolate a context's own domain model from a foreign model (inbound, outbound, or bidirectional)? | `developer` | `solution_space` |
+| `returns_information` | Does the operation return a result to the caller? | `developer` | `solution_space` |
+| `root_access` | Do callers need direct access to aggregates of this root type? | `developer` | `solution_space` |
+| `root_entity` | Is this the one entity through which external objects keep references to the aggregate? | `developer` | `solution_space` |
+| `separate_criterion` | Can the condition be described separately from the candidate it tests? | `team` | `solution_space` |
+| `setting` | Does this setting determine what a word or statement means? | `team` | `problem_space` |
+| `shared_language` | Is this a documented shared language for exchanging domain information? | `developer` | `solution_space` |
+| `shared_subset` | Have the teams agreed to share a bounded part of their model? | `team` | `solution_space` |
+| `shared_success` | Would delivery failure on either side mean failure for both? | `team` | `problem_space` |
+| `shared_vocabulary` | Do the people developing and using the software share this language? | `team` | `solution_space` |
+| `solves_problem` | Can people use these abstractions to solve a problem in that domain? | `team` | `problem_space` |
+| `speech_and_code` | Do people use the same vocabulary in conversation and in code? | `team` | `solution_space` |
+| `standalone` | Is this a standalone domain operation for a significant process or transformation? | `developer` | `solution_space` |
+| `storage_hidden` | Does it hide storage and query technology from callers? | `developer` | `solution_space` |
+| `subject_area` | Is this the field of activity the software serves? | `domain_expert` | `problem_space` |
+| `supports_core` | Does this subdomain exist specifically to support the Core Domain? | `domain_expert` | `problem_space` |
+| `temporary_reference` | Are any outside references to internal members confined to a single operation? | `developer` | `solution_space` |
+| `translation` | Does a team translate between the two models? | `team` | `solution_space` |
+| `use_case_flow` | Does the operation coordinate work for a particular use case? | `developer` | `solution_space` |
+| `user_goal` | Does this describe a particular user's goal and how the system helps achieve it? | `domain_expert` | `problem_space` |
+| `valid_creation` | Does creation deliver a whole valid aggregate or complex value? | `developer` | `solution_space` |
+| `value_equality` | Do two instances with the same attribute values count as equal? | `domain_expert` | `problem_space` |
 
 ## Rules arclint declines to enforce
 
@@ -942,10 +961,10 @@ Each basis is labeled by the tier of the work it cites, or as an owner decision:
 
 | Declined | Not enforced | Why | Basis |
 |---|---|---|---|
-| `factory/required-for-every-aggregate` | Every recorded aggregate names a factory. | Evans calls for a factory only "When creation of an entire, internally consistent aggregate, or a large value object, becomes complicated or reveals too much of the internal structure". An aggregate whose root constructs it plainly needs none. A factory an aggregate does record is still checked by factory/declared. | Tier 1 [[33]](#ref-33) |
-| `repository/required-for-every-aggregate` | Every recorded aggregate names a repository. | Evans says "Provide repositories only for aggregate roots that actually need direct access". An aggregate that nothing looks up directly needs none. A repository an aggregate does record is still checked by repository/for-aggregate-roots-only and repository/declared. | Tier 1 [[34]](#ref-34) |
-| `value_object/records-an-invariant` | Every recorded value object records at least one invariant. | No source requires a value object to carry a rule. The pattern asks a value object to express the meaning of its attributes, to be immutable, and to offer side-effect-free functions; it asks for no rule. Assertions allow "invariants of classes" without requiring one. A value object may record invariants, and value_object/constructed-through-one-door checks the ones it records. | Tier 1 [[25]](#ref-25)<br>Tier 1 [[4]](#ref-4) |
-| `assertion/owned-by-an-application-operation` | An assertion is recorded on an operation of an application service. | An assertion is a business guarantee, and the application layer holds none: it "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects" (Evans, quoted by Fowler), and its logic is what Stafford calls "workflow logic". Evans isolates the domain model from "the user interface, application, and infrastructure code". An assertion belongs to an aggregate or a domain service, and the domain file records no application service. | Tier 1 [[35]](#ref-35)<br>Tier 2 [[36]](#ref-36)<br>Tier 2 [[37]](#ref-37) |
+| `factory/required-for-every-aggregate` | Every recorded aggregate names a factory. | Evans calls for a factory only "When creation of an entire, internally consistent aggregate, or a large value object, becomes complicated or reveals too much of the internal structure". An aggregate whose root constructs it plainly needs none. A factory an aggregate does record is still checked by factory/declared. | Tier 1 [[24]](#ref-24) |
+| `repository/required-for-every-aggregate` | Every recorded aggregate names a repository. | Evans says "Provide repositories only for aggregate roots that actually need direct access". An aggregate that nothing looks up directly needs none. A repository an aggregate does record is still checked by repository/for-aggregate-roots-only and repository/declared. | Tier 1 [[25]](#ref-25) |
+| `value_object/records-an-invariant` | Every recorded value object records at least one invariant. | No source requires a value object to carry a rule. The pattern asks a value object to express the meaning of its attributes, to be immutable, and to offer side-effect-free functions; it asks for no rule. Assertions allow "invariants of classes" without requiring one. A value object may record invariants, and value_object/constructed-through-one-door checks the ones it records. | Tier 1 [[26]](#ref-26)<br>Tier 1 [[4]](#ref-4) |
+| `assertion/owned-by-an-application-operation` | An assertion is recorded on an operation of an application service. | An assertion is a business guarantee, and the application layer holds none: it "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects" (Evans, quoted by Fowler), and its logic is what Stafford calls "workflow logic". Evans isolates the domain model from "the user interface, application, and infrastructure code". An assertion belongs to an aggregate or a domain service, and the domain file records no application service. | Tier 1 [[27]](#ref-27)<br>Tier 2 [[28]](#ref-28)<br>Tier 2 [[29]](#ref-29) |
 | `assertion/checked-before-any-change` | An operation calls the method that checks its assertion before any call that changes state. | The check would need to know which calls change things, and no fact arclint observes says so in every language. | Owner decision, [#128](https://github.com/wixregiga/arclint/issues/128) |
 | `domain_service/no-effect-parameters` | A domain operation takes no function parameter that carries out an effect. | Evans asks the domain to decide without side effects (DDD Reference 2015, p. 21) but does not name function-typed parameters; a built-in rule would rest on functional-style guidance, which belongs in a Pattern. The design review flags the callback shape instead. | Owner decision, [#169](https://github.com/wixregiga/arclint/issues/169) |
 | `ubiquitous_language/normative-wording-is-a-rule` | A definition worded with must, always, or never is reported as a rule recorded in the wrong place. | Must-always or must-never wording alone does not establish a rule; the librarian places a rule only after establishing domain consistency and an owner, as its invariant-ownership distillation rule says. A limit on the length of definitions and statements keeps rules out of long definitions instead. | Owner decision, [#125](https://github.com/wixregiga/arclint/issues/125) |
@@ -977,17 +996,9 @@ Each basis is labeled by the tier of the work it cites, or as an owner decision:
 21. <span id="ref-21"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 287 (tier 1, unverified page)
 22. <span id="ref-22"></span>Martin Fowler, Domain Event (2005-12-12) (tier 2, read)
 23. <span id="ref-23"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 291 (tier 1, unverified page)
-24. <span id="ref-24"></span>Martin Fowler, EvansClassification (2005-12-14), Entity (tier 2, read)
-25. <span id="ref-25"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 12, Value Objects (tier 1, read)
-26. <span id="ref-26"></span>Martin Fowler, EvansClassification (2005-12-14), Value Object (tier 2, read)
-27. <span id="ref-27"></span>Vaughn Vernon, Effective Aggregate Design Part I: Modeling a Single Aggregate (2011), p. 3, Model True Invariants in Consistency Boundaries (tier 1, read)
-28. <span id="ref-28"></span>Vaughn Vernon, Effective Aggregate Design Part II (2011), p. PDF 3, Use Eventual Consistency Outside the Boundary (tier 1, read)
-29. <span id="ref-29"></span>Martin Fowler, DDD_Aggregate (2013-04-23), DDD Aggregate (tier 2, read)
-30. <span id="ref-30"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 2, Bounded Context (tier 1, read)
-31. <span id="ref-31"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. vi, Definitions (tier 1, read)
-32. <span id="ref-32"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 11, Entities (tier 1, read)
-33. <span id="ref-33"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 18, Factories (tier 1, read)
-34. <span id="ref-34"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 17, Repositories (tier 1, read)
-35. <span id="ref-35"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read)
-36. <span id="ref-36"></span>Martin Fowler, AnemicDomainModel (2003-11-25) (tier 2, read)
-37. <span id="ref-37"></span>Randy Stafford, Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt) (2002) (tier 2, read)
+24. <span id="ref-24"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 18, Factories (tier 1, read)
+25. <span id="ref-25"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 17, Repositories (tier 1, read)
+26. <span id="ref-26"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 12, Value Objects (tier 1, read)
+27. <span id="ref-27"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read)
+28. <span id="ref-28"></span>Martin Fowler, AnemicDomainModel (2003-11-25) (tier 2, read)
+29. <span id="ref-29"></span>Randy Stafford, Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt) (2002) (tier 2, read)

@@ -191,12 +191,11 @@ func SkillProtocolReferenceMarkdown() string {
 
 	var b strings.Builder
 	b.WriteString("# ArcLint Canonical Domain Protocol Reference\n\n")
-	b.WriteString("Generated from ArcLint's canonical Clingo meta-model. Use `domain_discover` for live project terms and scoped predicates; load this file when checking word limits, recording fields, distillation rules, declined rules, or bibliography standing.\n\n")
+	b.WriteString("Generated from ArcLint's canonical Clingo meta-model. Use `domain_discover` for live project terms and scoped predicates; load this file when checking word limits, recording fields, declined rules, or bibliography standing.\n\n")
 	b.WriteString("## Contents\n\n")
 	b.WriteString("- [Word Limits](#word-limits)\n")
 	b.WriteString("- [Recording Shape](#recording-shape)\n")
 	b.WriteString("- [Context Relation Kinds](#context-relation-kinds)\n")
-	b.WriteString("- [Distillation Rules](#distillation-rules)\n")
 	b.WriteString("- [Declined Rules](#declined-rules)\n")
 	b.WriteString("- [Source Tiers and Bibliography](#source-tiers-and-bibliography)\n\n")
 
@@ -228,13 +227,6 @@ func SkillProtocolReferenceMarkdown() string {
 	b.WriteString("| Kind | Meaning |\n|---|---|\n")
 	for _, d := range RelationKindDocs() {
 		fmt.Fprintf(&b, "| `%s` | %s |\n", d.Kind, escapeMDCell(d.Meaning))
-	}
-	b.WriteString("\n")
-
-	b.WriteString("## Distillation Rules\n\n")
-	b.WriteString("| ID | Rule | Example |\n|---|---|---|\n")
-	for _, r := range DistillationRules() {
-		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", r.ID, escapeMDCell(r.Labelled()), escapeMDCell(r.Example))
 	}
 	b.WriteString("\n")
 

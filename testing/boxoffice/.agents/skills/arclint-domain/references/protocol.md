@@ -1,13 +1,12 @@
 # ArcLint Canonical Domain Protocol Reference
 
-Generated from ArcLint's canonical Clingo meta-model. Use `domain_discover` for live project terms and scoped predicates; load this file when checking word limits, recording fields, distillation rules, declined rules, or bibliography standing.
+Generated from ArcLint's canonical Clingo meta-model. Use `domain_discover` for live project terms and scoped predicates; load this file when checking word limits, recording fields, declined rules, or bibliography standing.
 
 ## Contents
 
 - [Word Limits](#word-limits)
 - [Recording Shape](#recording-shape)
 - [Context Relation Kinds](#context-relation-kinds)
-- [Distillation Rules](#distillation-rules)
 - [Declined Rules](#declined-rules)
 - [Source Tiers and Bibliography](#source-tiers-and-bibliography)
 
@@ -50,34 +49,6 @@ relations: from context, to context, kind, description?
 | `open_host_service` | A provider offers an open service protocol to integrating clients. |
 | `published_language` | A documented shared language for exchanging domain information. |
 | `separate_ways` | Contexts intentionally left unconnected. |
-
-## Distillation Rules
-
-| ID | Rule | Example |
-|---|---|---|
-| `identity-test` | Concept keeps its business identity while attributes change -> entity. | order keeps its number when status changes |
-| `identity-regardless-of-history` | Define a means of distinguishing each object regardless of its form or history. The model decides what sameness is. An identifier may come from outside the system, or it may be a symbol created for the system. A part that can change while the object stays the same is not part of its identity. | an order keeps its id when its status changes; a username is the identity only when no operation changes it |
-| `value-test` | Two instances with identical values are interchangeable -> value_object. | any two USD 10 amounts are the same money |
-| `invariant-ownership` | First establish a domain consistency rule and its capable owner; must-always/must-never wording alone does not establish one. Contributor workflow, host guarantees, delivery validation and programming guards are not automatically invariants or assertions. A justified rule holding at all observable times -> the owner's invariants, keyed; a justified guarantee of a named domain operation -> the owner's assertions, keyed, with on: the aggregate's for its command, the domain service's for its operation. A value object's key names value integrity checked at construction; an aggregate's key names the root method that enforces the cluster rule. | total = sum of lines -> Order.invariants.total-is-sum-of-lines; every tier priced before Publish -> Order.assertions.tiers-priced on Publish |
-| `specification-as-thing` | Experts pass the predicate around as a thing -> specifications, a type with SatisfiedBy; never a flag on a value object and never an invariant. | preferred customer is handed to pricing as a spec, not inlined as a must-always |
-| `language-not-guards` | Record only what you would say to an expert who never saw the language; programming-only guards are not domain contracts. | nil receiver check is not an invariant; a Price is never negative is |
-| `transaction-boundary` | Smallest cluster consistent in one transaction -> one aggregate; everything else by ID, eventually. | reject: customer and all orders save together |
-| `thing-first` | A behavior goes to the entity or value that naturally owns it before any service is considered; a service that could be a method on one root is a wrong home. | Tenant.Deactivate, not TenantService.Deactivate(tenant) |
-| `command-vs-query` | Changes the state of one aggregate and returns no domain information -> a command of that root; changes nothing and answers a question -> a query of the root or value; never both in one operation. Neither is recorded. | Tenant.Deactivate is a command; Tenant.IsRegistrationAvailableThrough is a query |
-| `domain-service-when-no-owner` | Does it make a business decision that no one aggregate can make alone? Yes -> domain_service, recorded under services with its contract; it may read through repositories, never commits, never publishes. ArcLint's own convention, which no cited source states: "never commits, never publishes". | TenantProvisioningService over Tenant, User, and Role; Encrypter for knowledge no aggregate holds |
-| `application-service-holds-no-rule` | If I delete every step here, is any business decision lost? No -> usecase: loading, invoking, committing, publishing, notifying, translating; recorded under its context's usecases with no rule. Yes -> the decision is placed under its owner and reported as a finding. | the ProvisionTenant use case runs the service in one unit of work and publishes; it holds no rule |
-| `usecase-test` | Someone or something outside the context starts it, and their goal is met when it ends -> a use case under its context, named for the action; a step toward that goal -> a command of a root or an operation of a domain service. | UninstallItems is a use case; InstallTargets.Decide is a step of InstallItems |
-| `contract-of-a-service` | A guarantee of one operation of a domain service -> the service's assertions, keyed, with on naming the operation; the set is the service's contract. | TenantProvisioningService.assertions.tenant-name-unique on ProvisionTenant |
-| `verified-by-tests` | An invariant or assertion the code cannot state in a body (an effect the model cannot see) -> its verified_by, each test as path:name from the repository root; arclint checks the test exists, never that it proves the statement. | Discounter.assertions.never-exceeds-total on Discount, verified_by internal/pricing/discounter_test.go:TestDiscountNeverExceedsTotal |
-| `precondition-as-assertion` | A rule that holds only when one named command runs, not at every instant -> the owner's assertions with on that command; the statement stays as the expert said it and is never rewritten into a post-condition. | Tenant.assertions.invites-only-while-active on OfferRegistrationInvitation, not a Tenant invariant, because a deactivated tenant is legal |
-| `not-a-domain-rule` | A promise about delivery (notify, export, retry, transaction control) or a programming guard -> no entry; the application service or the code does it. | notify billing on TenantProvisioned is a subscriber, not an assertion |
-| `intention-revealing-name` | Name a service and its operations for effect and purpose in the ubiquitous language, never for the means; a name ending in Manager, Helper, Handler, or Processor is a finding to rename, not a kind. An application service's input is named for the request, never with the word command. ArcLint's own convention, which no cited source states: "never with the word command". | TenantProvisioningService.ProvisionTenant, not TenantManager.Handle; ProvisionTenantRequest, not ProvisionTenantCommand |
-| `event-detection` | State change experts say in past tense -> domain_event; technical changes are not events. | OrderConfirmed yes, RowUpdated no |
-| `context-split` | Same word, materially different meaning per team -> separate bounded_contexts + relation. | Product: price in Catalog, weight in Shipping |
-| `language-fidelity` | Record terms exactly as experts say them; reject developer jargon. | policy renewal, not ContractUpdateManager |
-| `synonym-collapse` | One meaning, one canonical term per context; synonyms become aliases. | client/customer/account -> customer |
-| `repository-gate` | Repositories only for aggregate roots; inner entity wanting one = wrong boundary. | reject OrderLineRepository; reject "we must list comps, so Comp is a root" |
-| `minimal-evidence` | Classify on the fewest deciding facts; two plausible kinds -> ask, never guess. | 'we track shipments' alone decides nothing -> ask |
 
 ## Declined Rules
 

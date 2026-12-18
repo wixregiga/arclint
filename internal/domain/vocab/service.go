@@ -36,6 +36,7 @@ func SourcedStatements() []SourcedStatement {
 // The bibliography keys of the works the agent-facing guidance cites,
 // and the sections of the Reference it names.
 const (
+	evansReference             = "evans2015"
 	anemicDomainModel          = "fowler-anemic-domain-model"
 	layeredArchitectureSection = "Layered Architecture"
 )
