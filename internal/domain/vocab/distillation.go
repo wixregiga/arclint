@@ -84,8 +84,13 @@ func DistillationRules() []DistillationRule {
 		},
 		{
 			ID:      "application-service-holds-no-rule",
-			Rule:    "If I delete every step here, is any business decision lost? No -> application_service: loading, invoking, committing, publishing, notifying, translating; not recorded. Yes -> the decision is placed under its owner and reported as a finding.",
+			Rule:    "If I delete every step here, is any business decision lost? No -> usecase: loading, invoking, committing, publishing, notifying, translating; recorded under its context's usecases with no rule. Yes -> the decision is placed under its owner and reported as a finding.",
 			Example: "the ProvisionTenant use case runs the service in one unit of work and publishes; it holds no rule",
+		},
+		{
+			ID:      "usecase-test",
+			Rule:    "Someone or something outside the context starts it, and their goal is met when it ends -> a use case under its context, named for the action; a step toward that goal -> a command of a root or an operation of a domain service.",
+			Example: "UninstallItems is a use case; InstallTargets.Decide is a step of InstallItems",
 		},
 		{
 			ID:      "contract-of-a-service",

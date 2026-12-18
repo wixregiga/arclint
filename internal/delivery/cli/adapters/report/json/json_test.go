@@ -1008,3 +1008,19 @@ func TestJSONContextIncludesZoneContextAffiliatedAndTerrain(t *testing.T) {
 		t.Fatalf("terrain = %v", terrain)
 	}
 }
+
+func TestJSONDomainWithoutUseCasesHasNoUseCasesKey(t *testing.T) {
+	lang, err := vocab.NewUbiquitousLanguage("p", "", []vocab.BoundedContext{{Name: "sales", Definition: "Selling seats."}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := New().Render(&buf, cli.DomainOverviewReport{
+		Overview: application.DomainOverview{Found: true, Source: "domain.arclint.yaml", Language: lang, Counts: lang.Counts()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "useCases") {
+		t.Fatalf("a domain without use cases carries a useCases key:\n%s", buf.String())
+	}
+}
