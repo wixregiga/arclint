@@ -235,7 +235,11 @@ func (Codec) WriteEvaluate(w io.Writer, res application.EvaluateResult, format s
 			fmt.Fprintf(b, "- Canonical claims: `%s`\n", strings.Join(res.CanonicalClaims, "`, `"))
 		}
 		for _, it := range res.Items {
-			fmt.Fprintf(b, "\n## `%s` (`%s`)\n", it.ID, it.ModelStatus)
+			if it.Verdict != "" {
+				fmt.Fprintf(b, "\n## `%s` (verdict: `%s`, handoff: `%s`)\n", it.ID, it.Verdict, it.Handoff)
+			} else {
+				fmt.Fprintf(b, "\n## `%s` (`%s`)\n", it.ID, it.Handoff)
+			}
 			writeConflicts(b, "- **Conflict**", it.Conflicts)
 			if len(it.Verdicts) > 0 {
 				b.WriteString("\n| Concept | Status | Action | Kind | Details |\n|---|---|---|---|---|\n")

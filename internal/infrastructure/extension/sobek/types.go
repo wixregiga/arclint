@@ -272,6 +272,13 @@ type DomainTermInfo struct {
 	Line       int    `json:"line"`
 }
 
+type DomainUseCaseInfo struct {
+	Name       string   `json:"name"`
+	Definition string   `json:"definition"`
+	Aliases    []string `json:"aliases,omitempty"`
+	Line       int      `json:"line"`
+}
+
 // DomainQuestionInfo is one open question recorded in a bounded
 // context as exposed through ctx.domain().
 type DomainQuestionInfo struct {
@@ -291,6 +298,7 @@ type DomainContextInfo struct {
 	Events         []DomainEventInfo       `json:"events"`
 	Services       []DomainServiceInfo     `json:"services"`
 	Specifications []DomainTermInfo        `json:"specifications"`
+	UseCases       []DomainUseCaseInfo     `json:"useCases"`
 	Questions      []DomainQuestionInfo    `json:"questions"`
 	Line           int                     `json:"line"`
 }

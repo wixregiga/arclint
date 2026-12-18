@@ -267,6 +267,7 @@ rules:
         - "libclingo"
         - "purego"
         - "ebitengine"
+        - "wazero"
 
   vocabulary/no-adapter-names-in-domain-recording:
     rationale: "The recorded ubiquitous language stays in business language free of adapter or vendor names."
@@ -295,6 +296,7 @@ rules:
         - "libclingo"
         - "purego"
         - "ebitengine"
+        - "wazero"
 
   # ---- application ---------------------------------------------------
 

@@ -362,6 +362,12 @@ declare module "arclint" {
     definition: string;
     line: number /* int */;
   }
+  export interface DomainUseCaseInfo {
+    name: string;
+    definition: string;
+    aliases?: string[];
+    line: number /* int */;
+  }
   /**
    * DomainQuestionInfo is one open question recorded in a bounded
    * context as exposed through ctx.domain().
@@ -384,6 +390,7 @@ declare module "arclint" {
     events: DomainEventInfo[];
     services: DomainServiceInfo[];
     specifications: DomainTermInfo[];
+    useCases: DomainUseCaseInfo[];
     questions: DomainQuestionInfo[];
     line: number /* int */;
   }

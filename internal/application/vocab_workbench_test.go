@@ -85,7 +85,7 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		"app-svc":                     {"application_service": vocab.VerdictSupported},
 		"cmd-entry":                   {"command": vocab.VerdictSupported},
 		"qry-entry":                   {"query": vocab.VerdictSupported},
-		"use-case":                    {"use_case": vocab.VerdictSupported},
+		"mod-entry":                   {"module": vocab.VerdictSupported},
 		"catalog":                     {"bounded_context": vocab.VerdictSupported},
 		"lending":                     {"bounded_context": vocab.VerdictSupported},
 		"Loan":                        {"aggregate": vocab.VerdictSupported},
@@ -147,7 +147,7 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		{ID: "app-svc", Req: application.DefineDomainRequest{Concept: "application_service", Name: "AppSvc"}},
 		{ID: "cmd-entry", Req: application.DefineDomainRequest{Concept: "command", Name: "CheckoutCmd"}},
 		{ID: "qry-entry", Req: application.DefineDomainRequest{Concept: "query", Name: "FindLoans"}},
-		{ID: "use-case", Req: application.DefineDomainRequest{Concept: "use_case", Name: "Checkout"}},
+		{ID: "mod-entry", Req: application.DefineDomainRequest{Concept: "module", Name: "BillingMod"}},
 	}}, true)
 	if err != nil || len(refused.Refusals) != 9 || refused.Applied || repo.saves != 0 {
 		t.Fatalf("expected 9 refusals and 0 saves, got refusals=%d applied=%v saves=%d err=%v", len(refused.Refusals), refused.Applied, repo.saves, err)
@@ -380,7 +380,7 @@ func TestEvaluateMatchesExistingNoMutationDetectsEveryEditableField(t *testing.T
 			Definition: "Active checkout.", Identity: "LoanID",
 		}},
 	})
-	if err != nil || unchanged.Items[0].ModelStatus != "already_satisfied" {
+	if err != nil || unchanged.Items[0].Handoff != "already_satisfied" || unchanged.Items[0].Verdict != vocab.VerdictSupported {
 		t.Fatalf("expected already_satisfied for unchanged aggregate, got res=%+v err=%v", unchanged, err)
 	}
 
@@ -404,9 +404,56 @@ func TestEvaluateMatchesExistingNoMutationDetectsEveryEditableField(t *testing.T
 			if err != nil {
 				t.Fatalf("eval(%s): %v", tc.name, err)
 			}
-			if res.Items[0].ModelStatus != "supported_change" {
-				t.Errorf("%s: got status %q, want supported_change", tc.name, res.Items[0].ModelStatus)
+			if res.Items[0].Handoff != "supported_change" || res.Items[0].Verdict != vocab.VerdictSupported {
+				t.Errorf("%s: got verdict=%q handoff=%q, want Supported/supported_change", tc.name, res.Items[0].Verdict, res.Items[0].Handoff)
 			}
 		})
+	}
+}
+
+func TestEvaluateAndDefineUseCase(t *testing.T) {
+	t.Parallel()
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{{
+		Name: "orders", Definition: "Order intake.",
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &memoryKnowledge{lang: lang, found: true}
+	cls := stubClassifier{verdicts: map[string]map[string]vocab.VerdictStatus{
+		"orders/SubmitOrder": {"use_case": vocab.VerdictSupported},
+	}}
+	def, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, err := application.NewEvaluateDomain(repo, cls, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: lang.Revision(),
+		Items: []application.EvaluateItem{{
+			ID: "orders/SubmitOrder", Context: "orders", Name: "SubmitOrder", Claim: "use_case",
+			Definition: "Submit a customer order.", Aliases: []string{"PlaceOrder"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("evaluate use_case: %v", err)
+	}
+	if res.Status != "ready_to_define" || res.DefineRequest == nil || res.Items[0].Verdict != vocab.VerdictSupported || res.Items[0].Handoff != "supported_change" {
+		t.Fatalf("unexpected evaluate result: %+v", res)
+	}
+	batch, err := application.EvaluateItemsToDefineBatch(res.DefineRequest.Project, res.DefineRequest.Items, res.DefineRequest.Links, res.DefineRequest.ExpectedRevision, res.DefineRequest.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := def.Execute(batch, true)
+	if err != nil || !applied.Applied || applied.Status != "applied" {
+		t.Fatalf("apply use_case: %+v err=%v", applied, err)
+	}
+	ctx, _ := repo.lang.Context("orders")
+	if _, ok := ctx.UseCase("SubmitOrder"); !ok {
+		t.Fatalf("expected SubmitOrder use_case recorded in repository")
 	}
 }

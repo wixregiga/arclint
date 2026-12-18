@@ -51,7 +51,7 @@ IMPORTANT: work in this order on every change.
 
 ### The recorded domain
 
-7 contexts, 1 aggregates, 68 value objects, 108 invariants.
+7 contexts, 1 aggregates, 68 value objects, 110 invariants.
 
 - **agent**: value objects Activity, Guidance, Progress; services WorkflowGuide
 - **vocabulary**: value objects DomainRecording, WordLimit, MetaModel, UbiquitousLanguage, VerifyingTest, Classification, EvidenceSource
@@ -122,7 +122,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 - **source**: Common source invariants for internal packages. (paths internal/**)
   - snake-case: file names use snake_case Rationale: Go file names use snake_case.
 - **domain_recording**: Recorded ubiquitous language file kept in business terms free of adapter or vendor names. (paths domain.arclint.yaml)
-  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
+  - no-adapter-names-in-domain-recording: satisfies extension rule "no-adapter-vocabulary-in-domain" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine, wazero]) Rationale: The recorded ubiquitous language stays in business language free of adapter or vendor names.
   - shared rules: domain/context-folders-match-recording
 - **vocabulary**: The vocabulary bounded context: the recorded Ubiquitous Language and the meta-model it is checked against. (paths internal/domain/vocab/**)
 - **baseline**: The baseline bounded context: immutable snapshots distinguishing adopted findings from new violations. (paths internal/domain/baseline/**)
@@ -153,7 +153,7 @@ A rule that selects several zones is stated once under Rules shared by several z
 ### Rules shared by several zones
 
 - domain/context-folders-match-recording: Zones ["domain", "domain_recording"]: satisfies extension rule "context-folders-match-recording" (aliases: [{context: vocabulary, folder: vocab}], domainRoot: internal/domain/) Rationale: Every recorded bounded context has a matching folder under internal/domain/ and no unrecorded folders exist.
-- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
+- architecture/no-adapter-vocabulary-in-core: Zones ["domain", "application"]: satisfies extension rule "no-adapter-vocabulary-leak" (terms: [cobra, lipgloss, sobek, esbuild, treesitter, gotreesitter, tygo, vite, react, codemirror, opentelemetry, otel, otlp, sqlite, sqlx, modelcontextprotocol, gosdk, clingo, libclingo, purego, ebitengine, wazero]) Rationale: Adapter and vendor names remain inside adapter folders, never in domain or application packages.
 
 ### Built-in rules
 
@@ -208,6 +208,11 @@ A rule that selects several zones is stated once under Rules shared by several z
 `.arclint/extensions/anti_slop.ts` default-exports the rule definitions: adapter-folder-isolation, no-adapter-vocabulary-leak, no-adapter-vocabulary-in-domain, context-folders-match-recording.
 `.arclint/extensions/web_boundaries.ts` default-exports the rule definitions: web-source-layout, web-slice-isolation, web-public-interfaces.
 <!-- arclint:agents:end -->
+
+## Code hygiene
+
+- Write zero code comments except compiler directives (`//go:generate`, `//go:embed`, `//go:build`).
+- Never manually create or edit Markdown files unless explicitly requested; update generated documentation only through `make generate`.
 
 ## Design review (beta)
 

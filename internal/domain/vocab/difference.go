@@ -61,6 +61,7 @@ func contextDifference(a, b BoundedContext) string {
 		{"events", entries(a.Events, func(x DomainEvent) string { return x.Name }), entries(b.Events, func(x DomainEvent) string { return x.Name })},
 		{"services", entries(a.Services, func(x DomainService) string { return x.Name }), entries(b.Services, func(x DomainService) string { return x.Name })},
 		{"specifications", entries(a.Specifications, func(x Specification) string { return x.Name }), entries(b.Specifications, func(x Specification) string { return x.Name })},
+		{"use cases", entries(a.UseCases, func(x UseCase) string { return x.Name }), entries(b.UseCases, func(x UseCase) string { return x.Name })},
 		{"questions", entries(a.Questions, func(x Question) string { return x.Key }), entries(b.Questions, func(x Question) string { return x.Key })},
 	}
 	for _, s := range sections {
@@ -137,6 +138,11 @@ func withoutLines(v any) any {
 		return x
 	case Specification:
 		x.Line = 0
+		return x
+	case UseCase:
+		x = x.clone()
+		x.Line = 0
+		x.Aliases = nilWhenEmpty(x.Aliases)
 		return x
 	case Question:
 		x.Line = 0

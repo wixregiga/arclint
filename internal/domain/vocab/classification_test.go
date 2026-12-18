@@ -9,7 +9,7 @@ func TestClassificationAuthorizesSupportedRecordableConcepts(t *testing.T) {
 	t.Parallel()
 	direct := []string{
 		"bounded_context", "aggregate", "aggregate_root", "entity", "value_object",
-		"invariant", "assertion", "specification", "domain_event", "domain_service",
+		"invariant", "assertion", "specification", "domain_event", "domain_service", "use_case",
 	}
 	for _, key := range direct {
 		gotConcept, ok := RecordableConcept(key)
@@ -60,7 +60,7 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		}
 	}
 
-	for _, key := range []string{"application_service", "use_case", "command", "query", "business_rule", "question", "domain", "module"} {
+	for _, key := range []string{"application_service", "command", "query", "business_rule", "question", "domain", "module"} {
 		if IsRecordableKey(key) {
 			t.Fatalf("IsRecordableKey(%q) = true, want false", key)
 		}

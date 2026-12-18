@@ -274,6 +274,7 @@ func List(p *out.Printer, st Style, l application.DomainListing) {
 			listSpecifications(p, st, ctx)
 			listEvents(p, st, ctx)
 			listServices(p, st, ctx)
+			listUseCases(p, st, ctx)
 			listQuestions(p, st, ctx)
 			continue
 		}
@@ -297,6 +298,8 @@ func List(p *out.Printer, st Style, l application.DomainListing) {
 			listEvents(p, st, ctx)
 		case vocab.ConceptDomainService:
 			listServices(p, st, ctx)
+		case vocab.ConceptUseCase:
+			listUseCases(p, st, ctx)
 		case vocab.ConceptQuestion:
 			listQuestions(p, st, ctx)
 		case vocab.ConceptBoundedContext:
@@ -418,6 +421,16 @@ func listServices(p *out.Printer, st Style, ctx vocab.BoundedContext) {
 	}
 }
 
+func listUseCases(p *out.Printer, st Style, ctx vocab.BoundedContext) {
+	if len(ctx.UseCases) == 0 {
+		return
+	}
+	p.Printf("  %s\n", st.Muted("Use cases"))
+	for _, u := range ctx.UseCases {
+		p.Printf("    %s\n", u.Name)
+	}
+}
+
 func listQuestions(p *out.Printer, st Style, ctx vocab.BoundedContext) {
 	if len(ctx.Questions) == 0 {
 		return
@@ -517,6 +530,9 @@ func Show(p *out.Printer, st Style, v application.DomainEntryView) {
 		}
 	case vocab.ConceptSpecification:
 		showDefinition(p, st, v.Specification.Definition)
+	case vocab.ConceptUseCase:
+		showDefinition(p, st, v.UseCase.Definition)
+		showAliases(p, st, v.UseCase.Aliases)
 	case vocab.ConceptQuestion:
 		p.Printf("%s %s\n", st.Bold("Text:"), v.Question.Text)
 	case vocab.ConceptAggregateRoot, vocab.ConceptBusinessRule:
@@ -643,6 +659,11 @@ func showContext(p *out.Printer, st Style, v application.DomainEntryView) {
 	})
 	showNames(p, st, "Specifications:", func(yield func(string)) {
 		for _, x := range ctx.Specifications {
+			yield(x.Name)
+		}
+	})
+	showNames(p, st, "Use cases:", func(yield func(string)) {
+		for _, x := range ctx.UseCases {
 			yield(x.Name)
 		}
 	})

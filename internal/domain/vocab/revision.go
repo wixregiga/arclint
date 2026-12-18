@@ -38,6 +38,7 @@ type canonicalContext struct {
 	Events         []DomainEvent
 	Services       []DomainService
 	Specifications []Specification
+	UseCases       []UseCase
 	Questions      []Question
 }
 
@@ -71,6 +72,12 @@ func stripContext(c BoundedContext) canonicalContext {
 		cc.Specifications = make([]Specification, len(c.Specifications))
 		for j, sp := range c.Specifications {
 			cc.Specifications[j] = withoutLines(sp).(Specification)
+		}
+	}
+	if len(c.UseCases) > 0 {
+		cc.UseCases = make([]UseCase, len(c.UseCases))
+		for j, uc := range c.UseCases {
+			cc.UseCases[j] = withoutLines(uc).(UseCase)
 		}
 	}
 	if len(c.Questions) > 0 {
@@ -229,6 +236,12 @@ func languageEntries(l UbiquitousLanguage) map[string]map[string]string {
 		}
 		for _, sp := range c.Specifications {
 			entries["specification:"+c.Name+"/"+sp.Name] = map[string]string{propDefinition: sp.Definition}
+		}
+		for _, uc := range c.UseCases {
+			entries["use_case:"+c.Name+"/"+uc.Name] = map[string]string{
+				propDefinition: uc.Definition,
+				propAliases:    strings.Join(uc.Aliases, ", "),
+			}
 		}
 		for _, q := range c.Questions {
 			entries["question:"+c.Name+"/"+q.Key] = map[string]string{"text": q.Text}

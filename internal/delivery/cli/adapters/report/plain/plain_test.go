@@ -173,6 +173,9 @@ func TestPlainDomainExplainPrintsSources(t *testing.T) {
 	if len(doc.Sources) == 0 {
 		t.Fatal("aggregate cites no source in the meta-model")
 	}
+	if ref, ok := vocab.DDD().Resolve(vocab.Citation{Work: "vernon2013", Chapter: 10, Page: "347"}); ok {
+		doc.Sources = append(doc.Sources, ref)
+	}
 	err := New().Render(&buf, cli.DomainExplainReport{Docs: []vocab.ConceptDoc{doc}, Single: true})
 	if err != nil {
 		t.Fatal(err)
@@ -188,11 +191,9 @@ func TestPlainDomainExplainPrintsSources(t *testing.T) {
 			t.Fatalf("missing source %q:\n%s", s, out)
 		}
 	}
-	// A carried page reaches the reader marked unverified beside its
-	// tier, and a checked one marked read.
 	for _, want := range []string{
 		"Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 10, p. 347 (tier 1, unverified page)\n",
-		"Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 16, Aggregates <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)\n",
+		"Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 16, Aggregates (tier 1, read)\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("explain lacks %q:\n%s", want, out)

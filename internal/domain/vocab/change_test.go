@@ -460,3 +460,41 @@ func TestRemoveRulesAndMembers(t *testing.T) {
 		t.Error("question survived")
 	}
 }
+
+func TestDefineAndRemoveUseCase(t *testing.T) {
+	lang := mustTicketing(t)
+	next, res, err := lang.Define(vocab.ConceptUseCase, vocab.Locator{Context: "sales", Name: "SubmitOrder"}, vocab.Change{
+		SetDefinition: true, Definition: "Submit a customer order for fulfillment.",
+		SetAliases: true, Aliases: []string{"PlaceOrder"},
+	})
+	if err != nil {
+		t.Fatalf("define use_case: %v", err)
+	}
+	if res.Outcome != vocab.OutcomeCreated || res.Concept != vocab.ConceptUseCase {
+		t.Fatalf("unexpected define result: %+v", res)
+	}
+	ctx, _ := next.Context("sales")
+	uc, ok := ctx.UseCase("SubmitOrder")
+	if !ok || uc.Definition != "Submit a customer order for fulfillment." || len(uc.Aliases) != 1 || uc.Aliases[0] != "PlaceOrder" {
+		t.Fatalf("unexpected stored use_case: %+v ok=%v", uc, ok)
+	}
+	if _, _, err := next.Define(vocab.ConceptValueObject, vocab.Locator{Context: "sales", Name: "SubmitOrder"}, vocab.Change{
+		SetDefinition: true, Definition: "Duplicate name across sections.",
+	}); err == nil || !strings.Contains(err.Error(), "ubiquitous_language/one-meaning-per-name") {
+		t.Fatalf("expected one-meaning-per-name collision, got %v", err)
+	}
+	if next.Revision() == lang.Revision() {
+		t.Fatal("expected revision to change after defining use_case")
+	}
+	diff := lang.SummaryDiff(next)
+	if len(diff.Created) != 1 || diff.Created[0] != "use_case:sales/SubmitOrder" {
+		t.Fatalf("unexpected summary diff: %+v", diff)
+	}
+	after, rem, err := next.Remove(vocab.ConceptUseCase, vocab.Locator{Context: "sales", Name: "SubmitOrder"})
+	if err != nil || rem.Concept != vocab.ConceptUseCase {
+		t.Fatalf("remove use_case: res=%+v err=%v", rem, err)
+	}
+	if after.Revision() != lang.Revision() {
+		t.Fatal("expected revision to match original after removing use_case")
+	}
+}

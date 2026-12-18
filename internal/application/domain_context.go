@@ -143,6 +143,10 @@ func entryOf(ctx vocab.BoundedContext, c vocab.Concept, owner, name string) (Dom
 		s, ok := ctx.Specification(name)
 		view.Specification = s
 		return view, ok, nil
+	case vocab.ConceptUseCase:
+		u, ok := ctx.UseCase(name)
+		view.UseCase = u
+		return view, ok, nil
 	case vocab.ConceptQuestion:
 		q, ok := ctx.Question(name)
 		view.Question = q
@@ -382,6 +386,9 @@ func entryCandidates(lang vocab.UbiquitousLanguage, context, owner string) []mat
 		}
 		for _, s := range ctx.Specifications {
 			add(vocab.ConceptSpecification, ctx.Name, "", s.Name)
+		}
+		for _, u := range ctx.UseCases {
+			add(vocab.ConceptUseCase, ctx.Name, "", u.Name, u.Aliases...)
 		}
 		for _, q := range ctx.Questions {
 			add(vocab.ConceptQuestion, ctx.Name, "", q.Key)

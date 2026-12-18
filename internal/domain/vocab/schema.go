@@ -156,6 +156,7 @@ func writeSchema(buf *bytes.Buffer) error {
 				"events", keyed(b.def("bounded_context", "events"), TermNamePattern, ref("event", "domain_event")),
 				"services", keyed(b.def("bounded_context", "services"), TermNamePattern, ref("service", "domain_service")),
 				"specifications", keyed(b.def("bounded_context", "specifications"), TermNamePattern, ref("specification", "specification")),
+				"use_cases", keyed(b.def("bounded_context", "use_cases"), TermNamePattern, ref("use_case", "use_case")),
 				"questions", keyed(b.def("bounded_context", "questions"), KeyPattern, str(b.def("question", "text"))),
 			)),
 			"aggregate", entry("aggregate", []string{"definition", "identity"}, o(
@@ -207,6 +208,10 @@ func writeSchema(buf *bytes.Buffer) error {
 			)),
 			"specification", entry("specification", []string{"definition"}, o(
 				"definition", str(b.def("specification", "definition")),
+			)),
+			"use_case", entry("use_case", []string{"definition"}, o(
+				"definition", str(b.def("use_case", "definition")),
+				"aliases", names(b.def("use_case", "aliases")),
 			)),
 			"relation", entry(contextRelationKey, []string{"from", "to", "kind"}, o(
 				"from", str(b.def(contextRelationKey, "from")),

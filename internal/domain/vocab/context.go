@@ -27,6 +27,7 @@ type BoundedContext struct {
 	Events         []DomainEvent
 	Services       []DomainService
 	Specifications []Specification
+	UseCases       []UseCase
 	Questions      []Question
 	Line           int
 }
@@ -89,6 +90,9 @@ func (c BoundedContext) Terms() []Term {
 	}
 	for _, s := range c.Specifications {
 		out = append(out, Term{Name: s.Name, Concept: ConceptSpecification, Definition: s.Definition, Line: s.Line})
+	}
+	for _, u := range c.UseCases {
+		out = append(out, Term{Name: u.Name, Concept: ConceptUseCase, Definition: u.Definition, Line: u.Line})
 	}
 	return dedupeTerms(out)
 }
@@ -178,6 +182,15 @@ func (c BoundedContext) Specification(name string) (Specification, bool) {
 		}
 	}
 	return Specification{}, false
+}
+
+func (c BoundedContext) UseCase(name string) (UseCase, bool) {
+	for _, u := range c.UseCases {
+		if u.Name == name {
+			return u, true
+		}
+	}
+	return UseCase{}, false
 }
 
 // Question finds one open question by key.
@@ -280,6 +293,11 @@ func (c BoundedContext) validate() error {
 			return err
 		}
 	}
+	for _, u := range c.UseCases {
+		if err := claim(u.Line, "a use case", u.Name); err != nil {
+			return err
+		}
+	}
 	for _, a := range c.Aggregates {
 		if err := a.validate(c); err != nil {
 			return err
@@ -302,6 +320,11 @@ func (c BoundedContext) validate() error {
 	}
 	for _, s := range c.Specifications {
 		if err := s.validate(); err != nil {
+			return err
+		}
+	}
+	for _, u := range c.UseCases {
+		if err := u.validate(); err != nil {
 			return err
 		}
 	}
@@ -346,6 +369,9 @@ func (c BoundedContext) recordedAs(name string) (Concept, bool) {
 	if _, ok := c.Specification(name); ok {
 		return ConceptSpecification, true
 	}
+	if _, ok := c.UseCase(name); ok {
+		return ConceptUseCase, true
+	}
 	return "", false
 }
 
@@ -365,6 +391,10 @@ func (c BoundedContext) clone() BoundedContext {
 		out.Services = append(out.Services, s.clone())
 	}
 	out.Specifications = cloneSlice(c.Specifications)
+	out.UseCases = nil
+	for _, u := range c.UseCases {
+		out.UseCases = append(out.UseCases, u.clone())
+	}
 	out.Questions = cloneSlice(c.Questions)
 	return out
 }

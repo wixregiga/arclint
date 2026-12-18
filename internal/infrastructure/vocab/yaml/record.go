@@ -295,6 +295,7 @@ func buildContext(c vocab.BoundedContext) *yaml.Node {
 	events(c).appendTo(m)
 	services(c).appendTo(m)
 	specifications(c).appendTo(m)
+	useCases(c).appendTo(m)
 	questions(c).appendTo(m)
 	return m
 }
@@ -310,6 +311,7 @@ func updateContext(n *yaml.Node, c vocab.BoundedContext) {
 	events(c).sync(n, false)
 	services(c).sync(n, false)
 	specifications(c).sync(n, false)
+	useCases(c).sync(n, false)
 	questions(c).sync(n, false)
 }
 
@@ -326,7 +328,7 @@ func buildAggregate(a vocab.Aggregate) *yaml.Node {
 	m := newMapping()
 	appendKV(m, keyDefinition, textScalar(a.Definition))
 	appendKV(m, keyIdentity, stringScalar(a.Identity))
-	appendList(m, keyAliases, a.Aliases)
+	appendAliases(m, a.Aliases)
 	entities(a).appendTo(m)
 	invariants(a.Invariants, aggregateKeys).appendTo(m)
 	assertions(a.Assertions, aggregateKeys).appendTo(m)
@@ -346,7 +348,7 @@ func updateAggregate(n *yaml.Node, a vocab.Aggregate) {
 	}
 	setText(n, keyDefinition, a.Definition, aggregateKeys)
 	setText(n, keyIdentity, a.Identity, aggregateKeys)
-	setList(n, keyAliases, a.Aliases, aggregateKeys)
+	setAliases(n, a.Aliases, aggregateKeys)
 	entities(a).sync(n, false)
 	invariants(a.Invariants, aggregateKeys).sync(n, false)
 	assertions(a.Assertions, aggregateKeys).sync(n, false)
@@ -364,7 +366,7 @@ func entities(a vocab.Aggregate) keyed[vocab.Entity] {
 			if e.Identity != "" {
 				appendKV(m, keyIdentity, stringScalar(e.Identity))
 			}
-			appendList(m, keyAliases, e.Aliases)
+			appendAliases(m, e.Aliases)
 			return m
 		},
 		update: func(n *yaml.Node, e vocab.Entity) {
@@ -374,7 +376,7 @@ func entities(a vocab.Aggregate) keyed[vocab.Entity] {
 			}
 			setText(n, keyDefinition, e.Definition, entityKeys)
 			setText(n, keyIdentity, e.Identity, entityKeys)
-			setList(n, keyAliases, e.Aliases, entityKeys)
+			setAliases(n, e.Aliases, entityKeys)
 		},
 	}
 }
@@ -462,7 +464,7 @@ func valueObjects(c vocab.BoundedContext) keyed[vocab.ValueObject] {
 		build: func(v vocab.ValueObject) *yaml.Node {
 			m := newMapping()
 			appendKV(m, keyDefinition, textScalar(v.Definition))
-			appendList(m, keyAliases, v.Aliases)
+			appendAliases(m, v.Aliases)
 			invariants(v.Invariants, valueObjectKeys).appendTo(m)
 			return m
 		},
@@ -472,7 +474,7 @@ func valueObjects(c vocab.BoundedContext) keyed[vocab.ValueObject] {
 				return
 			}
 			setText(n, keyDefinition, v.Definition, valueObjectKeys)
-			setList(n, keyAliases, v.Aliases, valueObjectKeys)
+			setAliases(n, v.Aliases, valueObjectKeys)
 			invariants(v.Invariants, valueObjectKeys).sync(n, false)
 		},
 	}
@@ -527,6 +529,26 @@ func specifications(c vocab.BoundedContext) keyed[vocab.Specification] {
 		name:   func(s vocab.Specification) string { return s.Name },
 		build:  func(s vocab.Specification) *yaml.Node { return definitionOnly(s.Definition) },
 		update: func(n *yaml.Node, s vocab.Specification) { updateDefinitionOnly(n, s.Definition, specificationKeys) },
+	}
+}
+
+func useCases(c vocab.BoundedContext) keyed[vocab.UseCase] {
+	return keyed[vocab.UseCase]{
+		key: keyUseCases, order: contextKeys, items: c.UseCases,
+		name: func(u vocab.UseCase) string { return u.Name },
+		build: func(u vocab.UseCase) *yaml.Node {
+			m := definitionOnly(u.Definition)
+			appendAliases(m, u.Aliases)
+			return m
+		},
+		update: func(n *yaml.Node, u vocab.UseCase) {
+			if n.Kind != yaml.MappingNode {
+				*n = *useCases(c).build(u)
+				return
+			}
+			setText(n, keyDefinition, u.Definition, useCaseKeys)
+			setAliases(n, u.Aliases, useCaseKeys)
+		},
 	}
 }
 
@@ -645,13 +667,12 @@ func setText(mapping *yaml.Node, key, value string, order []string) {
 	setField(mapping, key, textScalar(value), order)
 }
 
-// setList sets a list property, removing it when empty.
-func setList(mapping *yaml.Node, key string, values []string, order []string) {
+func setAliases(mapping *yaml.Node, values, order []string) {
 	if len(values) == 0 {
-		removeField(mapping, key)
+		removeField(mapping, keyAliases)
 		return
 	}
-	setField(mapping, key, stringSequence(values), order)
+	setField(mapping, keyAliases, stringSequence(values), order)
 }
 
 // statementAlone is an invariant mapping that no longer names tests,
@@ -778,9 +799,9 @@ func scalarValues(seq *yaml.Node) []string {
 	return out
 }
 
-func appendList(mapping *yaml.Node, key string, values []string) {
+func appendAliases(mapping *yaml.Node, values []string) {
 	if len(values) > 0 {
-		appendKV(mapping, key, stringSequence(values))
+		appendKV(mapping, keyAliases, stringSequence(values))
 	}
 }
 

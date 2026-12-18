@@ -265,6 +265,15 @@ func (l UbiquitousLanguage) indexEntries() ([]indexedEntry, map[string][]string)
 				Definition: sp.Definition,
 			})
 		}
+		for _, uc := range c.UseCases {
+			add(DiscoveryMatch{
+				Context:    c.Name,
+				Concept:    string(ConceptUseCase),
+				Name:       uc.Name,
+				Definition: uc.Definition,
+				Aliases:    cloneStrings(uc.Aliases),
+			})
+		}
 	}
 	return out, byName
 }

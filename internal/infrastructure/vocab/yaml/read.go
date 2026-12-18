@@ -24,6 +24,7 @@ const (
 	keyEvents         = "events"
 	keyServices       = "services"
 	keySpecifications = "specifications"
+	keyUseCases       = "use_cases"
 	keyQuestions      = "questions"
 	keyIdentity       = "identity"
 	keyAliases        = "aliases"
@@ -47,7 +48,7 @@ const (
 // a key the meta-model does not record, nor drop one it does.
 var (
 	documentKeys      = []string{keyVersion, keyProject, keyDescription, keyContexts, keyRelations}
-	contextKeys       = []string{keyDefinition, keyAggregates, keyValueObjects, keyEvents, keyServices, keySpecifications, keyQuestions}
+	contextKeys       = []string{keyDefinition, keyAggregates, keyValueObjects, keyEvents, keyServices, keySpecifications, keyUseCases, keyQuestions}
 	aggregateKeys     = []string{keyDefinition, keyIdentity, keyAliases, keyEntities, keyInvariants, keyAssertions, keyRepository, keyFactory}
 	entityKeys        = []string{keyDefinition, keyIdentity, keyAliases}
 	valueObjectKeys   = []string{keyDefinition, keyAliases, keyInvariants}
@@ -56,6 +57,7 @@ var (
 	eventKeys         = []string{keyDefinition, keyRaisedBy}
 	serviceKeys       = []string{keyDefinition, keyAssertions}
 	specificationKeys = []string{keyDefinition}
+	useCaseKeys       = []string{keyDefinition, keyAliases}
 	relationKeys      = []string{keyFrom, keyTo, keyKind, keyDescription}
 )
 
@@ -402,6 +404,13 @@ func (s source) context(e entry) (vocab.BoundedContext, error) {
 	for _, m := range f.keyed(keySpecifications) {
 		g := s.fields(m.value, fmt.Sprintf("%s: specification %q", f.what, m.key), specificationKeys)
 		c.Specifications = append(c.Specifications, vocab.Specification{Name: m.key, Definition: g.text(keyDefinition), Line: m.line})
+		if g.err != nil {
+			return vocab.BoundedContext{}, g.err
+		}
+	}
+	for _, m := range f.keyed(keyUseCases) {
+		g := s.fields(m.value, fmt.Sprintf("%s: use case %q", f.what, m.key), useCaseKeys)
+		c.UseCases = append(c.UseCases, vocab.UseCase{Name: m.key, Definition: g.text(keyDefinition), Aliases: g.list(keyAliases), Line: m.line})
 		if g.err != nil {
 			return vocab.BoundedContext{}, g.err
 		}

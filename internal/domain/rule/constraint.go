@@ -454,12 +454,7 @@ func (p DomainConstraint) BlockInvariant() (vocab.BlockInvariant, error) {
 	return inv, nil
 }
 
-// describeEnforcement spells how a meta-model invariant is enforced,
-// for diagnostics about Rules that name one.
 func describeEnforcement(inv vocab.BlockInvariant) string {
-	if inv.Enforcement.Needs != "" {
-		return "milestone " + inv.Enforcement.Needs
-	}
 	return string(inv.Enforcement.By)
 }
 

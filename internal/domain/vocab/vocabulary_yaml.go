@@ -27,13 +27,18 @@ func VocabularyYAML() string {
 
 	model := DDD()
 	b.WriteString("vocabulary:\n")
+	phaseTitles := map[string]string{
+		strategicPhase:  "Strategic design",
+		tacticalPhase:   "Tactical design",
+		structuralPhase: "Structural vocabulary",
+	}
 	phase := ""
 	for _, block := range model.Blocks {
 		if block.Phase != phase {
 			phase = block.Phase
-			if p, ok := model.Phase(phase); ok {
+			if title, ok := phaseTitles[phase]; ok {
 				b.WriteString("  # ")
-				b.WriteString(p.Title)
+				b.WriteString(title)
 				b.WriteString("\n")
 			}
 		}

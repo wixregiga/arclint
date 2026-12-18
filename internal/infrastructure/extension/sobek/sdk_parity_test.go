@@ -26,6 +26,7 @@ func TestSDKDomainInfoCoversMetaModelRecordings(t *testing.T) {
 		"domain_event":     reflect.TypeOf(DomainEventInfo{}),
 		"domain_service":   reflect.TypeOf(DomainServiceInfo{}),
 		"specification":    reflect.TypeOf(DomainTermInfo{}),
+		"use_case":         reflect.TypeOf(DomainUseCaseInfo{}),
 		"question":         reflect.TypeOf(DomainQuestionInfo{}),
 	}
 	for _, block := range vocab.DDD().Blocks {

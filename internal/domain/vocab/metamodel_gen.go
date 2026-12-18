@@ -6,7 +6,7 @@ func ddd() MetaModel {
 	return MetaModel{
 		Name:           "ddd",
 		Title:          "Domain-Driven Design",
-		Description:    "The vocabulary of Domain-Driven Design as arclint records and enforces it: strategic design names the models in play and the boundaries and relationships between them; tactical design names the building blocks a model is built from and the consistency rules each one carries.",
+		Description:    "Canonical Domain-Driven Design metamodel and ArcLint bindings.",
 		Participants:   []string{"domain_expert", "team", "developer"},
 		Spaces:         []string{"problem_space", "solution_space"},
 		CriterionRoles: []string{"any", "discuss", "test"},
@@ -47,7 +47,7 @@ func ddd() MetaModel {
 			{Key: "specification", Title: "Specification", Group: "Rules and guarantees", Phase: "tactical", Summary: "A criterion for matching candidates, expressed separately from the candidates.", RecordingKind: "specification"},
 			{Key: "supporting_subdomain", Title: "Supporting Subdomain", Group: "Strategic focus", Phase: "strategic", Summary: "A business-specific subdomain that supports the core without being the differentiator.", RecordingKind: "not_recorded"},
 			{Key: "ubiquitous_language", Title: "Ubiquitous Language", Group: "Scope and language", Phase: "strategic", Summary: "The shared language a team uses to express its model.", RecordingKind: "not_recorded"},
-			{Key: "use_case", Title: "Use Case", Group: "Operations and events", Phase: "tactical", Summary: "A way of using a system to achieve a user goal.", RecordingKind: "not_recorded"},
+			{Key: "use_case", Title: "Use Case", Group: "Operations and events", Phase: "tactical", Summary: "A way of using a system to achieve a user goal.", RecordingKind: "use_case"},
 			{Key: "value_object", Title: "Value Object", Group: "Identity and values", Phase: "tactical", Summary: "A description whose attributes determine its value.", RecordingKind: "value_object"},
 		},
 		Predicates: []CanonicalPredicate{
@@ -228,45 +228,24 @@ func ddd() MetaModel {
 		ConceptAliases: []ConceptAlias{
 			{Alias: "relation", Canonical: "context_relation"},
 		},
-		ClaimChooser: []string{"bounded_context", "aggregate", "aggregate_root", "entity", "value_object", "invariant", "assertion", "specification", "domain_event", "domain_service", "application_service", "repository", "factory", "context_relation"},
-		DefineOrder:  []string{"bounded_context", "aggregate", "aggregate_root", "repository", "factory", "entity", "value_object", "domain_service", "domain_event", "specification", "invariant", "assertion", "question"},
+		ClaimChooser: []string{"bounded_context", "aggregate", "aggregate_root", "entity", "value_object", "invariant", "assertion", "specification", "domain_event", "domain_service", "application_service", "repository", "factory", "context_relation", "use_case"},
+		DefineOrder:  []string{"bounded_context", "aggregate", "aggregate_root", "repository", "factory", "entity", "value_object", "domain_service", "domain_event", "specification", "use_case", "invariant", "assertion", "question"},
 		Works: []Work{
-			{
-				Key:          "evans2015",
-				Title:        "Domain-Driven Design Reference: Definitions and Pattern Summaries",
-				Authors:      []string{"Eric Evans"},
-				Year:         2015,
-				URL:          "https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf",
-				License:      "CC BY 4.0",
-				Tier:         TierCanonical,
-				Verification: VerifiedText,
-			},
-			{
-				Key:          "evans2003",
-				Title:        "Domain-Driven Design: Tackling Complexity in the Heart of Software",
-				Authors:      []string{"Eric Evans"},
-				Publisher:    "Addison-Wesley",
-				Year:         2003,
-				ISBN:         "978-0321125217",
-				Tier:         TierCanonical,
-				Verification: VerifiedCarried,
-			},
-			{
-				Key:          "vernon2013",
-				Title:        "Implementing Domain-Driven Design",
-				Authors:      []string{"Vaughn Vernon"},
-				Publisher:    "Addison-Wesley",
-				Year:         2013,
-				ISBN:         "978-0321834577",
-				Tier:         TierCanonical,
-				Verification: VerifiedCarried,
-			},
 			{
 				Key:          "evans-fowler-1997",
 				Title:        "Specifications",
 				Authors:      []string{"Eric Evans", "Martin Fowler"},
 				Year:         1997,
-				URL:          "https://martinfowler.com/apsupp/spec.pdf",
+				License:      "All rights reserved",
+				Tier:         TierCanonical,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "evans2015",
+				Title:        "Domain-Driven Design Reference: Definitions and Pattern Summaries",
+				Authors:      []string{"Eric Evans"},
+				Year:         2015,
+				License:      "CC BY 4.0",
 				Tier:         TierCanonical,
 				Verification: VerifiedText,
 			},
@@ -275,116 +254,80 @@ func ddd() MetaModel {
 				Title:        "DDD_Aggregate",
 				Authors:      []string{"Martin Fowler"},
 				Date:         "2013-04-23",
-				URL:          "https://martinfowler.com/bliki/DDD_Aggregate.html",
+				License:      "All rights reserved",
 				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-bounded-context",
-				Title:        "BoundedContext",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2014-01-15",
-				URL:          "https://martinfowler.com/bliki/BoundedContext.html",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-ubiquitous-language",
-				Title:        "UbiquitousLanguage",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2006-10-31",
-				URL:          "https://martinfowler.com/bliki/UbiquitousLanguage.html",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-evans-classification",
-				Title:        "EvansClassification",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2005-12-14",
-				URL:          "https://martinfowler.com/bliki/EvansClassification.html",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-value-object",
-				Title:        "ValueObject",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2016-11-14",
-				URL:          "https://martinfowler.com/bliki/ValueObject.html",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-domain-event",
-				Title:        "Domain Event",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2005-12-12",
-				URL:          "https://martinfowler.com/eaaDev/DomainEvent.html",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "fowler-architecture",
-				Title:        "Software Architecture Guide",
-				Authors:      []string{"Martin Fowler"},
-				Date:         "2019-08-01",
-				URL:          "https://martinfowler.com/architecture/",
-				Tier:         TierPublished,
-				Verification: VerifiedFetched,
+				Verification: VerifiedText,
 			},
 			{
 				Key:          "fowler-anemic-domain-model",
 				Title:        "AnemicDomainModel",
 				Authors:      []string{"Martin Fowler"},
 				Date:         "2003-11-25",
-				URL:          "https://martinfowler.com/bliki/AnemicDomainModel.html",
+				License:      "All rights reserved",
 				Tier:         TierPublished,
-				Verification: VerifiedFetched,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "fowler-bounded-context",
+				Title:        "BoundedContext",
+				Authors:      []string{"Martin Fowler"},
+				Date:         "2014-01-15",
+				License:      "All rights reserved",
+				Tier:         TierPublished,
+				Verification: VerifiedText,
 			},
 			{
 				Key:          "fowler-cqs",
 				Title:        "CommandQuerySeparation",
 				Authors:      []string{"Martin Fowler"},
 				Date:         "2005-12-05",
-				URL:          "https://martinfowler.com/bliki/CommandQuerySeparation.html",
+				License:      "All rights reserved",
 				Tier:         TierPublished,
-				Verification: VerifiedFetched,
+				Verification: VerifiedText,
 			},
 			{
-				Key:          "stafford-service-layer",
-				Title:        "Service Layer",
-				Authors:      []string{"Randy Stafford"},
-				Year:         2002,
-				URL:          "https://martinfowler.com/eaaCatalog/serviceLayer.html",
+				Key:          "fowler-domain-event",
+				Title:        "Domain Event",
+				Authors:      []string{"Martin Fowler"},
+				Date:         "2005-12-12",
+				License:      "All rights reserved",
 				Tier:         TierPublished,
-				Verification: VerifiedFetched,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "fowler-evans-classification",
+				Title:        "EvansClassification",
+				Authors:      []string{"Martin Fowler"},
+				Date:         "2005-12-14",
+				License:      "All rights reserved",
+				Tier:         TierPublished,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "fowler-ubiquitous-language",
+				Title:        "UbiquitousLanguage",
+				Authors:      []string{"Martin Fowler"},
+				Date:         "2006-10-31",
+				License:      "All rights reserved",
+				Tier:         TierPublished,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "jacobson",
+				Title:        "Use-Case 2.0 • The Definitive Guide",
+				Authors:      []string{"Ivar Jacobson", "Ian Spence", "Kurt Bittner"},
+				Date:         "2023 edition",
+				License:      "All rights reserved",
+				Tier:         TierCanonical,
+				Verification: VerifiedText,
 			},
 			{
 				Key:          "stafford-business-logic",
 				Title:        "Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt)",
 				Authors:      []string{"Randy Stafford"},
 				Year:         2002,
-				URL:          "https://www.informit.com/articles/article.aspx?p=1398617&seqNum=4",
+				License:      "All rights reserved",
 				Tier:         TierPublished,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "vernon-iddd-ch1",
-				Title:        "Getting Started with Domain-Driven Design (Implementing Domain-Driven Design, chapter 1 excerpt)",
-				Authors:      []string{"Vaughn Vernon"},
-				Year:         2013,
-				URL:          "https://www.informit.com/articles/article.aspx?p=1944876&seqNum=3",
-				Tier:         TierCanonical,
-				Verification: VerifiedFetched,
-			},
-			{
-				Key:          "vernon-iddd-sample-pages",
-				Title:        "Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612)",
-				Authors:      []string{"Vaughn Vernon"},
-				Year:         2013,
-				URL:          "https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf",
-				Tier:         TierCanonical,
 				Verification: VerifiedText,
 			},
 			{
@@ -392,112 +335,45 @@ func ddd() MetaModel {
 				Title:        "Effective Aggregate Design Part I: Modeling a Single Aggregate",
 				Authors:      []string{"Vaughn Vernon"},
 				Year:         2011,
-				URL:          "https://www.dddcommunity.org/wp-content/uploads/files/pdf_articles/Vernon_2011_1.pdf",
+				License:      "All rights reserved",
 				Tier:         TierCanonical,
 				Verification: VerifiedText,
 			},
 			{
-				Key:          "vernon-effective-aggregate-design-2",
-				Title:        "Effective Aggregate Design Part II: Making Aggregates Work Together",
+				Key:          "vernon-iddd-ch1",
+				Title:        "Getting Started with Domain-Driven Design (Implementing Domain-Driven Design, chapter 1 excerpt)",
+				Authors:      []string{"Vaughn Vernon"},
+				Year:         2013,
+				License:      "All rights reserved",
+				Tier:         TierCanonical,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "vernon-iddd-sample-pages",
+				Title:        "Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612)",
+				Authors:      []string{"Vaughn Vernon"},
+				Year:         2013,
+				License:      "All rights reserved",
+				Tier:         TierCanonical,
+				Verification: VerifiedText,
+			},
+			{
+				Key:          "vernon-part2",
+				Title:        "Effective Aggregate Design Part II",
 				Authors:      []string{"Vaughn Vernon"},
 				Year:         2011,
-				URL:          "https://www.dddcommunity.org/wp-content/uploads/files/pdf_articles/Vernon_2011_2.pdf",
+				License:      "All rights reserved",
 				Tier:         TierCanonical,
 				Verification: VerifiedText,
 			},
 			{
-				Key:          "vernon-iddd-samples",
-				Title:        "IDDD_Samples, identity and access context (commit 9b27b11)",
+				Key:          "vernon2013",
+				Title:        "Implementing Domain-Driven Design",
 				Authors:      []string{"Vaughn Vernon"},
-				Date:         "2022-03-26",
-				URL:          "https://github.com/VaughnVernon/IDDD_Samples",
+				Year:         2013,
+				License:      "All rights reserved",
 				Tier:         TierCanonical,
-				Verification: VerifiedFetched,
-			},
-		},
-		Facts: []FactDefinition{
-			{
-				Name:       "file_tree",
-				Definition: "The walked repository file list.",
-				Languages:  Languages{All: true},
-			},
-			{
-				Name:       "imports",
-				Definition: "The classified per-file import view, each import resolved to stdlib, a declared Zone, a manifest dependency, or unknown.",
-				Languages:  Languages{All: true},
-			},
-			{
-				Name:       "declarations",
-				Definition: "The per-file declaration view: kind, name, owner, exported, lines, and the syntactic signature of functions and methods. Go emits struct, interface, type, func, method, field, const, and var; TypeScript emits class, interface, type, enum, func, method, field, const, and var; Python emits class, method, and func only; Rust emits struct, enum, interface, type, func, method, field, const, and var.",
-				Languages:  Languages{All: true},
-			},
-			{
-				Name:       "calls",
-				Definition: "The per-file call view: callee identifier, line, and enclosing function, parser-exact and unresolved.",
-				Languages:  Languages{All: true},
-			},
-			{
-				Name:       "resolved_calls",
-				Definition: "The call view with every call resolved by the language's own resolution: the declaration it reaches and, for a method call, the declared type of the value it is called on, or undetermined with the reason.",
-				Languages:  Languages{All: true},
-			},
-			{
-				Name:       "field_types",
-				Definition: "The declaration view with every field resolved by the language's own resolution to the declarations whose values it holds, and every function and method to the declaration its first result names, or undetermined with the reason.",
-				Languages:  Languages{All: true},
-			},
-		},
-		Milestones: []Milestone{
-			{
-				Key:     "field-declarations",
-				Needs:   "Field declarations from the Python adapter, which emits class, method, and func today.",
-				Unlocks: []string{"value_object/no-identity", "domain_event/occurrence-time"},
-			},
-			{
-				Key:     "field-mutability",
-				Needs:   "Whether a field can be assigned after construction, in each language's own idiom.",
-				Unlocks: []string{"value_object/immutable-fields", "domain_event/immutable"},
-			},
-			{
-				Key:     "resolved-calls",
-				Needs:   "The declaration a call resolves to, so that a call from an aggregate into a repository, or an equality check that compares identities, is a fact rather than a name match.",
-				Unlocks: []string{"entity/equality-by-identity"},
-			},
-			{
-				Key:     "transaction-facts",
-				Needs:   "The unit of work a repository save belongs to, which no syntactic fact carries.",
-				Unlocks: []string{"aggregate/one-per-transaction"},
-			},
-		},
-		Phases: []Phase{
-			{
-				Name:  "strategic",
-				Title: "Strategic design",
-				Definition: Meaning{
-					Text: "The part of Domain-Driven Design that decides which models are in play, where each applies, and how they relate: bounded contexts, the ubiquitous language inside each, the context map between them, and the distillation that separates the core domain from the rest.",
-					Sources: []Citation{
-						{Work: "evans2015", Page: "28", Section: "Context Mapping for Strategic Design"},
-						{Work: "evans2015", Page: "40", Section: "Core Domain"},
-					},
-				},
-			},
-			{
-				Name:  "tactical",
-				Title: "Tactical design",
-				Definition: Meaning{
-					Text: "The building blocks a single model is built from and the consistency rules each carries: entities, value objects, aggregates and their invariants, domain events, services, repositories, factories, modules, and the supple-design practices of assertions and specifications.",
-					Sources: []Citation{
-						{Work: "evans2015", Page: "9", Section: "Building Blocks of a Model-Driven Design"},
-						{Work: "evans2015", Page: "19", Section: "Supple Design"},
-					},
-				},
-			},
-			{
-				Name:  "structural",
-				Title: "Structural vocabulary",
-				Definition: Meaning{
-					Text: "arclint's own terms for the physical layout of a codebase: what it observes and where its rules apply. They are defined here and not cited, because arclint is their source; they are not part of Domain-Driven Design and never appear in a project's domain file.",
-				},
+				Verification: VerifiedCarried,
 			},
 		},
 		Blocks: []BuildingBlock{
@@ -506,7 +382,7 @@ func ddd() MetaModel {
 				Title: "Domain",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A sphere of knowledge, influence, or activity. The subject area to which the user applies a program is the domain of the software.",
+					Text: "The subject people know and work in.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "vi", Section: "Definitions"},
 					},
@@ -527,10 +403,9 @@ func ddd() MetaModel {
 				Title: "Model",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A system of abstractions that describes selected aspects of a domain and can be used to solve problems related to that domain. A model has meaning only inside a bounded context.",
+					Text: "A useful abstraction of selected aspects of a domain.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "vi", Section: "Definitions"},
-						{Work: "evans2015", Page: "2", Section: "Bounded Context"},
 					},
 				},
 				Records: Recording{
@@ -543,12 +418,11 @@ func ddd() MetaModel {
 				Title: "Ubiquitous Language",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A language structured around the domain model and used by all team members within a bounded context to connect all the activities of the team with the software. The model is the backbone of the language; the code uses the same terms as the conversation, and a change in the language is a change to the model.",
+					Text: "The shared language a team uses to express its model.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "vi", Section: "Definitions"},
 						{Work: "evans2015", Page: "4", Section: "Ubiquitous Language"},
-						{Work: "fowler-ubiquitous-language"},
-						{Work: "evans2003", Chapter: 2, Page: "24"},
+						{Work: "evans2015", Page: "vi", Section: "Definitions"},
+						{Work: "fowler-ubiquitous-language", Section: "Ubiquitous Language"},
 					},
 				},
 				Records: Recording{
@@ -596,29 +470,13 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Name classes and operations to describe their effect and purpose, without reference to the means by which they do what they promise, and make those names conform to the ubiquitous language.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "20", Section: "Intention-Revealing Interfaces"},
-						},
-					},
-					{
-						Text: "Identifiers in the model carry no technical jargon; a term the domain expert would not say is a translation, and translation blunts communication.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "3", Section: "Ubiquitous Language"},
-							{Work: "vernon2013", Chapter: 2, Page: "53"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "context",
 				Title: "Context",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "The setting in which a word or statement appears that determines its meaning. Statements about a model can only be understood in a context.",
+					Text: "The setting that gives a statement its meaning.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "vi", Section: "Definitions"},
 					},
@@ -633,17 +491,15 @@ func ddd() MetaModel {
 				Title: "Bounded Context",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A description of a boundary, typically a subsystem or the work of a particular team, within which a particular model is defined and applicable. The boundary is set explicitly in terms of team organization, usage within specific parts of the application, and physical manifestations such as code bases and database schemas.",
+					Text: "The boundary within which one model applies.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "vi", Section: "Definitions"},
 						{Work: "evans2015", Page: "2", Section: "Bounded Context"},
-						{Work: "fowler-bounded-context"},
-						{Work: "vernon2013", Chapter: 2, Page: "62"},
+						{Work: "evans2015", Page: "vi", Section: "Definitions"},
 					},
 				},
 				Records: Recording{
 					Section: SectionContexts,
-					Note:    "A map keyed by context name; the key is the name. The context's code is located from its recorded terms: the declarations that spell them, found in the repository, and the code is the packages or files holding its aggregate roots plus the file of every other term. When rules.arclint.yaml declares a Zone spelled with the context's name, the terms are looked for in that Zone alone and every file of the Zone is the context's code.",
+					Note:    "A map keyed by context name; the key is the name. The context's code is located from its recorded terms, or from a Zone spelled with the context's name when declared in rules.arclint.yaml.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The context's name, lowercase, part of the ubiquitous language; the map key."},
 						{Name: "definition", Required: true, Definition: "What the context is responsible for and which model it holds."},
@@ -652,6 +508,7 @@ func ddd() MetaModel {
 						{Name: "events", Required: false, Definition: "The context's domain events."},
 						{Name: "services", Required: false, Definition: "The context's domain services."},
 						{Name: "specifications", Required: false, Definition: "The context's specifications."},
+						{Name: "use_cases", Required: false, Definition: "The context's use cases."},
 						{Name: "questions", Required: false, Definition: "Open questions about the model, keyed, recorded in place of a guess; a question is never a rule and nothing is enforced from it."},
 					},
 				},
@@ -674,7 +531,6 @@ func ddd() MetaModel {
 						Sources: []Citation{
 							{Work: "evans2015", Page: "2", Section: "Bounded Context"},
 							{Work: "evans2015", Page: "31", Section: "Shared Kernel"},
-							{Work: "evans2003", Chapter: 14, Page: "335"},
 						},
 						Enforcement: Enforcement{
 							By:        EvaluatorDomain,
@@ -689,7 +545,6 @@ func ddd() MetaModel {
 						Sources: []Citation{
 							{Work: "evans2015", Page: "2", Section: "Bounded Context"},
 							{Work: "evans2015", Page: "28", Section: "upstream-downstream"},
-							{Work: "evans2003", Chapter: 14, Page: "335"},
 						},
 						Enforcement: Enforcement{
 							By:        EvaluatorDomain,
@@ -699,32 +554,15 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Keep model concepts and terms strictly consistent within the bounds, and standardize a single development process within the context, which need not be used elsewhere.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "2", Section: "Bounded Context"},
-						},
-					},
-					{
-						Text: "Two contexts do not share a database schema or a memory space; sharing either dissolves the boundary.",
-						Sources: []Citation{
-							{Work: "vernon2013", Chapter: 2, Page: "68"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "context_map",
 				Title: "Context Map",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "The named bounded contexts in play on a project and the points of contact between their models: the translation for any communication, what is shared, what is isolated, and which way influence runs. It maps the existing terrain; transformations come later.",
+					Text: "A view of the models in play and how they meet.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "29", Section: "Context Map"},
-						{Work: "fowler-bounded-context"},
-						{Work: "vernon2013", Chapter: 3, Page: "87"},
 					},
 				},
 				Records: Recording{
@@ -758,25 +596,15 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Identify each model in play on the project, including the implicit models of non-object-oriented subsystems, and give each bounded context a name that is part of the ubiquitous language.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "29", Section: "Context Map"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "context_relation",
 				Title: "Context Relation",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "One point of contact on the context map, a relationship between an upstream context, whose actions affect the downstream context's success, and a downstream context, whose actions do not significantly affect the upstream. Its kind is one of the published relationship patterns.",
+					Text: "One connection or explicit separation on a context map.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "28", Section: "upstream-downstream"},
-						{Work: "evans2015", Page: "29", Section: "Context Map"},
+						{Work: "fowler-bounded-context", Section: "Bounded Context"},
 					},
 				},
 				Records: Recording{
@@ -790,56 +618,56 @@ func ddd() MetaModel {
 					Kinds: []KindDefinition{
 						{
 							Name:       "partnership",
-							Definition: "The two contexts succeed or fail together; the teams coordinate planning and the evolution of their interfaces. Influence runs both ways.",
+							Definition: "Teams whose deliveries succeed or fail together.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "30", Section: "Partnership"},
 							},
 						},
 						{
 							Name:       "shared_kernel",
-							Definition: "An explicitly bounded subset of the model, and the code and database design associated with it, that the two teams agree to share and change only in consultation. Influence runs both ways.",
+							Definition: "A deliberately shared part of two teams' models and associated code.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "31", Section: "Shared Kernel"},
 							},
 						},
 						{
 							Name:       "customer_supplier",
-							Definition: "The downstream team is the upstream team's customer; downstream priorities factor into upstream planning and jointly developed acceptance tests validate the interface.",
+							Definition: "A downstream customer whose priorities affect upstream planning.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "32", Section: "Customer/Supplier Development"},
 							},
 						},
 						{
 							Name:       "conformist",
-							Definition: "The downstream team eliminates translation by adhering to the upstream model as it is, sharing the upstream's ubiquitous language.",
+							Definition: "A downstream team that adopts the upstream model.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "33", Section: "Conformist"},
 							},
 						},
 						{
 							Name:       "anticorruption_layer",
-							Definition: "The downstream context isolates itself with a layer that presents the upstream's functionality in terms of the downstream's own model, translating in one or both directions.",
+							Definition: "A translation layer that protects a context's own domain model (inbound, outbound, or bidirectional).",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "34", Section: "Anticorruption Layer"},
 							},
 						},
 						{
 							Name:       "open_host_service",
-							Definition: "The upstream context defines an open protocol giving access to its subsystem as a set of services, augmented by one-off translators only for idiosyncratic clients.",
+							Definition: "A provider offers an open service protocol to integrating clients.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "35", Section: "Open-host Service"},
 							},
 						},
 						{
 							Name:       "published_language",
-							Definition: "The two contexts translate through a well-documented shared language that can express the necessary domain information, often combined with an open-host service.",
+							Definition: "A documented shared language for exchanging domain information.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "36", Section: "Published Language"},
 							},
 						},
 						{
 							Name:       "separate_ways",
-							Definition: "The two contexts have no connection at all, so each may find simple, specialized solutions within its own scope.",
+							Definition: "Contexts intentionally left unconnected.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "37", Section: "Separate Ways"},
 							},
@@ -880,7 +708,7 @@ func ddd() MetaModel {
 				Title: "Core Domain",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "The critical core of the model, the real business asset, boiled down and kept small so it can be distinguished from the mass of supporting model and code, and where the deepest model and the best developers are invested.",
+					Text: "What makes this model especially valuable to the business.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "40", Section: "Core Domain"},
 					},
@@ -889,22 +717,13 @@ func ddd() MetaModel {
 					Section: SectionNone,
 					Note:    "A designation of a context, not a recorded entry; the ruleset's Zones and Rules carry the investment it asks for.",
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Justify investment in any other part of the system by how it supports the distilled core.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "40", Section: "Core Domain"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "generic_subdomain",
 				Title: "Generic Subdomain",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A cohesive subdomain that is not the motivation for the project, factored out into a separate module as a generic model, kept free of the project's specialties, and developed with lower priority than the core domain.",
+					Text: "A supporting subdomain that can be modeled independently of project specialties.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "41", Section: "Generic Subdomains"},
 					},
@@ -913,22 +732,13 @@ func ddd() MetaModel {
 					Section: SectionNone,
 					Note:    "A designation of a context or Zone, not a recorded entry.",
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Consider off-the-shelf solutions or published models for a generic subdomain, and avoid assigning core developers to it.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "41", Section: "Generic Subdomains"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "big_ball_of_mud",
 				Title: "Big Ball of Mud",
 				Phase: "strategic",
 				Definition: Meaning{
-					Text: "A part of a system where models are mixed and boundaries are inconsistent, designated as such by drawing a boundary around the whole mess so that no sophisticated modeling is attempted inside it and it is kept from sprawling into other contexts.",
+					Text: "A system area where distinct models and their boundaries are tangled.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "38", Section: "Big Ball of Mud"},
 					},
@@ -943,16 +753,14 @@ func ddd() MetaModel {
 				Title: "Isolating the Domain",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "The expression of the domain model and the business logic kept free of any dependency on infrastructure, user interface, or application logic that is not business logic, so that the domain objects, relieved of displaying, storing, and managing themselves, can be focused on expressing the model. The key goal is isolation; a layered architecture is one way to reach it, and hexagonal and related patterns serve as well or better to the degree that they keep the model's expression free of references to other system concerns. Domain-Driven Design demands the isolation, not any one architecture around it.",
+					Text: "Keeping the model free of dependencies on other system concerns.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
-						{Work: "evans2003", Chapter: 4, Section: "Isolating the Domain"},
-						{Work: "fowler-architecture"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
-					Note:    "The architecture, whichever one, is the Zones of rules.arclint.yaml and the Rules between them; the domain file does not repeat it, and the isolation can only be judged where the ruleset declares Zones. The only demand the meta-model makes of the architecture is the isolation below.",
+					Note:    "The architecture, whichever one, is the Zones of rules.arclint.yaml and the Rules between them; the domain file does not repeat it.",
 				},
 				Invariants: []BlockInvariant{
 					{
@@ -969,31 +777,20 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Concentrate all the code related to the domain model in one place and isolate it from the user interface, application, and infrastructure code.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "entity",
 				Title: "Entity",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An object defined primarily by its identity rather than its attributes: a thread of identity that runs through time and often across distinct representations, whose attributes may change while it stays the same thing. The model defines what it means to be the same thing.",
+					Text: "An object whose identity persists through change.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "11", Section: "Entities"},
-						{Work: "fowler-evans-classification"},
-						{Work: "vernon2013", Chapter: 5, Page: "171"},
+						{Work: "fowler-evans-classification", Section: "Entity"},
 					},
 				},
 				Records: Recording{
 					Section: SectionEntities,
-					Note:    "Every entity is either the root of an aggregate, recorded as the aggregate itself, or a member of one, recorded under that aggregate's entities; there is no entity outside an aggregate. A member's identity is local, distinct only inside its aggregate.",
+					Note:    "Every entity is either the root of an aggregate, recorded as the aggregate itself, or a member of one, recorded under that aggregate's entities; there is no entity outside an aggregate.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The entity's name in the ubiquitous language, the name of its type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "What the entity is and what identity means for it."},
@@ -1016,42 +813,6 @@ func ddd() MetaModel {
 							Severity:  severityError,
 						},
 					},
-					{
-						ID:        "entity/equality-by-identity",
-						Statement: "Two entities are the same when their identities are the same, whatever their attributes.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "11", Section: "Entities"},
-							{Work: "vernon2013", Chapter: 5, Page: "174"},
-						},
-						Enforcement: Enforcement{
-							Facts:    []string{"declarations", "calls"},
-							Needs:    "resolved-calls",
-							Severity: severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "When an object is distinguished by its identity rather than its attributes, make this primary to its definition in the model; keep the class definition simple and focused on life cycle continuity and identity.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "11", Section: "Entities"},
-						},
-					},
-					{
-						Text: "Move descriptive attributes and their logic into value objects, so the entity is left with identity and life cycle.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "11", Section: "Entities"},
-							{Work: "vernon2013", Chapter: 10, Page: "382"},
-						},
-					},
-					{
-						Text: "An entity inside an aggregate has a local identity that needs to be distinguishable only within the aggregate; only the root carries a global one.",
-						Sources: []Citation{
-							{Work: "evans2003", Chapter: 6, Page: "127"},
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-						},
-					},
 				},
 			},
 			{
@@ -1059,17 +820,15 @@ func ddd() MetaModel {
 				Title: "Value Object",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An object that describes or computes some characteristic of a thing and has no conceptual identity: it matters only as the combination of its attributes, two with the same attribute values are equal, and it is treated as immutable, with every operation a side-effect-free function.",
+					Text: "A description whose attributes determine its value.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "12", Section: "Value Objects"},
-						{Work: "fowler-value-object"},
-						{Work: "fowler-evans-classification"},
-						{Work: "vernon2013", Chapter: 6, Page: "219"},
+						{Work: "fowler-evans-classification", Section: "Value Object"},
 					},
 				},
 				Records: Recording{
 					Section: SectionValueObjects,
-					Note:    "A map keyed by name. An identity named by an aggregate or a member entity is a value object of the context whether or not it is recorded here; record it only when there is more to say than that it identifies its entity.",
+					Note:    "A map keyed by name. An identity named by an aggregate or a member entity is a value object of the context whether or not it is recorded here.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The value object's name, the name of its type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "What the value describes and what makes two of them equal."},
@@ -1098,7 +857,7 @@ func ddd() MetaModel {
 						Statement: "A value object declares no method whose name begins with set; nothing changes a value after construction.",
 						Sources: []Citation{
 							{Work: "evans2015", Page: "12", Section: "Value Objects"},
-							{Work: "fowler-value-object"},
+							{Work: "fowler-evans-classification"},
 							{Work: "vernon2013", Chapter: 6, Page: "221"},
 						},
 						Enforcement: Enforcement{
@@ -1108,44 +867,6 @@ func ddd() MetaModel {
 							Severity:  severityError,
 						},
 					},
-					{
-						ID:        "value_object/no-identity",
-						Statement: "A value object declares no identity field; identity is what makes an entity, and a value object has none.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "12", Section: "Value Objects"},
-							{Work: "vernon2013", Chapter: 6, Page: "221"},
-						},
-						Enforcement: Enforcement{
-							Facts:     []string{"declarations"},
-							Languages: Languages{Names: []string{"go", "typescript"}},
-							Needs:     "field-declarations",
-							Severity:  severityError,
-						},
-					},
-					{
-						ID:        "value_object/immutable-fields",
-						Statement: "Every field of a value object is immutable after construction.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "12", Section: "Value Objects"},
-							{Work: "fowler-value-object"},
-							{Work: "vernon2013", Chapter: 6, Page: "221"},
-						},
-						Enforcement: Enforcement{
-							Facts:    []string{"declarations"},
-							Needs:    "field-mutability",
-							Severity: severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Make all operations of a value object side-effect-free functions that do not depend on any mutable state, and move complex logic into value objects when a concept fitting the responsibility presents itself.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-							{Work: "vernon2013", Chapter: 6, Page: "228"},
-						},
-					},
 				},
 			},
 			{
@@ -1153,22 +874,20 @@ func ddd() MetaModel {
 				Title: "Invariant",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A consistency rule that must hold whenever the objects it constrains can be observed: an aggregate's invariants hold at the end of every operation on the aggregate, and a value object's invariants hold for every value that exists. The aggregate root, or the value object's constructor, is responsible for enforcing it, so that a state violating it is never reachable. In the code an invariant is stated as an assertion.",
+					Text: "A consistency rule that must hold in every valid observable state.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "16", Section: "Aggregates"},
-						{Work: "evans2015", Page: "22", Section: "Assertions"},
-						{Work: "vernon2013", Chapter: 10, Page: "353"},
-						{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Rule: Model True Invariants in Consistency Boundaries"},
+						{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Model True Invariants in Consistency Boundaries"},
 					},
 				},
 				Records: Recording{
 					Section: SectionInvariants,
 					Note:    "A map from key to statement, or to the statement and verified_by when tests verify it, recorded under the aggregate or value object that owns it; the owner is the nesting, never a reference.",
 					Properties: []Property{
-						{Name: "key", Required: true, Definition: "The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python and Rust."},
+						{Name: "key", Required: true, Definition: "The rule's name in kebab-case, unique within its owner and stable across edits. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case."},
 						{Name: "statement", Required: true, Definition: "The rule in the ubiquitous language, as a domain expert would state it."},
 						{
-							Name: "verified_by", Required: false, Definition: "The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name, as in internal/order/order_test.go:TestLinesFrozen. The check reads that each test exists, not what it proves.",
+							Name: "verified_by", Required: false, Definition: "The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name.",
 							Sources: []Citation{
 								{Work: "evans2015", Page: "22", Section: "Assertions"},
 							},
@@ -1258,50 +977,24 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Model true invariants in consistency boundaries; a rule that can tolerate a delay is not an invariant of the aggregate and belongs to eventual consistency outside it.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "vernon2013", Chapter: 10, Page: "353"},
-							{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Rule: Model True Invariants in Consistency Boundaries"},
-						},
-					},
-					{
-						Text: "Report a refused operation under the name of the rule that refused it, so that the interface tells which rule failed without a trace through the implementation.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "20", Section: "Intention-Revealing Interfaces"},
-						},
-					},
-					{
-						Text: "Keep the rule's logic on the aggregate or value object that owns it; a model whose objects are bags of getters and setters, with the rules pushed out to services, is anemic and has none of the benefits of a domain model.",
-						Sources: []Citation{
-							{Work: "fowler-anemic-domain-model"},
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "assertion",
 				Title: "Assertion",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A stated post-condition of an operation or invariant of a class or aggregate, made explicit so that the effect of an operation can be known without tracing its implementation. Assertions define the contracts of services and entity modifiers and the invariants on aggregates; where they cannot be coded directly, they are written as automated unit tests.",
+					Text: "An explicit statement of an operation's guarantee or an invariant.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "22", Section: "Assertions"},
-						{Work: "evans2003", Chapter: 10, Page: "255"},
-						{Work: "vernon2013", Chapter: 5, Page: "208"},
 					},
 				},
 				Records: Recording{
 					Section: SectionAssertions,
 					Note:    "A map keyed by the assertion's name, recorded under the aggregate whose command it constrains or under the domain service whose operation it constrains; the assertions of a service are its contract.",
 					Properties: []Property{
-						{Name: "key", Required: true, Definition: "The assertion's name in kebab-case, unique within its owner; it names the check of this guarantee: the owner's method assert followed by the key, spelled in the language's method case (AssertHasLines, assertHasLines, assert_has_lines)."},
+						{Name: "key", Required: true, Definition: "The assertion's name in kebab-case, unique within its owner; it names the check of this guarantee: the owner's method assert followed by the key, spelled in the language's method case."},
 						{Name: "on", Required: true, Definition: "The operation the guarantee belongs to: a command of the root, or an operation of the service."},
-						{Name: "statement", Required: true, Definition: "The guarantee as the domain expert states it, in the ubiquitous language (Only an active tenant offers an invitation); it is recorded in the expert's words and never rewritten into a post-condition, because on already names the operation."},
+						{Name: "statement", Required: true, Definition: "The guarantee as the domain expert states it, in the ubiquitous language."},
 						{
 							Name: "verified_by", Required: false, Definition: "The automated tests that verify the guarantee, each spelled as its file's path from the repository root, a colon, and the test's name.",
 							Sources: []Citation{
@@ -1379,32 +1072,15 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "State post-conditions of operations and invariants of classes and aggregates explicitly; where they cannot be coded directly, write automated unit tests for them.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "22", Section: "Assertions"},
-						},
-					},
-					{
-						Text: "Seek models with coherent sets of concepts that lead a developer to infer the intended assertions.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "22", Section: "Assertions"},
-							{Work: "evans2003", Chapter: 10, Page: "256"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "specification",
 				Title: "Specification",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A predicate-like value object that tells whether a candidate object matches some criteria, separating the statement of what kind of objects can be selected from the object that does the selecting. It answers through one operation, isSatisfiedBy, and can be combined with other specifications.",
+					Text: "A criterion for matching candidates, expressed separately from the candidates.",
 					Sources: []Citation{
-						{Work: "evans-fowler-1997", Page: "2"},
-						{Work: "evans2015", Page: "25", Section: "Declarative Design"},
+						{Work: "evans-fowler-1997", Page: "1", Section: "Introduction"},
 					},
 				},
 				Records: Recording{
@@ -1435,29 +1111,14 @@ func ddd() MetaModel {
 				Title: "Business Rule",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A rule of the business as a domain expert states it, before the model has placed it. Once placed it is an invariant, when it must hold at all times for an aggregate or a value; an assertion, when it is a guarantee of one command of a root or one operation of a domain service; a specification, when experts pass the predicate around as a thing they name; or not a domain rule, when it is a programming guard or an application policy such as notifying or exporting. It is an intake word and is never recorded as its own section.",
+					Text: "A rule about the business problem itself.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "22", Section: "Assertions"},
-						{Work: "evans2015", Page: "25", Section: "Declarative Design"},
-						{Work: "fowler-anemic-domain-model"},
-						{Work: "stafford-business-logic"},
-						{Work: "vernon2013", Chapter: 10, Page: "353"},
-						{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Rule: Model True Invariants in Consistency Boundaries"},
+						{Work: "stafford-business-logic", Section: "Kinds of Business Logic"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
 					Note:    "Recorded as an invariant, an assertion, or a specification with one owner, or left unrecorded as an application policy or a guard.",
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "A rule that holds only when one operation runs is recorded as an assertion on that operation, in the expert's words; a rule that spans aggregates and must hold at every instant has no owner and is a question for the domain expert.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "22", Section: "Assertions"},
-							{Work: "vernon-effective-aggregate-design-2", Page: "8", Section: "Rule: Use Eventual Consistency Outside the Boundary"},
-						},
-					},
 				},
 			},
 			{
@@ -1465,18 +1126,18 @@ func ddd() MetaModel {
 				Title: "Aggregate",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A cluster of entities and value objects with a boundary around it, treated as a single unit for the purpose of data changes. The one boundary is three things at once. It is a consistency boundary: properties and invariants are defined for the aggregate as a whole, the root enforces them, and inside the boundary consistency rules apply synchronously while across it updates are handled asynchronously. It is a transactional boundary: the aggregate is loaded, saved, and removed whole, one transaction changes one aggregate, and transactions do not cross the boundary. It is a reference boundary: one entity is the root, external objects hold references to the root only, a member's identity is local to the aggregate, and what one aggregate keeps of another is that aggregate's identity.",
+					Text: "A unit of change with a boundary for consistency and references.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "16", Section: "Aggregates"},
-						{Work: "fowler-aggregate"},
-						{Work: "evans2003", Chapter: 6, Page: "127"},
-						{Work: "vernon2013", Chapter: 10, Page: "347"},
-						{Work: "vernon-iddd-sample-pages", Page: "347", Section: "Aggregates"},
+						{Work: "vernon-effective-aggregate-design-1", Page: "3", Section: "Model True Invariants in Consistency Boundaries"},
+						{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Model True Invariants in Consistency Boundaries"},
+						{Work: "vernon-part2", Page: "PDF 3", Section: "Use Eventual Consistency Outside the Boundary"},
+						{Work: "fowler-aggregate", Section: "DDD Aggregate"},
 					},
 				},
 				Records: Recording{
 					Section: SectionAggregates,
-					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared: the package in Go, its directory in Rust, the file in TypeScript and Python.",
+					Note:    "A map keyed by the aggregate's name, which is the root's name; the entry is the root. The aggregate's code is where its root is declared.",
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The aggregate's name, which is the name of its root entity and of the root's type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "What the aggregate is and what changes together inside it."},
@@ -1598,7 +1259,7 @@ func ddd() MetaModel {
 							{Work: "fowler-aggregate"},
 							{Work: "vernon2013", Chapter: 10, Page: "359"},
 							{Work: "vernon-iddd-sample-pages", Page: "361", Section: "Making Aggregates Work Together through Identity References"},
-							{Work: "vernon-effective-aggregate-design-2", Page: "8", Section: "Rule: Reference Other Aggregates By Identity"},
+							{Work: "vernon-part2", Page: "8", Section: "Rule: Reference Other Aggregates By Identity"},
 						},
 						Enforcement: Enforcement{
 							By:        EvaluatorDomain,
@@ -1621,101 +1282,6 @@ func ddd() MetaModel {
 							Severity:  severityError,
 						},
 					},
-					{
-						ID:        "aggregate/one-per-transaction",
-						Statement: "One transaction modifies one aggregate instance; transactions do not cross aggregate boundaries.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "fowler-aggregate"},
-							{Work: "vernon2013", Chapter: 10, Page: "360"},
-							{Work: "vernon-iddd-sample-pages", Page: "360", Section: "Rule: Reference Other Aggregates by Identity"},
-						},
-						Enforcement: Enforcement{
-							Needs:    "transaction-facts",
-							Severity: severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Cluster into an aggregate what a true invariant requires to change atomically, and only that; a rule that only needs to hold eventually does not join two things into one aggregate.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "vernon2013", Chapter: 10, Page: "353"},
-							{Work: "vernon-iddd-sample-pages", Page: "353", Section: "Rule: Model True Invariants in Consistency Boundaries"},
-						},
-					},
-					{
-						Text:        "Design small aggregates; do not cluster on the shape of the database or a parent-child relation, and reconsider the model when the boundaries are not guiding transactional and distributional decisions well.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "vernon2013", Chapter: 10, Page: "355"},
-							{Work: "vernon-iddd-sample-pages", Page: "355", Section: "Rule: Design Small Aggregates"},
-						},
-					},
-					{
-						Text:        "Refer to another aggregate by its identity, never by holding its root.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "vernon2013", Chapter: 10, Page: "359"},
-							{Work: "vernon-iddd-sample-pages", Page: "361", Section: "Making Aggregates Work Together through Identity References"},
-							{Work: "vernon-effective-aggregate-design-2", Page: "8", Section: "Rule: Reference Other Aggregates By Identity"},
-							{Work: "fowler-aggregate"},
-						},
-					},
-					{
-						Text:        "Use eventual consistency outside the boundary; across aggregates, handle updates asynchronously, and ask whose job it is to bring the other aggregate up to date.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "vernon2013", Chapter: 10, Page: "364"},
-							{Work: "vernon-iddd-sample-pages", Page: "364", Section: "Rule: Use Eventual Consistency Outside the Boundary"},
-							{Work: "vernon-iddd-sample-pages", Page: "367", Section: "Ask Whose Job It Is"},
-						},
-					},
-					{
-						Text:        "Load, save, and remove an aggregate whole; a member shares its root's life cycle, is stored and deleted with it, and never outlives it.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "fowler-aggregate"},
-							{Work: "evans2015", Page: "17", Section: "Repositories"},
-							{Work: "evans2003", Chapter: 6, Page: "128"},
-						},
-					},
-					{
-						Text:        "Ask an aggregate whether something is allowed through a query named for the capability (Evans's side-effect-free function), or through a specification; a command changes state and returns no domain information, and no operation is both.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-							{Work: "fowler-cqs"},
-							{Work: "evans-fowler-1997", Page: "2"},
-						},
-					},
-					{
-						Text: "Favor value object parts over entity parts inside an aggregate.",
-						Sources: []Citation{
-							{Work: "vernon2013", Chapter: 10, Page: "382"},
-							{Work: "vernon-iddd-sample-pages", Page: "382", Section: "Favor Value Object Parts"},
-						},
-					},
-					{
-						Text: "Tell the aggregate what to do rather than asking it for state and deciding outside it; follow the Law of Demeter.",
-						Sources: []Citation{
-							{Work: "vernon2013", Chapter: 10, Page: "382"},
-							{Work: "vernon-iddd-sample-pages", Page: "383", Section: "Using Law of Demeter and Tell, Don't Ask"},
-						},
-					},
-					{
-						Text:        "Keep an aggregate together on one server, and allow different aggregates to be distributed among nodes; where concurrent modification is possible, carry a version for optimistic concurrency.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "16", Section: "Aggregates"},
-							{Work: "vernon2013", Chapter: 10, Page: "350"},
-							{Work: "vernon-iddd-sample-pages", Page: "350", Section: "First Attempt: Large-Cluster Aggregate"},
-						},
-					},
 				},
 			},
 			{
@@ -1723,12 +1289,11 @@ func ddd() MetaModel {
 				Title: "Aggregate Root",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "The one entity of an aggregate that external objects may hold references to, that carries the aggregate's globally unique identity, and that is responsible for enforcing the aggregate's invariants.",
+					Text: "The entity through which outside objects reference the aggregate.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "16", Section: "Aggregates"},
-						{Work: "fowler-aggregate"},
-						{Work: "vernon2013", Chapter: 10, Page: "380"},
 						{Work: "vernon-iddd-sample-pages", Page: "380", Section: "Create a Root Entity with Unique Identity"},
+						{Work: "fowler-aggregate", Section: "DDD Aggregate"},
 					},
 				},
 				Records: Recording{
@@ -1741,24 +1306,15 @@ func ddd() MetaModel {
 				Title: "Command",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An operation of an aggregate root that changes the state of that one aggregate and returns no domain information, named for what it does in the ubiquitous language. It is never a setter, and it is never the request a use case receives.",
+					Text: "An operation that changes observable state under command-query separation.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-						{Work: "fowler-cqs"},
+						{Work: "fowler-cqs", Section: "Commands"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
 					Note:    "A command has no entry of its own; its name is the `on` of the assertions recorded under its aggregate.",
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Keep commands very simple and let them return no domain information; the logic they rely on belongs in queries, which have no side effects.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-						},
-					},
 				},
 			},
 			{
@@ -1766,24 +1322,14 @@ func ddd() MetaModel {
 				Title: "Query",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An operation of an aggregate or a value object that returns a result and changes no observable state; Evans calls it a side-effect-free function. No operation is both a query and a command.",
+					Text: "An operation that returns a result without observable changes.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-						{Work: "fowler-cqs"},
+						{Work: "fowler-cqs", Section: "Queries"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
 					Note:    "A query is not recorded; a predicate experts name and pass around is recorded as a specification instead.",
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Place as much of the logic as possible into queries, operations that return results with no observable side effects.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "21", Section: "Side-Effect-Free Functions"},
-						},
-					},
 				},
 			},
 			{
@@ -1791,11 +1337,10 @@ func ddd() MetaModel {
 				Title: "Domain Event",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A full-fledged part of the domain model representing something that happened in the domain that domain experts care about, as distinct from a system event. It is ordinarily immutable, being a record of the past, and typically carries the time it occurred and the identities of the entities involved.",
+					Text: "Something that happened in the domain and matters to domain experts.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "13", Section: "Domain Events"},
-						{Work: "fowler-domain-event"},
-						{Work: "vernon2013", Chapter: 8, Page: "285"},
+						{Work: "fowler-domain-event", Section: "Domain Event"},
 					},
 				},
 				Records: Recording{
@@ -1849,50 +1394,6 @@ func ddd() MetaModel {
 							Severity:  severityError,
 						},
 					},
-					{
-						ID:        "domain_event/occurrence-time",
-						Statement: "An event declares a field carrying the time it occurred.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "13", Section: "Domain Events"},
-							{Work: "fowler-domain-event"},
-							{Work: "vernon2013", Chapter: 8, Page: "291"},
-						},
-						Enforcement: Enforcement{
-							Facts:     []string{"declarations"},
-							Languages: Languages{Names: []string{"go", "typescript"}},
-							Needs:     "field-declarations",
-							Severity:  severityError,
-						},
-					},
-					{
-						ID:        "domain_event/immutable",
-						Statement: "Every field of an event is immutable after construction.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "13", Section: "Domain Events"},
-							{Work: "fowler-domain-event"},
-						},
-						Enforcement: Enforcement{
-							Facts:    []string{"declarations"},
-							Needs:    "field-mutability",
-							Severity: severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text: "Name an event in the past tense for what happened, and name a time point clearly for which time it is, occurrence or notice.",
-						Sources: []Citation{
-							{Work: "fowler-domain-event"},
-							{Work: "vernon2013", Chapter: 8, Page: "288"},
-						},
-					},
-					{
-						Text:        "Ignore irrelevant domain activity; make explicit the events the domain experts want to track or be notified of, or which are associated with state change in other model objects.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "13", Section: "Domain Events"},
-						},
-					},
 				},
 			},
 			{
@@ -1900,14 +1401,11 @@ func ddd() MetaModel {
 				Title: "Domain Service",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A standalone operation in the domain for a significant process or transformation that is not a natural responsibility of an entity or value object, given a name that is part of the ubiquitous language and a contract stated as assertions. It makes a business decision that no one aggregate or value can make alone; it may read through repositories, but it never commits and never publishes.",
+					Text: "A standalone domain operation without a natural entity or value owner.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "14", Section: "Services"},
-						{Work: "fowler-evans-classification"},
-						{Work: "vernon2013", Chapter: 7, Page: "267"},
-						{Work: "vernon-iddd-sample-pages", Page: "xxxix", Section: "Guide to This Book"},
+						{Work: "fowler-anemic-domain-model", Section: "Application Layer, quoting Evans"},
 					},
-					Conventions: []string{"it never commits and never publishes"},
 				},
 				Records: Recording{
 					Section: SectionServices,
@@ -1915,7 +1413,7 @@ func ddd() MetaModel {
 					Properties: []Property{
 						{Name: "name", Required: true, Definition: "The service's name, the name of its type in the code; the map key."},
 						{Name: "definition", Required: true, Definition: "The business decision it makes and across which aggregates."},
-						{Name: "assertions", Required: false, Definition: "The service's contract: a map keyed by the assertion's name, each with on (the operation of the service) and statement, checked by the service's method assert followed by the key in the language's method case."},
+						{Name: "assertions", Required: false, Definition: "The service's contract: a map keyed by the assertion's name, each with on and statement."},
 					},
 				},
 				Invariants: []BlockInvariant{
@@ -1960,37 +1458,25 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Try the thing first; a service exists only for a business decision that no entity or value object naturally owns, and the more behavior the services hold, the less the model does.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "14", Section: "Services"},
-							{Work: "fowler-anemic-domain-model"},
-						},
+			},
+			{
+				Term:  "use_case",
+				Title: "Use Case",
+				Phase: "tactical",
+				Definition: Meaning{
+					Text: "A way of using a system to achieve a user goal.",
+					Sources: []Citation{
+						{Work: "jacobson", Page: "51", Section: "Glossary of Terms"},
+						{Work: "vernon-iddd-ch1", Section: "How To Do DDD"},
 					},
-					{
-						Text:        "Name the service and its operations for their effect and purpose in the ubiquitous language, never for the means; a name ending in Manager, Helper, Handler, or Processor names no effect.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "14", Section: "Services"},
-							{Work: "evans2015", Page: "20", Section: "Intention-Revealing Interfaces"},
-						},
-					},
-					{
-						Text: "A service holds collaborators (repositories, other services, a clock) and never state that survives an invocation; Evans no longer holds statelessness to be necessary, and Vernon's services hold repositories.",
-						Sources: []Citation{
-							{Work: "fowler-evans-classification"},
-							{Work: "vernon2013", Chapter: 7, Page: "268"},
-							{Work: "vernon-iddd-samples"},
-						},
-					},
-					{
-						Text: "Use a domain service for an operation that spans aggregates; look up what it needs ahead of invoking aggregate behavior, and pass a service into a command only for a dependency resolution the aggregate itself must double-dispatch.",
-						Sources: []Citation{
-							{Work: "vernon2013", Chapter: 7, Page: "268"},
-							{Work: "vernon-iddd-sample-pages", Page: "362", Section: "Rule: Reference Other Aggregates by Identity"},
-						},
+				},
+				Records: Recording{
+					Section: SectionUseCases,
+					Note:    "A map keyed by the use case's name.",
+					Properties: []Property{
+						{Name: "name", Required: true, Definition: "The use case's name in the ubiquitous language; the map key."},
+						{Name: "definition", Required: true, Definition: "The user goal achieved through the system."},
+						{Name: "aliases", Required: false, Definition: "Other names the team uses for the same use case."},
 					},
 				},
 			},
@@ -1999,42 +1485,15 @@ func ddd() MetaModel {
 				Title: "Application Service",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened, holding application logic that is not business logic and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds.",
+					Text: "An operation that coordinates work for a use case without deciding business rules.",
 					Sources: []Citation{
-						{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
-						{Work: "evans2015", Page: "17", Section: "Repositories"},
-						{Work: "fowler-anemic-domain-model"},
 						{Work: "vernon-iddd-ch1", Section: "How To Do DDD"},
-						{Work: "stafford-service-layer"},
+						{Work: "fowler-anemic-domain-model", Section: "Application Layer, quoting Evans"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
-					Note:    "Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them, and a business rule found in one is a finding for the librarian, not an entry.",
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "fowler-anemic-domain-model"},
-							{Work: "evans2015", Page: "10", Section: "Layered Architecture"},
-						},
-					},
-					{
-						Text: "Notifying, exporting, retrying, and transaction control are application logic, sometimes called workflow logic; they belong here and are never recorded as domain rules.",
-						Sources: []Citation{
-							{Work: "stafford-business-logic"},
-						},
-					},
-					{
-						Text: "Name the use case for the action it performs, and name its input type for the request (ProvisionTenantRequest), never with the word command, which names a state-changing operation of a root.",
-						Sources: []Citation{
-							{Work: "vernon-iddd-ch1", Section: "How To Do DDD"},
-							{Work: "fowler-cqs"},
-						},
-						Conventions: []string{"never with the word command"},
-					},
+					Note:    "Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them.",
 				},
 			},
 			{
@@ -2042,10 +1501,9 @@ func ddd() MetaModel {
 				Title: "Repository",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "For each type of aggregate that needs global access, a service that provides the illusion of an in-memory collection of all objects of that aggregate's root type, with methods to add and remove objects and to select them by criteria meaningful to domain experts, encapsulating the storage and query technology.",
+					Text: "Collection-like access to aggregates that need direct lookup.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "17", Section: "Repositories"},
-						{Work: "vernon2013", Chapter: 12, Page: "402"},
 					},
 				},
 				Records: Recording{
@@ -2086,7 +1544,7 @@ func ddd() MetaModel {
 							{Work: "vernon2013", Chapter: 7, Page: "266"},
 							{Work: "vernon2013", Chapter: 10, Page: "387"},
 							{Work: "vernon-iddd-sample-pages", Page: "387", Section: "Avoid Dependency Injection"},
-							{Work: "vernon-effective-aggregate-design-2", Page: "8", Section: "Model Navigation"},
+							{Work: "vernon-part2", Page: "8", Section: "Model Navigation"},
 						},
 						Enforcement: Enforcement{
 							By:        EvaluatorDomain,
@@ -2096,25 +1554,15 @@ func ddd() MetaModel {
 						},
 					},
 				},
-				Guidance: []Guidance{
-					{
-						Text:        "Provide repositories only for aggregate roots that actually need direct access; keep application logic focused on the model, delegating all object storage and access to the repositories.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "17", Section: "Repositories"},
-						},
-					},
-				},
 			},
 			{
 				Term:  "factory",
 				Title: "Factory",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A separate object that encapsulates the creation of an entire, internally consistent aggregate, or of a complex value object, when construction becomes complicated or would reveal too much internal structure; it creates the whole as a piece, enforcing its invariants, without requiring the client to reference the concrete classes being instantiated.",
+					Text: "Encapsulated creation of whole aggregates or complex values.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "18", Section: "Factories"},
-						{Work: "vernon2013", Chapter: 11, Page: "389"},
 					},
 				},
 				Records: Recording{
@@ -2135,28 +1583,6 @@ func ddd() MetaModel {
 							Severity:  severityError,
 						},
 					},
-					{
-						ID:        "factory/returns-the-aggregate",
-						Statement: "A recorded factory's operations return the aggregate's root type.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "18", Section: "Factories"},
-						},
-						Enforcement: Enforcement{
-							By:        EvaluatorPlanned,
-							Facts:     []string{"file_tree", "declarations"},
-							Languages: Languages{Names: []string{"go", "typescript"}},
-							Severity:  severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Create an entire aggregate as a piece, enforcing its invariants; create a complex value object as a piece, possibly after assembling the elements with a builder.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "18", Section: "Factories"},
-						},
-					},
 				},
 			},
 			{
@@ -2164,44 +1590,14 @@ func ddd() MetaModel {
 				Title: "Module",
 				Phase: "tactical",
 				Definition: Meaning{
-					Text: "A named partition of the code that tells the story of the system and contains a cohesive set of concepts, its name part of the ubiquitous language and reflecting insight into the domain, chosen so that the concepts inside can be understood and reasoned about independently.",
+					Text: "A named grouping of cohesive domain concepts.",
 					Sources: []Citation{
 						{Work: "evans2015", Page: "15", Section: "Modules"},
-						{Work: "vernon2013", Chapter: 9, Page: "337"},
 					},
 				},
 				Records: Recording{
 					Section: SectionNone,
-					Note:    "A Module is a partition of the model, and arclint's partition of the code is the Zone. The domain file records nothing for it: an aggregate's code is the package or file its root is declared in, and a context's code is what its recorded terms are declared in.",
-				},
-				Invariants: []BlockInvariant{
-					{
-						ID:        "module/named-for-the-domain",
-						Statement: "A package or file that declares an aggregate's root, or a Zone spelled with a context's name, is spelled in the ubiquitous language.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "15", Section: "Modules"},
-						},
-						Enforcement: Enforcement{
-							By:        EvaluatorPlanned,
-							Languages: Languages{All: true},
-							Severity:  severityError,
-						},
-					},
-				},
-				Guidance: []Guidance{
-					{
-						Text:        "Choose modules that tell the story of the system and contain a cohesive set of concepts, and give them names that become part of the ubiquitous language.",
-						Fundamental: true,
-						Sources: []Citation{
-							{Work: "evans2015", Page: "15", Section: "Modules"},
-						},
-					},
-					{
-						Text: "When modules are coupled, look for a way to change the model to disentangle the concepts, or for an overlooked concept that might be the basis of a module that would bring the elements together.",
-						Sources: []Citation{
-							{Work: "evans2015", Page: "15", Section: "Modules"},
-						},
-					},
+					Note:    "A Module is a partition of the model, and arclint's partition of the code is the Zone.",
 				},
 			},
 			{
@@ -2213,7 +1609,7 @@ func ddd() MetaModel {
 				},
 				Records: Recording{
 					Section: SectionNone,
-					Note:    "Zones are declared in rules.arclint.yaml with the paths they own; the domain file never names one. A Zone spelled with a bounded context's name says the Zone is that context: its terms are looked for there alone and every file of the Zone is the context's code, which is needed when the repository declares a recorded term more than once or when files that declare no recorded term are still the context's.",
+					Note:    "Zones are declared in rules.arclint.yaml with the paths they own; the domain file never names one.",
 				},
 			},
 			{

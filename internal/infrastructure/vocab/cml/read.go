@@ -321,8 +321,15 @@ func (p *projection) context(name string, bc *syntax.BoundedContext) vocab.Bound
 		c.Services = append(c.Services, vocab.DomainService{Name: n, Definition: def, Assertions: p.serviceAssertions(s.Operations), Line: s.Pos.Line})
 	}
 	for _, ins := range scopedDirectives(bc) {
-		if ins.kind == questionDirective {
+		switch ins.kind {
+		case questionDirective:
 			c.Questions = append(c.Questions, vocab.Question{Key: ins.args[0], Text: ins.args[1], Line: ins.comment.Pos.Line})
+		case useCaseDirective:
+			var aliases []string
+			if len(ins.args) > 2 {
+				aliases = append([]string(nil), ins.args[2:]...)
+			}
+			c.UseCases = append(c.UseCases, vocab.UseCase{Name: ins.args[0], Definition: ins.args[1], Aliases: aliases, Line: ins.comment.Pos.Line})
 		}
 	}
 	return c

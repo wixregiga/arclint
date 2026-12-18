@@ -308,6 +308,7 @@ func domainInfoFrom(lang vocab.UbiquitousLanguage) DomainInfo {
 				Events:         eventInfos(c.Events),
 				Services:       serviceInfos(c.Services),
 				Specifications: specificationInfos(c.Specifications),
+				UseCases:       useCaseInfos(c.UseCases),
 				Questions:      questionInfos(c.Questions),
 				Line:           c.Line,
 			}
@@ -427,6 +428,14 @@ func specificationInfos(specs []vocab.Specification) []DomainTermInfo {
 	out := make([]DomainTermInfo, len(specs))
 	for i, s := range specs {
 		out[i] = DomainTermInfo{Name: s.Name, Definition: s.Definition, Line: s.Line}
+	}
+	return out
+}
+
+func useCaseInfos(useCases []vocab.UseCase) []DomainUseCaseInfo {
+	out := make([]DomainUseCaseInfo, len(useCases))
+	for i, u := range useCases {
+		out[i] = DomainUseCaseInfo{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...), Line: u.Line}
 	}
 	return out
 }

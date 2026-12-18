@@ -1,5 +1,3 @@
-// Package clingo implements application.ConceptClassifier using the embedded
-// canonical ASP logic programs executed natively by libclingo.so.4 (5.8.3).
 package clingo
 
 import (
@@ -12,15 +10,16 @@ import (
 )
 
 const (
-	valYes, valNo, warmSlot = "yes", "no", "cand_0"
-	modeCautious, modeBrave = "cautious", "brave"
-	dirProve, dirRefute     = "prove", "refute"
-	cfgEnumMode, cfgModels  = "solve.enum_mode", "solve.models"
-	linkHomonymSplits       = "homonym_splits"
-	atomSupported           = "supported_in_world"
-	atomContradicted        = "contradicted_in_world"
-	atomDeferred            = "deferred"
-	warmPrelude             = `candidate(cand_0). val(yes; no).
+	valYes, valNo, warmSlot                = "yes", "no", "cand_0"
+	modeCautious, modeBrave                = "cautious", "brave"
+	dirProve, dirRefute                    = "prove", "refute"
+	cfgEnumMode, cfgModels, cfgOptStrategy = "solve.enum_mode", "solve.models", "solver.opt_strategy"
+	optStrategyUSC                         = "usc"
+	linkHomonymSplits                      = "homonym_splits"
+	atomSupported                          = "supported_in_world"
+	atomContradicted                       = "contradicted_in_world"
+	atomDeferred                           = "deferred"
+	warmPrelude                            = `candidate(cand_0). val(yes; no).
 #external ext_fact(cand_0, P, V) : pred(P), val(V).
 #external focus_concept(cand_0, K) : concept(K, _, _, _, _).
 direct_fact(cand_0, P, V, "direct") :- ext_fact(cand_0, P, V).`

@@ -114,7 +114,14 @@ type domainContextJSON struct {
 	Events         []domainEventJSON       `json:"events,omitempty"`
 	Services       []domainServiceJSON     `json:"services,omitempty"`
 	Specifications []domainTermJSON        `json:"specifications,omitempty"`
+	UseCases       []domainUseCaseJSON     `json:"useCases,omitempty"`
 	Questions      []domainQuestionJSON    `json:"questions,omitempty"`
+}
+
+type domainUseCaseJSON struct {
+	Name       string   `json:"name"`
+	Definition string   `json:"definition"`
+	Aliases    []string `json:"aliases,omitempty"`
 }
 
 type domainRelationJSON struct {
@@ -171,6 +178,9 @@ func contextJSONDoc(ctx vocab.BoundedContext) domainContextJSON {
 	}
 	for _, s := range ctx.Specifications {
 		doc.Specifications = append(doc.Specifications, domainTermJSON{Name: s.Name, Definition: s.Definition})
+	}
+	for _, u := range ctx.UseCases {
+		doc.UseCases = append(doc.UseCases, domainUseCaseJSON{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...)})
 	}
 	for _, q := range ctx.Questions {
 		doc.Questions = append(doc.Questions, domainQuestionJSON{Key: q.Key, Text: q.Text})
@@ -360,6 +370,12 @@ func listedSection(ctx vocab.BoundedContext, c vocab.Concept) (any, bool) {
 			out = append(out, domainTermJSON{Name: s.Name, Definition: s.Definition})
 		}
 		return out, true
+	case vocab.ConceptUseCase:
+		var out []domainUseCaseJSON
+		for _, u := range ctx.UseCases {
+			out = append(out, domainUseCaseJSON{Name: u.Name, Definition: u.Definition, Aliases: append([]string(nil), u.Aliases...)})
+		}
+		return out, true
 	case vocab.ConceptDomainEvent:
 		var out []domainEventJSON
 		for _, e := range ctx.Events {
@@ -425,6 +441,8 @@ func listJSONKey(c vocab.Concept) string {
 		return "events"
 	case vocab.ConceptDomainService:
 		return "services"
+	case vocab.ConceptUseCase:
+		return "useCases"
 	case vocab.ConceptQuestion:
 		return "questions"
 	case vocab.ConceptBoundedContext:
@@ -526,6 +544,11 @@ func showJSONDoc(v application.DomainEntryView) map[string]any {
 		doc["assertions"] = presentList(assertionsJSON(v.Service.Assertions))
 	case vocab.ConceptSpecification:
 		doc["definition"] = v.Specification.Definition
+	case vocab.ConceptUseCase:
+		doc["definition"] = v.UseCase.Definition
+		if len(v.UseCase.Aliases) > 0 {
+			doc["aliases"] = v.UseCase.Aliases
+		}
 	case vocab.ConceptQuestion:
 		doc["text"] = v.Question.Text
 	case vocab.ConceptAggregateRoot, vocab.ConceptBusinessRule:
@@ -652,9 +675,6 @@ func explainJSONSource(s vocab.Reference) map[string]any {
 	}
 	if s.Work.Date != "" {
 		src["date"] = s.Work.Date
-	}
-	if s.Work.URL != "" {
-		src["url"] = s.Work.URL
 	}
 	if s.Chapter != 0 {
 		src["chapter"] = s.Chapter

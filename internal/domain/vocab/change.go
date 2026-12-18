@@ -391,6 +391,8 @@ func (c *BoundedContext) define(k Concept, at Locator, ch Change) (DefineResult,
 		return c.defineService(at.Name, ch)
 	case ConceptSpecification:
 		return c.defineSpecification(at.Name, ch)
+	case ConceptUseCase:
+		return c.defineUseCase(at.Name, ch)
 	case ConceptQuestion:
 		return c.defineQuestion(at.Name, ch)
 	default:
@@ -605,6 +607,23 @@ func (c *BoundedContext) defineSpecification(name string, ch Change) (DefineResu
 	return outcome(created, changed), nil
 }
 
+func (c *BoundedContext) defineUseCase(name string, ch Change) (DefineResult, error) {
+	i := slices.IndexFunc(c.UseCases, func(u UseCase) bool { return u.Name == name })
+	created := i < 0
+	if created {
+		if err := ch.requiredToRecord(ConceptUseCase, "use case", name); err != nil {
+			return DefineResult{}, err
+		}
+		c.UseCases = append(c.UseCases, UseCase{Name: name})
+		i = len(c.UseCases) - 1
+	}
+	u := &c.UseCases[i]
+	var changed []string
+	setString(&u.Definition, ch.SetDefinition, ch.Definition, propDefinition, &changed)
+	setStrings(&u.Aliases, ch.SetAliases, ch.Aliases, propAliases, &changed)
+	return outcome(created, changed), nil
+}
+
 func (c *BoundedContext) defineQuestion(key string, ch Change) (DefineResult, error) {
 	i := slices.IndexFunc(c.Questions, func(q Question) bool { return q.Key == key })
 	created := i < 0
@@ -666,6 +685,13 @@ func (c *BoundedContext) remove(k Concept, at Locator) (RemoveResult, error) {
 			return RemoveResult{}, c.notFound("specification", at.Name)
 		}
 		c.Specifications = slices.Delete(c.Specifications, i, i+1)
+		return RemoveResult{Concept: k}, nil
+	case ConceptUseCase:
+		i := slices.IndexFunc(c.UseCases, func(u UseCase) bool { return u.Name == at.Name })
+		if i < 0 {
+			return RemoveResult{}, c.notFound("use case", at.Name)
+		}
+		c.UseCases = slices.Delete(c.UseCases, i, i+1)
 		return RemoveResult{Concept: k}, nil
 	case ConceptQuestion:
 		i := slices.IndexFunc(c.Questions, func(q Question) bool { return q.Key == at.Name })

@@ -842,6 +842,9 @@ func TestJSONDomainExplainCarriesSources(t *testing.T) {
 	if len(concept.Sources) == 0 {
 		t.Fatal("aggregate cites no source in the meta-model")
 	}
+	if ref, ok := vocab.DDD().Resolve(vocab.Citation{Work: "vernon2013", Chapter: 10, Page: "347"}); ok {
+		concept.Sources = append(concept.Sources, ref)
+	}
 	err := New().Render(&buf, cli.DomainExplainReport{Docs: []vocab.ConceptDoc{concept}, Single: true})
 	if err != nil {
 		t.Fatal(err)

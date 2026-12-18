@@ -80,11 +80,11 @@ BoundedContext vocabulary {
       def void ensurePublishedPerTextKind() hint = "arclint.verified_by=internal/domain/vocab/word_limit_test.go:TestWordLimitsArePublishedOncePerKind,arclint.verified_by=internal/domain/vocab/word_limit_test.go:TestDefineRefusesTextOverItsWordLimitAndAcceptsItsLimit";
     }
 
-    "The Domain-Driven Design building blocks arclint speaks about a domain, each with its invariants, guidance and the works stating them. Each cited work has a tier: tier 1 may ground a rule, tier 2 guidance, tier 3 only illustrates."
+    "The canonical Domain-Driven Design concepts, bibliography, and active ArcLint bindings projected from the logic program."
     ValueObject MetaModel {
-      "Every MetaModel invariant and every fundamental guidance cites at least one tier 1 work that grounds it rather than only illustrating it."
+      "Every MetaModel invariant cites at least one tier 1 work that grounds it rather than only illustrating it."
       def void ensureRulesGroundedInTheCanon() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestDDDValidates";
-      "Every cited MetaModel definition and every other guidance cites at least one tier 1 or tier 2 work that grounds it rather than only illustrating it."
+      "Every cited MetaModel definition cites at least one tier 1 or tier 2 work that grounds it rather than only illustrating it."
       def void ensureEntriesGrounded() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
       "A MetaModel citation of a tier 3 work is marked illustrative."
       def void ensurePractitionersOnlyIllustrate() hint = "arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateAcceptsIllustratingBlog,arclint.verified_by=internal/domain/vocab/metamodel_test.go:TestValidateRejects";
@@ -112,6 +112,8 @@ BoundedContext vocabulary {
       def void ensureAliasResolvesToCanonicalName() hint = "arclint.verified_by=internal/domain/vocab/discover_test.go:TestScopeMatchesAndAliasCanonicalization,arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly";
       "When a UbiquitousLanguage holds one bounded context, omitting the context name resolves to that sole context for lookups and updates."
       def void ensureSoleContextDefaultResolution() hint = "arclint.verified_by=internal/domain/vocab/language_test.go:TestUbiquitousLanguageResolveContext,arclint.verified_by=internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply";
+      "A UbiquitousLanguage records use cases under their bounded context with non-empty definitions and enforces one meaning per name across all context sections."
+      def void ensureUseCasesRecordedWithUniqueNames() hint = "arclint.verified_by=internal/domain/vocab/change_test.go:TestDefineAndRemoveUseCase,arclint.verified_by=internal/application/vocab_workbench_test.go:TestEvaluateAndDefineUseCase";
     }
 
     "Repository-relative test file path and test name spelled path:name, linking an invariant or assertion to an automated test."
@@ -130,6 +132,8 @@ BoundedContext vocabulary {
       def void ensureAggregatePropertyRequiresIndependentSupport() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationRefusesUnsupportedAndNonRecordableConcepts";
       "A Classification on an umbrella concept like context_relation requires resolving to a concrete recordable specialization before it can be settled or excluded."
       def void ensureUmbrellaConceptRequiresSpecialization() hint = "arclint.verified_by=internal/domain/vocab/classification_test.go:TestClassificationUmbrellaRequiresSpecialization,arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateUnclassifiedContextRelationStaysUnresolved";
+      "An evaluated Classification preserves its canonical verdict status separately from the application recording handoff state."
+      def void ensureVerdictDistinctFromHandoff() hint = "arclint.verified_by=internal/application/discover_evaluate_test.go:TestEvaluateSeparatesVerdictFromHandoff";
     }
 
     "Provenance kind of a sourced evidence passage (customer quote, owner answer, recording, code, test, or developer decision) governing which metamodel participant and space predicates it may assert."

@@ -29,7 +29,7 @@ func TestValidateSourcedStatementsRejects(t *testing.T) {
 	// whatever the bibliography lists.
 	model.Works = append(model.Works, vocab.Work{
 		Key: "a-blog", Title: "A Blog Post", Authors: []string{"A Practitioner"}, Year: 2020,
-		URL: "https://example.com/post", Tier: vocab.TierPractitioner, Verification: vocab.VerifiedFetched,
+		Tier: vocab.TierPractitioner, Verification: vocab.VerifiedFetched,
 	})
 	cases := []struct {
 		name      string

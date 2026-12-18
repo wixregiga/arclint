@@ -548,6 +548,7 @@ func guidedOptions() []guidedOption {
 		{"Domain Event", vocab.ConceptDomainEvent},
 		{"Domain Service", vocab.ConceptDomainService},
 		{"Specification", vocab.ConceptSpecification},
+		{"Use Case", vocab.ConceptUseCase},
 		{"Question", vocab.ConceptQuestion},
 	}
 }
@@ -995,6 +996,10 @@ func conceptNames(lang vocab.UbiquitousLanguage, concept vocab.Concept) []string
 		case vocab.ConceptSpecification:
 			for _, s := range ctx.Specifications {
 				names = append(names, s.Name)
+			}
+		case vocab.ConceptUseCase:
+			for _, u := range ctx.UseCases {
+				names = append(names, u.Name)
 			}
 		case vocab.ConceptQuestion:
 			for _, q := range ctx.Questions {

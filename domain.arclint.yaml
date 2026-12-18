@@ -132,24 +132,20 @@ contexts:
               - internal/domain/vocab/word_limit_test.go:TestDefineRefusesTextOverItsWordLimitAndAcceptsItsLimit
       MetaModel:
         definition: >-
-          The Domain-Driven Design building blocks arclint speaks about a
-          domain, each with its invariants, guidance and the works stating them.
-          Each cited work has a tier: tier 1 may ground a rule, tier 2 guidance,
-          tier 3 only illustrates.
+          The canonical Domain-Driven Design concepts, bibliography, and active
+          ArcLint bindings projected from the logic program.
         invariants:
           rules-grounded-in-the-canon:
             statement: >-
-              Every MetaModel invariant and every fundamental guidance cites at
-              least one tier 1 work that grounds it rather than only
-              illustrating it.
+              Every MetaModel invariant cites at least one tier 1 work that
+              grounds it rather than only illustrating it.
             verified_by:
               - internal/domain/vocab/metamodel_test.go:TestValidateRejects
               - internal/domain/vocab/metamodel_test.go:TestDDDValidates
           entries-grounded:
             statement: >-
-              Every cited MetaModel definition and every other guidance cites at
-              least one tier 1 or tier 2 work that grounds it rather than only
-              illustrating it.
+              Every cited MetaModel definition cites at least one tier 1 or tier
+              2 work that grounds it rather than only illustrating it.
             verified_by:
               - internal/domain/vocab/metamodel_test.go:TestValidateRejects
           practitioners-only-illustrate:
@@ -240,6 +236,14 @@ contexts:
             verified_by:
               - internal/domain/vocab/language_test.go:TestUbiquitousLanguageResolveContext
               - internal/application/vocab_workbench_test.go:TestDefineClassifiedDomainResolvesDefaultContextAndGuardsConcurrentApply
+          use-cases-recorded-with-unique-names:
+            statement: >-
+              A UbiquitousLanguage records use cases under their bounded context
+              with non-empty definitions and enforces one meaning per name
+              across all context sections.
+            verified_by:
+              - internal/domain/vocab/change_test.go:TestDefineAndRemoveUseCase
+              - internal/application/vocab_workbench_test.go:TestEvaluateAndDefineUseCase
       VerifyingTest:
         definition: >-
           Repository-relative test file path and test name spelled path:name,
@@ -288,6 +292,12 @@ contexts:
             verified_by:
               - internal/domain/vocab/classification_test.go:TestClassificationUmbrellaRequiresSpecialization
               - internal/application/discover_evaluate_test.go:TestEvaluateUnclassifiedContextRelationStaysUnresolved
+          verdict-distinct-from-handoff:
+            statement: >-
+              An evaluated Classification preserves its canonical verdict status
+              separately from the application recording handoff state.
+            verified_by:
+              - internal/application/discover_evaluate_test.go:TestEvaluateSeparatesVerdictFromHandoff
       EvidenceSource:
         definition: >-
           Provenance kind of a sourced evidence passage (customer quote, owner

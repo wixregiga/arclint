@@ -33,12 +33,13 @@ func TestGeneratedTableIsCurrent(t *testing.T) {
 
 func TestRenderAtomsTranscribesMinimalModel(t *testing.T) {
 	atoms := []string{
-		`arclint_model("ddd","Domain-Driven Design","The vocabulary.")`,
 		`turn_order(domain_expert,0)`,
 		`turn_order(developer,2)`,
 		`arclint_valid_space(problem_space)`,
 		`arclint_valid_role(test)`,
 		`concept(aggregate,"Aggregate","Consistency boundaries",tactical,"A cluster.")`,
+		`work("evans2015","Eric Evans","Reference","2015","Tier 1 · read","CC BY 4.0")`,
+		`citation(aggregate,cluster,"evans2015","Aggregates","16","a cluster")`,
 		`arclint_concept_target(aggregate,direct,aggregate)`,
 		`formal_question(atomic_change,"Same transaction?",developer,30)`,
 		`space(atomic_change,solution_space)`,
@@ -46,16 +47,9 @@ func TestRenderAtomsTranscribesMinimalModel(t *testing.T) {
 		`arclint_concept_alias(relation,context_relation)`,
 		`arclint_claim_chooser(1,aggregate)`,
 		`arclint_define_order(1,aggregate)`,
-		`arclint_work(1,"evans2015","Reference","",2015,"","","","",1,text)`,
-		`arclint_work_author("evans2015",1,"Eric Evans")`,
-		`arclint_fact(1,"declarations","Declarations.")`,
-		`arclint_fact_lang("declarations",1,"all")`,
-		`arclint_phase(1,tactical,"Tactical design","Blocks.")`,
-		`arclint_citation(phase(tactical),1,"evans2015",0,"9","","",false)`,
-		`arclint_block(1,aggregate,"Aggregate",tactical,"A cluster.",aggregates,"")`,
-		`arclint_citation(block(aggregate),1,"evans2015",0,"16","Aggregates","",false)`,
+		`arclint_block(1,aggregate,aggregates,"")`,
 		`arclint_property(aggregate,1,identity,true,"The root's identity.")`,
-		`arclint_invariant(aggregate,1,"aggregate/root-declared","The root is declared.","planned","","error")`,
+		`arclint_invariant(aggregate,1,"aggregate/root-declared","The root is declared.","domain","error")`,
 		`arclint_invariant_fact("aggregate/root-declared",1,"declarations")`,
 		`arclint_invariant_lang("aggregate/root-declared",1,"go")`,
 		`arclint_invariant_lang("aggregate/root-declared",2,"typescript")`,
@@ -78,7 +72,6 @@ func TestRenderAtomsTranscribesMinimalModel(t *testing.T) {
 		`CriterionRoles: []string{"test"}`,
 		`RecordingKind: "aggregate"`,
 		`Authors: []string{"Eric Evans"}`,
-		`Languages: Languages{All: true}`,
 		`{Name: "identity", Required: true, Definition: "The root's identity."}`,
 		`{Work: "evans2015", Page: "16", Section: "Aggregates"}`,
 		`{Work: "evans2015", Page: "17", Illustrative: true}`,
@@ -87,7 +80,7 @@ func TestRenderAtomsTranscribesMinimalModel(t *testing.T) {
 		`Tier: TierCanonical`,
 		`Verification: VerifiedText`,
 		`Section: SectionAggregates`,
-		`By: EvaluatorPlanned`,
+		`By: EvaluatorDomain`,
 		`Languages: Languages{Names: []string{"go", "typescript"}}`,
 		`Severity: severityError`,
 		`ID: "aggregate/required-factory"`,
@@ -100,10 +93,9 @@ func TestRenderAtomsTranscribesMinimalModel(t *testing.T) {
 
 func TestRenderAtomsRefusesAuditIssuesAndInvalidValues(t *testing.T) {
 	base := []string{
-		`arclint_model("ddd","Domain-Driven Design","The vocabulary.")`,
-		`arclint_work(1,"evans2015","Reference","",2015,"","","","",1,text)`,
-		`arclint_work_author("evans2015",1,"Eric Evans")`,
-		`arclint_block(1,aggregate,"Aggregate",tactical,"A cluster.",aggregates,"")`,
+		`concept(aggregate,"Aggregate","Consistency boundaries",tactical,"A cluster.")`,
+		`work("evans2015","Eric Evans","Reference","2015","Tier 1 · read","CC BY 4.0")`,
+		`arclint_block(1,aggregate,aggregates,"")`,
 	}
 	cases := []struct {
 		name  string
@@ -111,14 +103,13 @@ func TestRenderAtomsRefusesAuditIssuesAndInvalidValues(t *testing.T) {
 		want  string
 	}{
 		{"audit issue", append(append([]string{}, base...), `arclint_issue(invalid_criterion_role(aggregate,x,bogus))`), "clingo metamodel audit failed"},
-		{"unknown tier", []string{`arclint_model("ddd","DDD","Desc")`, `arclint_work(1,"w","T","",2015,"","","","",4,text)`}, "tier 4"},
-		{"unknown verification", []string{`arclint_model("ddd","DDD","Desc")`, `arclint_work(1,"w","T","",2015,"","","","",1,trusted)`}, `verification "trusted"`},
-		{"unknown section", []string{`arclint_model("ddd","DDD","Desc")`, `arclint_block(1,aggregate,"A",tactical,"D",roots,"")`}, `records.section "roots"`},
-		{"unknown evaluator", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","oracle","","error")`), `evaluator "oracle"`},
-		{"unknown severity", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","planned","","info")`), `severity "info"`},
+		{"unknown standing", []string{`work("w","A","T","2015","bogus","")`}, "unrecognized standing"},
+		{"unknown section", []string{`concept(aggregate,"A","G",tactical,"D")`, `arclint_block(1,aggregate,roots,"")`}, `records.section "roots"`},
+		{"unknown evaluator", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","oracle","error")`), `evaluator "oracle"`},
+		{"unknown severity", append(append([]string{}, base...), `arclint_invariant(aggregate,1,"aggregate/x","S","domain","info")`), `severity "info"`},
 		{"unconsumed citation", append(append([]string{}, base...), `arclint_citation(block(ghost),1,"evans2015",0,"1","","",false)`), "unconsumed citation target block(ghost)"},
 		{"unexpected predicate", append(append([]string{}, base...), `arclint_surprise("x")`), `unexpected projected predicate "arclint_surprise"`},
-		{"wrong arity", append(append([]string{}, base...), `arclint_work(1,"w")`), "got 2 arg(s), want 11"},
+		{"wrong arity", append(append([]string{}, base...), `arclint_block(1,aggregate)`), "got 2 arg(s), want 4"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

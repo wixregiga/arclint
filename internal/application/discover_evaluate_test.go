@@ -302,7 +302,7 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 			Statement: "Must be non-empty.",
 		}},
 	})
-	if err != nil || nestedRes.Status != "ready_to_define" || nestedRes.Items[0].ModelStatus != "supported_change" || nestedRes.DefineRequest == nil {
+	if err != nil || nestedRes.Status != "ready_to_define" || nestedRes.Items[0].Verdict != vocab.VerdictSupported || nestedRes.Items[0].Handoff != "supported_change" || nestedRes.DefineRequest == nil {
 		t.Fatalf("same invariant key under different owner must be supported_change/ready_to_define, got %+v err=%v", nestedRes, err)
 	}
 
@@ -313,7 +313,7 @@ func TestEvaluateOwnerScopingAliasCanonicalizationAndLinkedEvidenceOnly(t *testi
 			{ID: "lending/Factory", Context: "lending", Owner: "Hold", Name: "Factory", Claim: "factory"},
 		},
 	})
-	if err != nil || repoRes.Status != "ready_to_define" || repoRes.Items[0].ModelStatus != "supported_change" || repoRes.Items[1].ModelStatus != "supported_change" || repoRes.DefineRequest == nil {
+	if err != nil || repoRes.Status != "ready_to_define" || repoRes.Items[0].Handoff != "supported_change" || repoRes.Items[1].Handoff != "supported_change" || repoRes.DefineRequest == nil {
 		t.Fatalf("same repository/factory name under different aggregate must be supported_change/ready_to_define, got %+v err=%v", repoRes, err)
 	}
 
@@ -395,7 +395,52 @@ func TestEvaluateUnclassifiedContextRelationStaysUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != "unresolved" || len(res.Items) != 1 || res.Items[0].ModelStatus != "unresolved" || len(res.Questions) == 0 {
+	if res.Status != "unresolved" || len(res.Items) != 1 || res.Items[0].Verdict != vocab.VerdictSupported || res.Items[0].Handoff != "needs_resolution" || len(res.Questions) == 0 {
 		t.Fatalf("unclassified context_relation must remain unresolved with questions, got %+v", res)
+	}
+}
+
+func TestEvaluateSeparatesVerdictFromHandoff(t *testing.T) {
+	t.Parallel()
+	lang, err := vocab.NewUbiquitousLanguage("shop", "", []vocab.BoundedContext{{
+		Name: "orders", Definition: "Order processing.",
+		ValueObjects: []vocab.ValueObject{{Name: "Money", Definition: "Monetary amount."}},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &memoryKnowledge{lang: lang, found: true}
+	cls := stubClassifier{verdicts: map[string]map[string]vocab.VerdictStatus{
+		"orders/Money":   {"value_object": vocab.VerdictSupported},
+		"orders/AppFlow": {"application_service": vocab.VerdictSupported},
+		"orders/BadAgg":  {"aggregate": vocab.VerdictDeferred},
+	}}
+	def, err := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eval, err := application.NewEvaluateDomain(repo, cls, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := eval.Execute(application.EvaluateRequest{
+		ExpectedRevision: lang.Revision(),
+		Items: []application.EvaluateItem{
+			{ID: "orders/Money", Context: "orders", Name: "Money", Claim: "value_object"},
+			{ID: "orders/AppFlow", Context: "orders", Name: "AppFlow", Claim: "application_service"},
+			{ID: "orders/BadAgg", Context: "orders", Name: "BadAgg", Claim: "aggregate"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].Verdict != vocab.VerdictSupported || res.Items[0].Handoff != "already_satisfied" {
+		t.Fatalf("item 0: got verdict=%q handoff=%q", res.Items[0].Verdict, res.Items[0].Handoff)
+	}
+	if res.Items[1].Verdict != vocab.VerdictSupported || res.Items[1].Handoff != "excluded_non_domain" {
+		t.Fatalf("item 1: got verdict=%q handoff=%q", res.Items[1].Verdict, res.Items[1].Handoff)
+	}
+	if res.Items[2].Verdict != vocab.VerdictDeferred || res.Items[2].Handoff != "needs_resolution" {
+		t.Fatalf("item 2: got verdict=%q handoff=%q", res.Items[2].Verdict, res.Items[2].Handoff)
 	}
 }

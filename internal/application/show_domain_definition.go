@@ -30,6 +30,7 @@ type DomainEntryView struct {
 	Event          vocab.DomainEvent
 	Service        vocab.DomainService
 	Specification  vocab.Specification
+	UseCase        vocab.UseCase
 	Question       vocab.Question
 
 	// Rules is what the entry records about its invariants and

@@ -33,9 +33,6 @@ func TestDistillationRulesLabelTheMetaModelsConventions(t *testing.T) {
 		for _, inv := range b.Invariants {
 			conventions = append(conventions, inv.Conventions...)
 		}
-		for _, g := range b.Guidance {
-			conventions = append(conventions, g.Conventions...)
-		}
 	}
 	for _, r := range vocab.DistillationRules() {
 		for _, c := range conventions {
@@ -59,7 +56,7 @@ func TestValidateDistillationRulesRejects(t *testing.T) {
 	// whatever the bibliography lists.
 	model.Works = append(model.Works, vocab.Work{
 		Key: "a-blog", Title: "A Blog Post", Authors: []string{"A Practitioner"}, Year: 2020,
-		URL: "https://example.com/post", Tier: vocab.TierPractitioner, Verification: vocab.VerifiedFetched,
+		Tier: vocab.TierPractitioner, Verification: vocab.VerifiedFetched,
 	})
 	cases := []struct {
 		name  string

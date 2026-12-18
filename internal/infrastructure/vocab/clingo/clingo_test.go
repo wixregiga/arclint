@@ -51,7 +51,7 @@ func TestCanonicalSelfAuditAndPurity(t *testing.T) {
 	t.Parallel()
 	c := NewClassifier()
 	if _, err := c.loadMeta(); err != nil || c.lib == nil {
-		t.Fatalf("load native libclingo 5.8.3: err=%v lib=%v", err, c.lib)
+		t.Fatalf("load embedded clingo 5.8.3: err=%v lib=%v", err, c.lib)
 	}
 	auditBytes, err := fs.ReadFile(clingoprogram.Files, "engine/audit.lp")
 	if err != nil {
@@ -146,7 +146,7 @@ func extractTopLevelAtoms(code string) []string {
 		if depth != 0 || ch < 'a' || ch > 'z' {
 			continue
 		}
-		if i > 0 && (isIdentChar(code[i-1])) {
+		if i > 0 && isIdentChar(code[i-1]) {
 			continue
 		}
 		j := i + 1
@@ -285,7 +285,7 @@ func TestTruthCasesNative(t *testing.T) {
 	cases := loadTruthCases(t)
 	native := NewClassifier()
 	if _, err := native.loadMeta(); err != nil || native.lib == nil {
-		t.Fatalf("expected native libclingo 5.8.3 backend, got err=%v lib=%v", err, native.lib)
+		t.Fatalf("expected embedded clingo 5.8.3 backend, got err=%v lib=%v", err, native.lib)
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -806,4 +806,65 @@ func anyStrings(v any) []string {
 		out = append(out, x.(string))
 	}
 	return out
+}
+
+func TestEmbeddedWasmBackendSolvesAndSessions(t *testing.T) {
+	wb, err := loadWasmBackend()
+	if err != nil {
+		t.Fatalf("loadWasmBackend: %v", err)
+	}
+	cls := &Classifier{lib: wb}
+	rep, err := cls.Classify(application.ClassificationBatch{
+		Rank: true,
+		Items: []application.CandidateInput{
+			{
+				ID:    "submit-order",
+				Check: []string{"use_case"},
+				Facts: []application.Evidence{{Predicate: "user_goal", Value: true, Source: "owner"}},
+			},
+			{
+				ID:    "money",
+				Check: []string{"value_object", "entity"},
+				Facts: []application.Evidence{
+					{Predicate: "identity", Value: false, Source: "owner"},
+					{Predicate: "value_equality", Value: true, Source: "owner"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("wasm cold Classify: %v", err)
+	}
+	if v, ok := rep.Items[0].Verdict("use_case"); !ok || v.Status != vocab.VerdictSupported {
+		t.Fatalf("wasm use_case verdict = %+v ok=%v, want Supported", v, ok)
+	}
+	if v, ok := rep.Items[1].Verdict("value_object"); !ok || v.Status != vocab.VerdictSupported {
+		t.Fatalf("wasm value_object verdict = %+v ok=%v, want Supported", v, ok)
+	}
+	if v, ok := rep.Items[1].Verdict("entity"); !ok || v.Status != vocab.VerdictContradicted {
+		t.Fatalf("wasm entity verdict = %+v ok=%v, want Contradicted", v, ok)
+	}
+	sess, err := cls.NewSession()
+	if err != nil {
+		t.Fatalf("wasm NewSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+	srep, err := sess.Classify(application.ClassificationBatch{
+		Rank:    true,
+		Compact: true,
+		Items: []application.CandidateInput{{
+			ID:    "money-warm",
+			Check: []string{"value_object", "entity"},
+			Facts: []application.Evidence{
+				{Predicate: "identity", Value: false, Source: "owner"},
+				{Predicate: "value_equality", Value: true, Source: "owner"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("wasm warm Classify: %v", err)
+	}
+	if v, ok := srep.Items[0].Verdict("value_object"); !ok || v.Status != vocab.VerdictSupported {
+		t.Fatalf("wasm warm value_object verdict = %+v ok=%v, want Supported", v, ok)
+	}
 }

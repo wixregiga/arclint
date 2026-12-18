@@ -424,11 +424,11 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 		},
 		{
 			"context", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    entities: {}\n",
-			`line 6: context "sales": unknown key "entities"; it records definition, aggregates, value_objects, events, services, specifications, questions`,
+			`line 6: context "sales": unknown key "entities"; it records definition, aggregates, value_objects, events, services, specifications, use_cases, questions`,
 		},
 		{
 			"context zones", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    zones: [sales_core]\n",
-			`line 6: context "sales": unknown key "zones"; it records definition, aggregates, value_objects, events, services, specifications, questions`,
+			`line 6: context "sales": unknown key "zones"; it records definition, aggregates, value_objects, events, services, specifications, use_cases, questions`,
 		},
 		{
 			"aggregate", "version: 1\nproject: x\ncontexts:\n  sales:\n    definition: d\n    aggregates:\n      Order:\n        definition: d\n        identity: OrderID\n        owner: x\n",

@@ -35,6 +35,7 @@ const (
 	ConceptAggregateRoot  Concept = "aggregate_root"
 	ConceptDomainEvent    Concept = "domain_event"
 	ConceptDomainService  Concept = "domain_service"
+	ConceptUseCase        Concept = "use_case"
 	ConceptBoundedContext Concept = "bounded_context"
 	ConceptBusinessRule   Concept = "business_rule"
 	ConceptQuestion       Concept = "question"
@@ -52,6 +53,7 @@ func Concepts() []Concept {
 		ConceptAggregateRoot,
 		ConceptDomainEvent,
 		ConceptDomainService,
+		ConceptUseCase,
 		ConceptBoundedContext,
 		ConceptBusinessRule,
 		ConceptQuestion,
@@ -101,6 +103,8 @@ func Listing(c Concept) string {
 		return string(SectionEvents)
 	case ConceptDomainService:
 		return string(SectionServices)
+	case ConceptUseCase:
+		return string(SectionUseCases)
 	case ConceptBoundedContext:
 		return string(SectionContexts)
 	case ConceptBusinessRule:
@@ -194,6 +198,12 @@ func (c Concept) Doc() ConceptDoc {
 			"Which aggregates does it span?",
 		}
 		doc.Supplies = "The project supplies the domain service's name and definition."
+	case ConceptUseCase:
+		doc.Questions = []string{
+			"What user goal does this interaction achieve through the system?",
+			"Which bounded context owns this use case?",
+		}
+		doc.Supplies = "The project supplies the use case's name, definition, and optional aliases."
 	case ConceptBoundedContext:
 		doc.Questions = []string{
 			"Which people or teams use this term, and do they mean the same thing?",

@@ -192,6 +192,9 @@ func (l UbiquitousLanguage) OverlongTexts() []OverlongText {
 		for _, s := range c.Specifications {
 			add(TextDefinition, entrySubject(ConceptSpecification, s.Name, "", c.Name), c.Name, s.Definition, s.Line)
 		}
+		for _, u := range c.UseCases {
+			add(TextDefinition, entrySubject(ConceptUseCase, u.Name, "", c.Name), c.Name, u.Definition, u.Line)
+		}
 	}
 	return out
 }

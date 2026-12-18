@@ -23,6 +23,7 @@ const (
 	evalStatusNeedsDetails      = "needs_details"
 	evalStatusReadyToDefine     = "ready_to_define"
 	evalStatusRecordableQ       = "recordable_question"
+	evalHandoffNeedsResolution  = "needs_resolution"
 )
 
 type (
@@ -99,7 +100,8 @@ type (
 		Context         string                 `json:"context,omitempty"`
 		Claim           string                 `json:"claim,omitempty"`
 		ResolvedClaim   string                 `json:"resolved_claim,omitempty"`
-		ModelStatus     string                 `json:"model_status"`
+		Verdict         vocab.VerdictStatus    `json:"verdict,omitempty"`
+		Handoff         string                 `json:"handoff"`
 		ExistingMatches []vocab.DiscoveryMatch `json:"existing_matches,omitempty"`
 		Verdicts        []ConceptVerdict       `json:"verdicts,omitempty"`
 		Conflicts       []ConflictQuote        `json:"conflicts,omitempty"`
@@ -223,12 +225,12 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 			ExistingMatches: matches,
 		}
 		if it.Claim == string(vocab.ConceptQuestion) {
-			focusItems[i].ModelStatus = evalStatusRecordableQ
+			focusItems[i].Handoff = evalStatusRecordableQ
 			continue
 		}
 		if it.Claim == "" && len(it.Check) == 0 {
 			needsFocus = true
-			focusItems[i].ModelStatus = evalStatusNeedsFocus
+			focusItems[i].Handoff = evalStatusNeedsFocus
 			continue
 		}
 		check, err := uc.expandCheck(it.Claim, it.Check)
@@ -276,19 +278,20 @@ func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 		ei.DerivedFacts = rep.DerivedFacts
 		ei.Splits = rep.Splits
 		ei.LinkWarnings = rep.LinkWarnings
-		resolvedClaim, modelStatus := reconcileItemStatus(it, rep, ei.ExistingMatches)
+		resolvedClaim, verdict, handoff := reconcileItemStatus(it, rep, ei.ExistingMatches)
 		ei.ResolvedClaim = resolvedClaim
-		ei.ModelStatus = modelStatus
+		ei.Verdict = verdict
+		ei.Handoff = handoff
 		if resolvedClaim != "" {
 			resolvedItems[i].Claim = resolvedClaim
 		}
 		if canonical := vocab.CanonicalAliasName(ei.ExistingMatches, resolvedClaim, it.Context, it.Owner); canonical != "" {
 			resolvedItems[i].Name = canonical
 		}
-		if modelStatus == evalStatusSupportedChange {
+		if handoff == evalStatusSupportedChange {
 			res.RequiredChanges = append(res.RequiredChanges, it.ID)
 		}
-		if modelStatus == evalStatusSupportedChange || modelStatus == evalStatusAlreadySatisfied || modelStatus == evalStatusExcludedNonDomain {
+		if handoff == evalStatusSupportedChange || handoff == evalStatusAlreadySatisfied || handoff == evalStatusExcludedNonDomain {
 			settledIDs[it.ID] = true
 		}
 	}
@@ -332,7 +335,7 @@ func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.Ubi
 	activeIDs := map[string]bool{}
 	hasRecordable := false
 	for i, it := range items {
-		st := res.Items[i].ModelStatus
+		st := res.Items[i].Handoff
 		if st == evalStatusSupportedChange || st == evalStatusRecordableQ || st == evalStatusAlreadySatisfied {
 			included[i] = true
 			activeIDs[it.ID] = true
@@ -345,7 +348,7 @@ func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.Ubi
 	for changed := true; changed; {
 		changed = false
 		for i, it := range items {
-			if included[i] || res.Items[i].ModelStatus != evalStatusExcludedNonDomain {
+			if included[i] || res.Items[i].Handoff != evalStatusExcludedNonDomain {
 				continue
 			}
 			if itemTouchesActiveLinks(it, items, included, links, activeIDs) {
@@ -360,7 +363,7 @@ func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.Ubi
 		if !included[i] {
 			continue
 		}
-		if res.Items[i].ModelStatus == evalStatusExcludedNonDomain {
+		if res.Items[i].Handoff == evalStatusExcludedNonDomain {
 			it.EvidenceOnly = true
 		}
 		recordable = append(recordable, it)
@@ -402,8 +405,8 @@ func (uc EvaluateDomain) attachImpactPreview(res *EvaluateResult, lang vocab.Ubi
 		res.Status = evalStatusAlreadySatisfied
 		res.RequiredChanges = []string{}
 		for i := range res.Items {
-			if res.Items[i].ModelStatus == evalStatusSupportedChange {
-				res.Items[i].ModelStatus = evalStatusAlreadySatisfied
+			if res.Items[i].Handoff == evalStatusSupportedChange {
+				res.Items[i].Handoff = evalStatusAlreadySatisfied
 			}
 		}
 		return
@@ -680,7 +683,7 @@ func exactOrAliasMatches(lang vocab.UbiquitousLanguage, ctx, name string) []voca
 	return out
 }
 
-func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.DiscoveryMatch) (string, string) {
+func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.DiscoveryMatch) (string, vocab.VerdictStatus, string) {
 	resolved := it.Claim
 	if resolved == conceptContextRelation {
 		for _, v := range rep.Verdicts {
@@ -698,33 +701,31 @@ func reconcileItemStatus(it EvaluateItem, rep ItemReport, matches []vocab.Discov
 		resolved = v.Concept
 	}
 	if len(rep.Conflicts) > 0 || (ok && v.Status == vocab.VerdictConflict) {
-		return resolved, evalStatusConflict
+		return resolved, vocab.VerdictConflict, evalHandoffNeedsResolution
 	}
 	if !ok {
-		return resolved, evalStatusUnresolved
+		return resolved, vocab.VerdictOpen, evalHandoffNeedsResolution
 	}
 	switch v.Status {
 	case vocab.VerdictSupported:
 		if cls, err := vocab.NewClassification(resolved, v.Status); err == nil && cls.RequiresSpecialization() {
-			return resolved, evalStatusUnresolved
+			return resolved, v.Status, evalHandoffNeedsResolution
 		}
 		if ArclintKind(resolved) == arclintKindNotRecorded {
-			return resolved, evalStatusExcludedNonDomain
+			return resolved, v.Status, evalStatusExcludedNonDomain
 		}
 		scoped := vocab.ScopeMatches(matches, resolved, it.Context, it.Owner)
 		if hasClassificationDisagreement(resolved, scoped) {
-			return resolved, evalStatusDisagreement
+			return resolved, v.Status, evalStatusDisagreement
 		}
 		if matchesExistingNoMutation(it, resolved, scoped) {
-			return resolved, evalStatusAlreadySatisfied
+			return resolved, v.Status, evalStatusAlreadySatisfied
 		}
-		return resolved, evalStatusSupportedChange
-	case vocab.VerdictDeferred:
-		return resolved, evalStatusDeferred
-	case vocab.VerdictContradicted:
-		return resolved, evalStatusContradicted
+		return resolved, v.Status, evalStatusSupportedChange
+	case vocab.VerdictDeferred, vocab.VerdictContradicted, vocab.VerdictOpen, vocab.VerdictPlausible, vocab.VerdictConflict:
+		return resolved, v.Status, evalHandoffNeedsResolution
 	default:
-		return resolved, evalStatusUnresolved
+		return resolved, v.Status, evalHandoffNeedsResolution
 	}
 }
 
@@ -798,19 +799,22 @@ func groupRankedQuestions(items []ItemReport) []GroupedQuestion {
 func summarizeEvaluateStatus(items []EvaluatedItem, hasProject bool) string {
 	hasChange, hasDisagree, hasConflict, hasUnresolved, hasDeferred, hasContra := hasProject, false, false, false, false, false
 	for _, it := range items {
-		switch it.ModelStatus {
-		case evalStatusConflict:
-			hasConflict = true
+		switch it.Handoff {
 		case evalStatusDisagreement:
 			hasDisagree = true
-		case evalStatusUnresolved:
-			hasUnresolved = true
-		case evalStatusDeferred:
-			hasDeferred = true
-		case evalStatusContradicted:
-			hasContra = true
 		case evalStatusSupportedChange, evalStatusRecordableQ:
 			hasChange = true
+		case evalHandoffNeedsResolution:
+			switch it.Verdict {
+			case vocab.VerdictConflict:
+				hasConflict = true
+			case vocab.VerdictDeferred:
+				hasDeferred = true
+			case vocab.VerdictContradicted:
+				hasContra = true
+			default:
+				hasUnresolved = true
+			}
 		}
 	}
 	switch {
@@ -834,7 +838,7 @@ func summarizeEvaluateStatus(items []EvaluatedItem, hasProject bool) string {
 func canPreviewDefine(items []EvaluatedItem, hasProject bool) bool {
 	hasAny := hasProject
 	for _, it := range items {
-		switch it.ModelStatus {
+		switch it.Handoff {
 		case evalStatusSupportedChange, evalStatusRecordableQ:
 			hasAny = true
 		case evalStatusAlreadySatisfied, evalStatusExcludedNonDomain:

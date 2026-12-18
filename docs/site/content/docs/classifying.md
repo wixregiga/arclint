@@ -12,11 +12,9 @@ Each reference ends with its standing: the tier of the work, where tier 1 may gr
 
 ## Business rule is an intake word
 
-A rule of the business as a domain expert states it, before the model has placed it. Once placed it is an invariant, when it must hold at all times for an aggregate or a value; an assertion, when it is a guarantee of one command of a root or one operation of a domain service; a specification, when experts pass the predicate around as a thing they name; or not a domain rule, when it is a programming guard or an application policy such as notifying or exporting. It is an intake word and is never recorded as its own section. [[1]](#ref-1)[[2]](#ref-2)[[3]](#ref-3)[[4]](#ref-4)[[5]](#ref-5)[[6]](#ref-6)
+A rule about the business problem itself. [[1]](#ref-1)
 
 Recorded as an invariant, an assertion, or a specification with one owner, or left unrecorded as an application policy or a guard.
-
-- **Fundamental.** A rule that holds only when one operation runs is recorded as an assertion on that operation, in the expert's words; a rule that spans aggregates and must hold at every instant has no owner and is a question for the domain expert. [[1]](#ref-1)[[7]](#ref-7)
 
 ## Rules: where a rule lives
 
@@ -24,56 +22,49 @@ A rule the model has placed is one of three things. Each is recorded under the o
 
 ### Invariant
 
-A consistency rule that must hold whenever the objects it constrains can be observed: an aggregate's invariants hold at the end of every operation on the aggregate, and a value object's invariants hold for every value that exists. The aggregate root, or the value object's constructor, is responsible for enforcing it, so that a state violating it is never reachable. In the code an invariant is stated as an assertion. [[8]](#ref-8)[[1]](#ref-1)[[5]](#ref-5)[[6]](#ref-6)
+A consistency rule that must hold in every valid observable state. [[2]](#ref-2)[[3]](#ref-3)
 
 **Recorded under** `invariants`. A map from key to statement, or to the statement and verified_by when tests verify it, recorded under the aggregate or value object that owns it; the owner is the nesting, never a reference.
 
 | Property | Required | Meaning |
 |---|---|---|
-| `key` | yes | The rule's name in kebab-case, unique within its owner and stable across edits: it is how a finding, a suppression, and a baseline refer to the rule. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case, so lines-frozen is enforced by EnsureLinesFrozen in Go, ensureLinesFrozen in TypeScript, and ensure_lines_frozen in Python and Rust. |
+| `key` | yes | The rule's name in kebab-case, unique within its owner and stable across edits. For an aggregate's invariant it also names the root method that enforces it: ensure followed by the key, spelled in the language's method case. |
 | `statement` | yes | The rule in the ubiquitous language, as a domain expert would state it. |
-| `verified_by` | no | The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name, as in internal/order/order_test.go:TestLinesFrozen. The check reads that each test exists, not what it proves. [[1]](#ref-1) |
+| `verified_by` | no | The automated tests that verify the rule, each spelled as its file's path from the repository root, a colon, and the test's name. [[4]](#ref-4) |
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `invariant/owned-by-aggregate-or-value-object` | An invariant is owned by exactly one recorded aggregate or value object; an invariant written under a member entity, an event, or under nothing, is rejected. [[8]](#ref-8)[[1]](#ref-1) | when the domain file loads |
-| `invariant/keyed-within-owner` | Every invariant carries a kebab-case key, unique within its owner and distinct from the owner's assertion keys; the parser rejects a key recorded twice under one owner, and the loader rejects an empty key or an empty statement. [[1]](#ref-1)[[5]](#ref-5) | when the domain file loads |
-| `invariant/key-names-the-rule` | An invariant's key names the rule it protects, in the ubiquitous language; a key that names only the act of checking (validate, check, verify, is-valid, check-rules, ensure, assert, guard) is rejected, because a name that describes the means says nothing about the effect. [[9]](#ref-9)[[10]](#ref-10) | when the domain file loads |
-| `invariant/enforced-at-every-mutation` | Every constructor and every command of the root calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants), so the invariant is evaluated at the completion of every state-mutating operation and a violation fails the operation; a root with no constructor has no door at which to enforce it. ArcLint's own convention, which no cited source states: "calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants)". [[8]](#ref-8)[[11]](#ref-11) | by `arclint check` |
-| `invariant/verified-by-names-tests` | Every entry of an invariant's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[1]](#ref-1) | when the domain file loads |
-| `invariant/verifying-tests-declared` | Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
-
-- **Fundamental.** Model true invariants in consistency boundaries; a rule that can tolerate a delay is not an invariant of the aggregate and belongs to eventual consistency outside it. [[8]](#ref-8)[[5]](#ref-5)[[6]](#ref-6)
-- Report a refused operation under the name of the rule that refused it, so that the interface tells which rule failed without a trace through the implementation. [[9]](#ref-9)
-- Keep the rule's logic on the aggregate or value object that owns it; a model whose objects are bags of getters and setters, with the rules pushed out to services, is anemic and has none of the benefits of a domain model. [[3]](#ref-3)[[8]](#ref-8)
+| `invariant/owned-by-aggregate-or-value-object` | An invariant is owned by exactly one recorded aggregate or value object; an invariant written under a member entity, an event, or under nothing, is rejected. [[2]](#ref-2)[[4]](#ref-4) | when the domain file loads |
+| `invariant/keyed-within-owner` | Every invariant carries a kebab-case key, unique within its owner and distinct from the owner's assertion keys; the parser rejects a key recorded twice under one owner, and the loader rejects an empty key or an empty statement. [[4]](#ref-4)[[5]](#ref-5) | when the domain file loads |
+| `invariant/key-names-the-rule` | An invariant's key names the rule it protects, in the ubiquitous language; a key that names only the act of checking (validate, check, verify, is-valid, check-rules, ensure, assert, guard) is rejected, because a name that describes the means says nothing about the effect. [[6]](#ref-6)[[7]](#ref-7) | when the domain file loads |
+| `invariant/enforced-at-every-mutation` | Every constructor and every command of the root calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants), so the invariant is evaluated at the completion of every state-mutating operation and a violation fails the operation; a root with no constructor has no door at which to enforce it. ArcLint's own convention, which no cited source states: "calls the ensure method of the aggregate's invariant, directly or through the root's own pure ensure-invariants dispatcher (ensureInvariants, EnsureInvariants, #ensureInvariants, ensure_invariants, or _ensure_invariants)". [[2]](#ref-2)[[8]](#ref-8) | by `arclint check` |
+| `invariant/verified-by-names-tests` | Every entry of an invariant's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[4]](#ref-4) | when the domain file loads |
+| `invariant/verifying-tests-declared` | Every test an invariant's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[4]](#ref-4) | by `arclint check` |
 
 ### Assertion
 
-A stated post-condition of an operation or invariant of a class or aggregate, made explicit so that the effect of an operation can be known without tracing its implementation. Assertions define the contracts of services and entity modifiers and the invariants on aggregates; where they cannot be coded directly, they are written as automated unit tests. [[1]](#ref-1)[[12]](#ref-12)[[13]](#ref-13)
+An explicit statement of an operation's guarantee or an invariant. [[4]](#ref-4)
 
 **Recorded under** `assertions`. A map keyed by the assertion's name, recorded under the aggregate whose command it constrains or under the domain service whose operation it constrains; the assertions of a service are its contract.
 
 | Property | Required | Meaning |
 |---|---|---|
-| `key` | yes | The assertion's name in kebab-case, unique within its owner; it names the check of this guarantee: the owner's method assert followed by the key, spelled in the language's method case (AssertHasLines, assertHasLines, assert_has_lines). |
+| `key` | yes | The assertion's name in kebab-case, unique within its owner; it names the check of this guarantee: the owner's method assert followed by the key, spelled in the language's method case. |
 | `on` | yes | The operation the guarantee belongs to: a command of the root, or an operation of the service. |
-| `statement` | yes | The guarantee as the domain expert states it, in the ubiquitous language (Only an active tenant offers an invitation); it is recorded in the expert's words and never rewritten into a post-condition, because on already names the operation. |
-| `verified_by` | no | The automated tests that verify the guarantee, each spelled as its file's path from the repository root, a colon, and the test's name. [[1]](#ref-1)[[14]](#ref-14) |
+| `statement` | yes | The guarantee as the domain expert states it, in the ubiquitous language. |
+| `verified_by` | no | The automated tests that verify the guarantee, each spelled as its file's path from the repository root, a colon, and the test's name. [[4]](#ref-4)[[9]](#ref-9) |
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `assertion/names-owner-operation-and-check` | An assertion carries a statement, names the operation it constrains, and carries a key naming the method that checks it. [[1]](#ref-1) | when the domain file loads |
-| `assertion/owned-by-an-aggregate-or-service` | An assertion is recorded under one aggregate or one domain service; an assertion under a value object, a member entity, or nothing is rejected. [[1]](#ref-1) | when the domain file loads |
-| `assertion/checked-by-its-operation` | The owner of an assertion, the aggregate's root or the domain service, declares both the operation the assertion names and the checking method (assert followed by the key in the language's method case), and the operation calls the checking method. ArcLint's own convention, which no cited source states: "the checking method (assert followed by the key in the language's method case)". [[14]](#ref-14)[[1]](#ref-1) | by `arclint check` |
-| `assertion/verified-by-names-tests` | Every entry of an assertion's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[1]](#ref-1) | when the domain file loads |
-| `assertion/verifying-tests-declared` | Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[1]](#ref-1) | by `arclint check` |
-
-- **Fundamental.** State post-conditions of operations and invariants of classes and aggregates explicitly; where they cannot be coded directly, write automated unit tests for them. [[1]](#ref-1)
-- Seek models with coherent sets of concepts that lead a developer to infer the intended assertions. [[1]](#ref-1)[[15]](#ref-15)
+| `assertion/names-owner-operation-and-check` | An assertion carries a statement, names the operation it constrains, and carries a key naming the method that checks it. [[4]](#ref-4) | when the domain file loads |
+| `assertion/owned-by-an-aggregate-or-service` | An assertion is recorded under one aggregate or one domain service; an assertion under a value object, a member entity, or nothing is rejected. [[4]](#ref-4) | when the domain file loads |
+| `assertion/checked-by-its-operation` | The owner of an assertion, the aggregate's root or the domain service, declares both the operation the assertion names and the checking method (assert followed by the key in the language's method case), and the operation calls the checking method. ArcLint's own convention, which no cited source states: "the checking method (assert followed by the key in the language's method case)". [[9]](#ref-9)[[4]](#ref-4) | by `arclint check` |
+| `assertion/verified-by-names-tests` | Every entry of an assertion's verified_by names one test: its file's path from the repository root, a colon, and its name. An entry missing either part, a path absolute or outside the repository, or a repeated entry is rejected. [[4]](#ref-4) | when the domain file loads |
+| `assertion/verifying-tests-declared` | Every test an assertion's verified_by names is declared in its file: in Go, a test go test runs; in Python, a def test function or Class.test_name method; in Rust, a #[test] function top-level or inside a #[cfg(test)] module; in TypeScript, the name written in the file. Existence is checked, not proof. [[4]](#ref-4) | by `arclint check` |
 
 ### Specification
 
-A predicate-like value object that tells whether a candidate object matches some criteria, separating the statement of what kind of objects can be selected from the object that does the selecting. It answers through one operation, isSatisfiedBy, and can be combined with other specifications. [[16]](#ref-16)[[2]](#ref-2)
+A criterion for matching candidates, expressed separately from the candidates. [[10]](#ref-10)
 
 **Recorded under** `specifications`.
 
@@ -84,7 +75,7 @@ A predicate-like value object that tells whether a candidate object matches some
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `specification/satisfaction-method` | A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by). [[16]](#ref-16) | by `arclint check` |
+| `specification/satisfaction-method` | A specification is a declared type carrying a satisfaction method (SatisfiedBy, satisfiedBy, satisfied_by, or is_satisfied_by). [[11]](#ref-11) | by `arclint check` |
 
 ## Behavior: which operation carries it
 
@@ -92,23 +83,19 @@ A rule is checked by an operation. These are the operations a model and the appl
 
 ### Command
 
-An operation of an aggregate root that changes the state of that one aggregate and returns no domain information, named for what it does in the ubiquitous language. It is never a setter, and it is never the request a use case receives. [[17]](#ref-17)[[18]](#ref-18)
+An operation that changes observable state under command-query separation. [[12]](#ref-12)[[13]](#ref-13)
 
 **Recording:** A command has no entry of its own; its name is the `on` of the assertions recorded under its aggregate.
 
-- **Fundamental.** Keep commands very simple and let them return no domain information; the logic they rely on belongs in queries, which have no side effects. [[17]](#ref-17)
-
 ### Query
 
-An operation of an aggregate or a value object that returns a result and changes no observable state; Evans calls it a side-effect-free function. No operation is both a query and a command. [[17]](#ref-17)[[18]](#ref-18)
+An operation that returns a result without observable changes. [[14]](#ref-14)
 
 **Recording:** A query is not recorded; a predicate experts name and pass around is recorded as a specification instead.
 
-- **Fundamental.** Place as much of the logic as possible into queries, operations that return results with no observable side effects. [[17]](#ref-17)
-
 ### Domain Service
 
-A standalone operation in the domain for a significant process or transformation that is not a natural responsibility of an entity or value object, given a name that is part of the ubiquitous language and a contract stated as assertions. It makes a business decision that no one aggregate or value can make alone; it may read through repositories, but it never commits and never publishes. ArcLint's own convention, which no cited source states: "it never commits and never publishes". [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21)
+A standalone domain operation without a natural entity or value owner. [[9]](#ref-9)[[15]](#ref-15)
 
 **Recorded under** `services`. A map keyed by the service's name; its assertions are its contract, each on one operation of the service.
 
@@ -116,32 +103,23 @@ A standalone operation in the domain for a significant process or transformation
 |---|---|---|
 | `name` | yes | The service's name, the name of its type in the code; the map key. |
 | `definition` | yes | The business decision it makes and across which aggregates. |
-| `assertions` | no | The service's contract: a map keyed by the assertion's name, each with on (the operation of the service) and statement, checked by the service's method assert followed by the key in the language's method case. |
+| `assertions` | no | The service's contract: a map keyed by the assertion's name, each with on and statement. |
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `domain_service/declared` | A recorded service is a declared type spelled with the service's name in the language's type case. [[14]](#ref-14) | by `arclint check` |
-| `domain_service/not-held-by-aggregates` | No aggregate root or member entity declares a field whose type is a recorded domain service; a service reaches an aggregate only as a parameter of one command. [[22]](#ref-22)[[23]](#ref-23) | by `arclint check` |
-| `domain_service/records-an-assertion` | A recorded domain service records at least one assertion, a guarantee of one of its operations; an invariant holds at all times for an aggregate or a value. The rule reads only the recording, never the code's interfaces or protocols. [[14]](#ref-14)[[1]](#ref-1) | by `arclint check` |
-
-- **Fundamental.** Try the thing first; a service exists only for a business decision that no entity or value object naturally owns, and the more behavior the services hold, the less the model does. [[14]](#ref-14)[[3]](#ref-3)
-- **Fundamental.** Name the service and its operations for their effect and purpose in the ubiquitous language, never for the means; a name ending in Manager, Helper, Handler, or Processor names no effect. [[14]](#ref-14)[[9]](#ref-9)
-- A service holds collaborators (repositories, other services, a clock) and never state that survives an invocation; Evans no longer holds statelessness to be necessary, and Vernon's services hold repositories. [[19]](#ref-19)[[24]](#ref-24)[[25]](#ref-25)
-- Use a domain service for an operation that spans aggregates; look up what it needs ahead of invoking aggregate behavior, and pass a service into a command only for a dependency resolution the aggregate itself must double-dispatch. [[24]](#ref-24)[[26]](#ref-26)
+| `domain_service/declared` | A recorded service is a declared type spelled with the service's name in the language's type case. [[9]](#ref-9) | by `arclint check` |
+| `domain_service/not-held-by-aggregates` | No aggregate root or member entity declares a field whose type is a recorded domain service; a service reaches an aggregate only as a parameter of one command. [[16]](#ref-16)[[17]](#ref-17) | by `arclint check` |
+| `domain_service/records-an-assertion` | A recorded domain service records at least one assertion, a guarantee of one of its operations; an invariant holds at all times for an aggregate or a value. The rule reads only the recording, never the code's interfaces or protocols. [[9]](#ref-9)[[4]](#ref-4) | by `arclint check` |
 
 ### Application Service
 
-An operation of the application layer that runs one use case flow: it translates the request into domain values, fetches aggregates through repositories, invokes their commands or one domain service, commits, and publishes what happened, holding application logic that is not business logic and never the domain rules themselves. Use case is the same thing seen from the request; the two words are not two kinds. [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30)
+An operation that coordinates work for a use case without deciding business rules. [[18]](#ref-18)[[15]](#ref-15)
 
-**Recording:** Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them, and a business rule found in one is a finding for the librarian, not an entry.
-
-- **Fundamental.** Keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service. [[3]](#ref-3)[[27]](#ref-27)
-- Notifying, exporting, retrying, and transaction control are application logic, sometimes called workflow logic; they belong here and are never recorded as domain rules. [[4]](#ref-4)
-- Name the use case for the action it performs, and name its input type for the request (ProvisionTenantRequest), never with the word command, which names a state-changing operation of a root. ArcLint's own convention, which no cited source states: "never with the word command". [[29]](#ref-29)[[18]](#ref-18)
+**Recording:** Application services are the use cases of the application Zone in rules.arclint.yaml; the domain file does not record them.
 
 ### Domain Event
 
-A full-fledged part of the domain model representing something that happened in the domain that domain experts care about, as distinct from a system event. It is ordinarily immutable, being a record of the past, and typically carries the time it occurred and the identities of the entities involved. [[31]](#ref-31)[[32]](#ref-32)[[33]](#ref-33)
+Something that happened in the domain and matters to domain experts. [[19]](#ref-19)[[20]](#ref-20)
 
 **Recorded under** `events`. A map keyed by the event's name.
 
@@ -153,14 +131,9 @@ A full-fledged part of the domain model representing something that happened in 
 
 | Rule | What holds | Checked |
 |---|---|---|
-| `domain_event/raised-by-an-aggregate` | An event that records what raises it names an aggregate of its own context; an event raised by a value object, a service, or a name the context does not record is rejected. [[31]](#ref-31)[[34]](#ref-34) | when the domain file loads |
-| `domain_event/declared` | A recorded event is a declared type spelled with the event's name in the language's type case. [[31]](#ref-31) | by `arclint check` |
-| `domain_event/no-setters` | An event declares no method whose name begins with set; a record of the past is not edited. [[31]](#ref-31)[[32]](#ref-32)[[35]](#ref-35) | by `arclint check` |
-| `domain_event/occurrence-time` | An event declares a field carrying the time it occurred. [[31]](#ref-31)[[32]](#ref-32)[[35]](#ref-35) | not yet; waits for the `field-declarations` milestone |
-| `domain_event/immutable` | Every field of an event is immutable after construction. [[31]](#ref-31)[[32]](#ref-32) | not yet; waits for the `field-mutability` milestone |
-
-- Name an event in the past tense for what happened, and name a time point clearly for which time it is, occurrence or notice. [[32]](#ref-32)[[36]](#ref-36)
-- **Fundamental.** Ignore irrelevant domain activity; make explicit the events the domain experts want to track or be notified of, or which are associated with state change in other model objects. [[31]](#ref-31)
+| `domain_event/raised-by-an-aggregate` | An event that records what raises it names an aggregate of its own context; an event raised by a value object, a service, or a name the context does not record is rejected. [[19]](#ref-19)[[21]](#ref-21) | when the domain file loads |
+| `domain_event/declared` | A recorded event is a declared type spelled with the event's name in the language's type case. [[19]](#ref-19) | by `arclint check` |
+| `domain_event/no-setters` | An event declares no method whose name begins with set; a record of the past is not edited. [[19]](#ref-19)[[22]](#ref-22)[[23]](#ref-23) | by `arclint check` |
 
 ## Where each rule lives
 
@@ -176,7 +149,7 @@ The example column quotes the worked example's `domain.arclint.yaml`; the Go, Ty
 | delivery policy: notify, export, retry, commit | not recorded | application service, or a subscriber to a domain event | plain code | publishing the events after the unit of work | `Execute` | `execute` | `execute` |  |
 | programming guard: a nil check, a parse failure | not recorded | the code that needs it | plain code |  |  |  |  |  |
 
-The application service is the one place a rule never lives: keep it thin; it coordinates tasks and delegates work to domain objects, contains no business rules or knowledge, and holds no state reflecting the business situation. If deleting every step it takes would lose a business decision, that decision belongs to an aggregate or a domain service. [[3]](#ref-3)[[27]](#ref-27)
+The application service is the one place a rule never lives: an operation that coordinates work for a use case without deciding business rules. [[18]](#ref-18)[[15]](#ref-15)
 
 ## Provisioning a tenant, top to bottom
 
@@ -902,21 +875,21 @@ When the input does not say where a rule lives, the domain-librarian skill asks 
 
 | Question | Decides | Defined by |
 |---|---|---|
-| Does <X> have an identity that survives attribute changes, or are two <X> with the same values interchangeable? | entity vs value_object | Entity [[37]](#ref-37)[[19]](#ref-19)[[38]](#ref-38)<br>Value Object [[39]](#ref-39)[[40]](#ref-40)[[19]](#ref-19)[[41]](#ref-41) |
-| What is <Identity> made of? If any part can change while the <X> stays the same, the identity cannot be that part. | identity vs attribute (entity) | Entity [[37]](#ref-37)[[19]](#ref-19)[[38]](#ref-38) |
+| Does <X> have an identity that survives attribute changes, or are two <X> with the same values interchangeable? | entity vs value_object | Entity [[24]](#ref-24)<br>Value Object [[25]](#ref-25)[[26]](#ref-26) |
+| What is <Identity> made of? If any part can change while the <X> stays the same, the identity cannot be that part. | identity vs attribute (entity) | Entity [[24]](#ref-24) |
 | What must never be violated about <X>, even for an instant? | invariants and owner |  |
-| Does <rule> hold even while nothing runs, or only when <operation> runs? | invariant vs assertion | Invariant [[8]](#ref-8)[[1]](#ref-1)[[5]](#ref-5)[[6]](#ref-6)<br>Assertion [[1]](#ref-1)[[12]](#ref-12)[[13]](#ref-13) |
-| Which operation guarantees <rule>, and who performs it: one aggregate, or a process that spans aggregates? | assertion owner (aggregate vs domain_service) | Aggregate [[8]](#ref-8)[[42]](#ref-42)[[43]](#ref-43)[[44]](#ref-44)[[45]](#ref-45)<br>Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21) |
-| Which domain service performs <X>, and which operations does it offer, each named for its effect in the ubiquitous language? | the domain_service and its operations, each the on of its assertions | Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21) |
-| Does <X> change anything, or does it only answer a question? | command vs query | Command [[17]](#ref-17)[[18]](#ref-18)<br>Query [[17]](#ref-17)[[18]](#ref-18) |
-| Can one <Aggregate> do <X> with what it already holds, or does <X> need another aggregate or knowledge none of them holds? | command vs domain_service | Command [[17]](#ref-17)[[18]](#ref-18)<br>Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21) |
-| Is <X> a result the business names, or a step the software takes to deliver one? | domain_service vs application_service | Domain Service [[14]](#ref-14)[[19]](#ref-19)[[20]](#ref-20)[[21]](#ref-21)<br>Application Service [[27]](#ref-27)[[28]](#ref-28)[[3]](#ref-3)[[29]](#ref-29)[[30]](#ref-30) |
-| Do experts pass this predicate around as a thing they name, rather than as a rule that simply holds? | specification vs invariant or assertion | Specification [[16]](#ref-16)[[2]](#ref-2)<br>Invariant [[8]](#ref-8)[[1]](#ref-1)[[5]](#ref-5)[[6]](#ref-6)<br>Assertion [[1]](#ref-1)[[12]](#ref-12)[[13]](#ref-13) |
+| Does <rule> hold even while nothing runs, or only when <operation> runs? | invariant vs assertion | Invariant [[2]](#ref-2)[[3]](#ref-3)<br>Assertion [[4]](#ref-4) |
+| Which operation guarantees <rule>, and who performs it: one aggregate, or a process that spans aggregates? | assertion owner (aggregate vs domain_service) | Aggregate [[2]](#ref-2)[[27]](#ref-27)[[3]](#ref-3)[[28]](#ref-28)[[29]](#ref-29)<br>Domain Service [[9]](#ref-9)[[15]](#ref-15) |
+| Which domain service performs <X>, and which operations does it offer, each named for its effect in the ubiquitous language? | the domain_service and its operations, each the on of its assertions | Domain Service [[9]](#ref-9)[[15]](#ref-15) |
+| Does <X> change anything, or does it only answer a question? | command vs query | Command [[12]](#ref-12)[[13]](#ref-13)<br>Query [[14]](#ref-14) |
+| Can one <Aggregate> do <X> with what it already holds, or does <X> need another aggregate or knowledge none of them holds? | command vs domain_service | Command [[12]](#ref-12)[[13]](#ref-13)<br>Domain Service [[9]](#ref-9)[[15]](#ref-15) |
+| Is <X> a result the business names, or a step the software takes to deliver one? | domain_service vs application_service | Domain Service [[9]](#ref-9)[[15]](#ref-15)<br>Application Service [[18]](#ref-18)[[15]](#ref-15) |
+| Do experts pass this predicate around as a thing they name, rather than as a rule that simply holds? | specification vs invariant or assertion | Specification [[10]](#ref-10)<br>Invariant [[2]](#ref-2)[[3]](#ref-3)<br>Assertion [[4]](#ref-4) |
 | Is this a property of the value itself (constructor) or of the cluster that must stay consistent on every command? | value integrity vs cluster invariant |  |
 | Would you say this to an expert who never saw the language? | domain contract vs programming-only guard |  |
 | When <X> changes, what else must change in the same transaction? | aggregate boundary |  |
-| Does the business care about <X>'s lifecycle (created, changed, closed)? | entity vs value_object vs domain_event | Entity [[37]](#ref-37)[[19]](#ref-19)[[38]](#ref-38)<br>Value Object [[39]](#ref-39)[[40]](#ref-40)[[19]](#ref-19)[[41]](#ref-41)<br>Domain Event [[31]](#ref-31)[[32]](#ref-32)[[33]](#ref-33) |
-| Which people/teams use the term <X>, and do they mean the same thing? | bounded_context assignment | Bounded Context [[46]](#ref-46)[[47]](#ref-47)[[48]](#ref-48)[[49]](#ref-49) |
+| Does the business care about <X>'s lifecycle (created, changed, closed)? | entity vs value_object vs domain_event | Entity [[24]](#ref-24)<br>Value Object [[25]](#ref-25)[[26]](#ref-26)<br>Domain Event [[19]](#ref-19)[[20]](#ref-20) |
+| Which people/teams use the term <X>, and do they mean the same thing? | bounded_context assignment | Bounded Context [[30]](#ref-30)[[31]](#ref-31) |
 
 ### When the input conflicts with the record
 
@@ -932,7 +905,7 @@ The rules the skill applies to turn what an expert said into recorded terms.
 | Rule | States | Example |
 |---|---|---|
 | `identity-test` | Concept keeps its business identity while attributes change -> entity. | order keeps its number when status changes |
-| `identity-regardless-of-history` | Define a means of distinguishing each object regardless of its form or history. The model decides what sameness is. An identifier may come from outside the system, or it may be a symbol created for the system. A part that can change while the object stays the same is not part of its identity. [[37]](#ref-37) | an order keeps its id when its status changes; a username is the identity only when no operation changes it |
+| `identity-regardless-of-history` | Define a means of distinguishing each object regardless of its form or history. The model decides what sameness is. An identifier may come from outside the system, or it may be a symbol created for the system. A part that can change while the object stays the same is not part of its identity. [[32]](#ref-32) | an order keeps its id when its status changes; a username is the identity only when no operation changes it |
 | `value-test` | Two instances with identical values are interchangeable -> value_object. | any two USD 10 amounts are the same money |
 | `invariant-ownership` | First establish a domain consistency rule and its capable owner; must-always/must-never wording alone does not establish one. Contributor workflow, host guarantees, delivery validation and programming guards are not automatically invariants or assertions. A justified rule holding at all observable times -> the owner's invariants, keyed; a justified guarantee of a named domain operation -> the owner's assertions, keyed, with on: the aggregate's for its command, the domain service's for its operation. A value object's key names value integrity checked at construction; an aggregate's key names the root method that enforces the cluster rule. | total = sum of lines -> Order.invariants.total-is-sum-of-lines; every tier priced before Publish -> Order.assertions.tiers-priced on Publish |
 | `specification-as-thing` | Experts pass the predicate around as a thing -> specifications, a type with SatisfiedBy; never a flag on a value object and never an invariant. | preferred customer is handed to pricing as a spec, not inlined as a must-always |
@@ -960,17 +933,17 @@ Some rules are left unenforced on purpose. Each is recorded in the meta-model wi
 
 Each basis is labeled by the tier of the work it cites, or as an owner decision:
 
-- **Tier 1:** the canonical works: Evans 2003 and 2015, Vernon 2013 and his papers and sample code, Evans and Fowler 1997.
+- **Tier 1:** the canonical works: Evans 2015, Vernon 2013 and his papers, Evans and Fowler 1997, Jacobson 2023.
 - **Tier 2:** published books and Fowler's bliki.
 - **Tier 3:** practitioner blogs, which may only illustrate.
 - **Owner decision:** a decision the project's owner recorded in an arclint issue.
 
 | Declined | Not enforced | Why | Basis |
 |---|---|---|---|
-| `factory/required-for-every-aggregate` | Every recorded aggregate names a factory. | Evans calls for a factory only "When creation of an entire, internally consistent aggregate, or a large value object, becomes complicated or reveals too much of the internal structure". An aggregate whose root constructs it plainly needs none. A factory an aggregate does record is still checked by factory/declared. | Tier 1 [[50]](#ref-50) |
-| `repository/required-for-every-aggregate` | Every recorded aggregate names a repository. | Evans says "Provide repositories only for aggregate roots that actually need direct access". An aggregate that nothing looks up directly needs none. A repository an aggregate does record is still checked by repository/for-aggregate-roots-only and repository/declared. | Tier 1 [[28]](#ref-28) |
-| `value_object/records-an-invariant` | Every recorded value object records at least one invariant. | No source requires a value object to carry a rule. The pattern asks a value object to express the meaning of its attributes, to be immutable, and to offer side-effect-free functions; it asks for no rule. Assertions allow "invariants of classes" without requiring one. A value object may record invariants, and value_object/constructed-through-one-door checks the ones it records. | Tier 1 [[39]](#ref-39)<br>Tier 1 [[1]](#ref-1) |
-| `assertion/owned-by-an-application-operation` | An assertion is recorded on an operation of an application service. | An assertion is a business guarantee, and the application layer holds none: it "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects" (Evans, quoted by Fowler), and its logic is what Stafford calls "workflow logic". Evans isolates the domain model from "the user interface, application, and infrastructure code". An assertion belongs to an aggregate or a domain service, and the domain file records no application service. | Tier 1 [[27]](#ref-27)<br>Tier 2 [[3]](#ref-3)<br>Tier 2 [[4]](#ref-4) |
+| `factory/required-for-every-aggregate` | Every recorded aggregate names a factory. | Evans calls for a factory only "When creation of an entire, internally consistent aggregate, or a large value object, becomes complicated or reveals too much of the internal structure". An aggregate whose root constructs it plainly needs none. A factory an aggregate does record is still checked by factory/declared. | Tier 1 [[33]](#ref-33) |
+| `repository/required-for-every-aggregate` | Every recorded aggregate names a repository. | Evans says "Provide repositories only for aggregate roots that actually need direct access". An aggregate that nothing looks up directly needs none. A repository an aggregate does record is still checked by repository/for-aggregate-roots-only and repository/declared. | Tier 1 [[34]](#ref-34) |
+| `value_object/records-an-invariant` | Every recorded value object records at least one invariant. | No source requires a value object to carry a rule. The pattern asks a value object to express the meaning of its attributes, to be immutable, and to offer side-effect-free functions; it asks for no rule. Assertions allow "invariants of classes" without requiring one. A value object may record invariants, and value_object/constructed-through-one-door checks the ones it records. | Tier 1 [[25]](#ref-25)<br>Tier 1 [[4]](#ref-4) |
+| `assertion/owned-by-an-application-operation` | An assertion is recorded on an operation of an application service. | An assertion is a business guarantee, and the application layer holds none: it "does not contain business rules or knowledge, but only coordinates tasks and delegates work to collaborations of domain objects" (Evans, quoted by Fowler), and its logic is what Stafford calls "workflow logic". Evans isolates the domain model from "the user interface, application, and infrastructure code". An assertion belongs to an aggregate or a domain service, and the domain file records no application service. | Tier 1 [[35]](#ref-35)<br>Tier 2 [[36]](#ref-36)<br>Tier 2 [[37]](#ref-37) |
 | `assertion/checked-before-any-change` | An operation calls the method that checks its assertion before any call that changes state. | The check would need to know which calls change things, and no fact arclint observes says so in every language. | Owner decision, [#128](https://github.com/wixregiga/arclint/issues/128) |
 | `domain_service/no-effect-parameters` | A domain operation takes no function parameter that carries out an effect. | Evans asks the domain to decide without side effects (DDD Reference 2015, p. 21) but does not name function-typed parameters; a built-in rule would rest on functional-style guidance, which belongs in a Pattern. The design review flags the callback shape instead. | Owner decision, [#169](https://github.com/wixregiga/arclint/issues/169) |
 | `ubiquitous_language/normative-wording-is-a-rule` | A definition worded with must, always, or never is reported as a rule recorded in the wrong place. | Must-always or must-never wording alone does not establish a rule; the librarian places a rule only after establishing domain consistency and an owner, as its invariant-ownership distillation rule says. A limit on the length of definitions and statements keeps rules out of long definitions instead. | Owner decision, [#125](https://github.com/wixregiga/arclint/issues/125) |
@@ -979,53 +952,40 @@ Each basis is labeled by the tier of the work it cites, or as an owner decision:
 
 ## References
 
-1. <span id="ref-1"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 22, Assertions <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-2. <span id="ref-2"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 25, Declarative Design <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-3. <span id="ref-3"></span>Martin Fowler, AnemicDomainModel (2003-11-25) <https://martinfowler.com/bliki/AnemicDomainModel.html> (tier 2, read)
-4. <span id="ref-4"></span>Randy Stafford, Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt) (2002) <https://www.informit.com/articles/article.aspx?p=1398617&seqNum=4> (tier 2, read)
+1. <span id="ref-1"></span>Randy Stafford, Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt) (2002), Kinds of Business Logic (tier 2, read)
+2. <span id="ref-2"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 16, Aggregates (tier 1, read)
+3. <span id="ref-3"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 353, Model True Invariants in Consistency Boundaries (tier 1, read)
+4. <span id="ref-4"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 22, Assertions (tier 1, read)
 5. <span id="ref-5"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 10, p. 353 (tier 1, unverified page)
-6. <span id="ref-6"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 353, Rule: Model True Invariants in Consistency Boundaries <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-7. <span id="ref-7"></span>Vaughn Vernon, Effective Aggregate Design Part II: Making Aggregates Work Together (2011), p. 8, Rule: Use Eventual Consistency Outside the Boundary <https://www.dddcommunity.org/wp-content/uploads/files/pdf_articles/Vernon_2011_2.pdf> (tier 1, read)
-8. <span id="ref-8"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 16, Aggregates <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-9. <span id="ref-9"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 20, Intention-Revealing Interfaces <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-10. <span id="ref-10"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 4, Ubiquitous Language <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-11. <span id="ref-11"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 10, p. 354 (tier 1, unverified page)
-12. <span id="ref-12"></span>Eric Evans, Domain-Driven Design: Tackling Complexity in the Heart of Software (2003), ch. 10, p. 255 (tier 1, unverified page)
-13. <span id="ref-13"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 5, p. 208 (tier 1, unverified page)
-14. <span id="ref-14"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 14, Services <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-15. <span id="ref-15"></span>Eric Evans, Domain-Driven Design: Tackling Complexity in the Heart of Software (2003), ch. 10, p. 256 (tier 1, unverified page)
-16. <span id="ref-16"></span>Eric Evans and Martin Fowler, Specifications (1997), p. 2 <https://martinfowler.com/apsupp/spec.pdf> (tier 1, read)
-17. <span id="ref-17"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 21, Side-Effect-Free Functions <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-18. <span id="ref-18"></span>Martin Fowler, CommandQuerySeparation (2005-12-05) <https://martinfowler.com/bliki/CommandQuerySeparation.html> (tier 2, read)
-19. <span id="ref-19"></span>Martin Fowler, EvansClassification (2005-12-14) <https://martinfowler.com/bliki/EvansClassification.html> (tier 2, read)
-20. <span id="ref-20"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 7, p. 267 (tier 1, unverified page)
-21. <span id="ref-21"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. xxxix, Guide to This Book <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-22. <span id="ref-22"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 387, Avoid Dependency Injection <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-23. <span id="ref-23"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 363, Rule: Reference Other Aggregates by Identity <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-24. <span id="ref-24"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 7, p. 268 (tier 1, unverified page)
-25. <span id="ref-25"></span>Vaughn Vernon, IDDD_Samples, identity and access context (commit 9b27b11) (2022-03-26) <https://github.com/VaughnVernon/IDDD_Samples> (tier 1, read)
-26. <span id="ref-26"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 362, Rule: Reference Other Aggregates by Identity <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-27. <span id="ref-27"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-28. <span id="ref-28"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 17, Repositories <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-29. <span id="ref-29"></span>Vaughn Vernon, Getting Started with Domain-Driven Design (Implementing Domain-Driven Design, chapter 1 excerpt) (2013), How To Do DDD <https://www.informit.com/articles/article.aspx?p=1944876&seqNum=3> (tier 1, read)
-30. <span id="ref-30"></span>Randy Stafford, Service Layer (2002) <https://martinfowler.com/eaaCatalog/serviceLayer.html> (tier 2, read)
-31. <span id="ref-31"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 13, Domain Events <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-32. <span id="ref-32"></span>Martin Fowler, Domain Event (2005-12-12) <https://martinfowler.com/eaaDev/DomainEvent.html> (tier 2, read)
-33. <span id="ref-33"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 285 (tier 1, unverified page)
-34. <span id="ref-34"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 287 (tier 1, unverified page)
-35. <span id="ref-35"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 291 (tier 1, unverified page)
-36. <span id="ref-36"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 288 (tier 1, unverified page)
-37. <span id="ref-37"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 11, Entities <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-38. <span id="ref-38"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 5, p. 171 (tier 1, unverified page)
-39. <span id="ref-39"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 12, Value Objects <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-40. <span id="ref-40"></span>Martin Fowler, ValueObject (2016-11-14) <https://martinfowler.com/bliki/ValueObject.html> (tier 2, read)
-41. <span id="ref-41"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 6, p. 219 (tier 1, unverified page)
-42. <span id="ref-42"></span>Martin Fowler, DDD_Aggregate (2013-04-23) <https://martinfowler.com/bliki/DDD_Aggregate.html> (tier 2, read)
-43. <span id="ref-43"></span>Eric Evans, Domain-Driven Design: Tackling Complexity in the Heart of Software (2003), ch. 6, p. 127 (tier 1, unverified page)
-44. <span id="ref-44"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 10, p. 347 (tier 1, unverified page)
-45. <span id="ref-45"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 347, Aggregates <https://ptgmedia.pearsoncmg.com/images/9780321834577/samplepages/0321834577.pdf> (tier 1, read)
-46. <span id="ref-46"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. vi, Definitions <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-47. <span id="ref-47"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 2, Bounded Context <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
-48. <span id="ref-48"></span>Martin Fowler, BoundedContext (2014-01-15) <https://martinfowler.com/bliki/BoundedContext.html> (tier 2, read)
-49. <span id="ref-49"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 2, p. 62 (tier 1, unverified page)
-50. <span id="ref-50"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 18, Factories <https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf> (tier 1, read)
+6. <span id="ref-6"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 20, Intention-Revealing Interfaces (tier 1, read)
+7. <span id="ref-7"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 4, Ubiquitous Language (tier 1, read)
+8. <span id="ref-8"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 10, p. 354 (tier 1, unverified page)
+9. <span id="ref-9"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 14, Services (tier 1, read)
+10. <span id="ref-10"></span>Eric Evans and Martin Fowler, Specifications (1997), p. 1, Introduction (tier 1, read)
+11. <span id="ref-11"></span>Eric Evans and Martin Fowler, Specifications (1997), p. 2 (tier 1, read)
+12. <span id="ref-12"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 21, Side-Effect-Free Functions (tier 1, read)
+13. <span id="ref-13"></span>Martin Fowler, CommandQuerySeparation (2005-12-05), Commands (tier 2, read)
+14. <span id="ref-14"></span>Martin Fowler, CommandQuerySeparation (2005-12-05), Queries (tier 2, read)
+15. <span id="ref-15"></span>Martin Fowler, AnemicDomainModel (2003-11-25), Application Layer, quoting Evans (tier 2, read)
+16. <span id="ref-16"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 387, Avoid Dependency Injection (tier 1, read)
+17. <span id="ref-17"></span>Vaughn Vernon, Implementing Domain-Driven Design, publisher sample pages (front matter, chapter 10 pp. 347-388, index pp. 589-612) (2013), p. 363, Rule: Reference Other Aggregates by Identity (tier 1, read)
+18. <span id="ref-18"></span>Vaughn Vernon, Getting Started with Domain-Driven Design (Implementing Domain-Driven Design, chapter 1 excerpt) (2013), How To Do DDD (tier 1, read)
+19. <span id="ref-19"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 13, Domain Events (tier 1, read)
+20. <span id="ref-20"></span>Martin Fowler, Domain Event (2005-12-12), Domain Event (tier 2, read)
+21. <span id="ref-21"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 287 (tier 1, unverified page)
+22. <span id="ref-22"></span>Martin Fowler, Domain Event (2005-12-12) (tier 2, read)
+23. <span id="ref-23"></span>Vaughn Vernon, Implementing Domain-Driven Design (2013), ch. 8, p. 291 (tier 1, unverified page)
+24. <span id="ref-24"></span>Martin Fowler, EvansClassification (2005-12-14), Entity (tier 2, read)
+25. <span id="ref-25"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 12, Value Objects (tier 1, read)
+26. <span id="ref-26"></span>Martin Fowler, EvansClassification (2005-12-14), Value Object (tier 2, read)
+27. <span id="ref-27"></span>Vaughn Vernon, Effective Aggregate Design Part I: Modeling a Single Aggregate (2011), p. 3, Model True Invariants in Consistency Boundaries (tier 1, read)
+28. <span id="ref-28"></span>Vaughn Vernon, Effective Aggregate Design Part II (2011), p. PDF 3, Use Eventual Consistency Outside the Boundary (tier 1, read)
+29. <span id="ref-29"></span>Martin Fowler, DDD_Aggregate (2013-04-23), DDD Aggregate (tier 2, read)
+30. <span id="ref-30"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 2, Bounded Context (tier 1, read)
+31. <span id="ref-31"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. vi, Definitions (tier 1, read)
+32. <span id="ref-32"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 11, Entities (tier 1, read)
+33. <span id="ref-33"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 18, Factories (tier 1, read)
+34. <span id="ref-34"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 17, Repositories (tier 1, read)
+35. <span id="ref-35"></span>Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries (2015), p. 10, Layered Architecture (tier 1, read)
+36. <span id="ref-36"></span>Martin Fowler, AnemicDomainModel (2003-11-25) (tier 2, read)
+37. <span id="ref-37"></span>Randy Stafford, Service Layer, Kinds of Business Logic (Patterns of Enterprise Application Architecture excerpt) (2002) (tier 2, read)

@@ -114,7 +114,7 @@ func TestEvidenceSourceCompatibilityEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected owner identity=yes value_equality=no allowed, got err=%v", err)
 		}
-		if len(res.Items) != 1 || res.Items[0].ModelStatus == "conflict" {
+		if len(res.Items) != 1 || res.Items[0].Verdict == vocab.VerdictConflict {
 			t.Fatalf("unexpected status: %+v", res)
 		}
 	})

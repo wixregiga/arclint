@@ -182,6 +182,10 @@ func (w *writer) context(c vocab.BoundedContext, handle string) *syntax.BoundedC
 	for _, s := range c.Services {
 		bc.DomainServices = append(bc.DomainServices, &syntax.Service{Node: w.node(c.Name, s.Name), Name: w.term(c.Name, s.Name), Doc: s.Definition, Operations: freshServiceOperations(s.Assertions)})
 	}
+	for _, u := range c.UseCases {
+		args := append([]string{u.Name, u.Definition}, u.Aliases...)
+		bc.TrailingComments = append(bc.TrailingComments, directive(useCaseDirective, args...))
+	}
 	for _, q := range c.Questions {
 		bc.TrailingComments = append(bc.TrailingComments, directive(questionDirective, q.Key, q.Text))
 	}

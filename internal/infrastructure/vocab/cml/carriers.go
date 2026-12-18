@@ -15,6 +15,7 @@ import (
 
 const (
 	questionDirective     = "question"
+	useCaseDirective      = "use_case"
 	factoryRole           = "factory"
 	nameDirective         = "name"
 	invariantPrefix       = "ensure"
@@ -157,10 +158,16 @@ func readDirective(c syntax.Comment) (instruction, bool, error) {
 		ins.args = append(ins.args, ast.Domains[0].DomainVisionStatement)
 		rest = strings.TrimSpace(rest[i+1:])
 	}
-	arity := map[string]int{nameDirective: 1, questionDirective: 2, "description": 1, separateWaysDirective: 2}
+	arity := map[string]int{nameDirective: 1, questionDirective: 2, useCaseDirective: 2, "description": 1, separateWaysDirective: 2}
 	count, ok := arity[ins.kind]
 	if !ok {
 		return ins, true, fmt.Errorf("unknown arclint directive %q", ins.kind)
+	}
+	if ins.kind == useCaseDirective {
+		if len(ins.args) < count {
+			return ins, true, fmt.Errorf("%s directive requires at least %d arguments", ins.kind, count)
+		}
+		return ins, true, nil
 	}
 	if len(ins.args) != count && (ins.kind != separateWaysDirective || len(ins.args) != 3) {
 		return ins, true, fmt.Errorf("%s directive requires %d arguments", ins.kind, count)

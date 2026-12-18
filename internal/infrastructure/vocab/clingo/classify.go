@@ -13,21 +13,19 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// Classifier implements application.ConceptClassifier backed natively by libclingo 5.8.3.
 type Classifier struct {
 	initOnce, metaOnce sync.Once
 	initErr, metaErr   error
-	lib                *clingoLib
+	lib                *wasmBackend
 	progs              embeddedPrograms
 	meta               *metamodel
 }
 
 type streamSession struct {
 	c           *Classifier
-	eval, probe *ctrlPool
+	eval, probe *wasmCtrlPool
 }
 
-// NewClassifier creates a lazy native libclingo Classifier.
 func NewClassifier() *Classifier { return &Classifier{} }
 
 func (s *streamSession) Classify(b application.ClassificationBatch) (application.ClassificationReport, error) {
@@ -42,8 +40,8 @@ func (s *streamSession) Close() error {
 
 func (c *Classifier) loadMeta() (*metamodel, error) {
 	c.initOnce.Do(func() {
-		if c.progs, c.initErr = loadEmbeddedPrograms(); c.initErr == nil {
-			c.lib, c.initErr = loadNativeLib()
+		if c.progs, c.initErr = loadEmbeddedPrograms(); c.initErr == nil && c.lib == nil {
+			c.lib, c.initErr = loadWasmBackend()
 		}
 	})
 	if c.initErr != nil {
@@ -59,12 +57,10 @@ func (c *Classifier) loadMeta() (*metamodel, error) {
 	return c.meta, c.metaErr
 }
 
-// Schema returns the black-box classification schema derived directly from Clingo.
 func (c *Classifier) Schema() (application.SchemaDocument, error) {
 	return c.ConceptSchema(nil)
 }
 
-// ConceptSchema returns progressive schema details scoped to concepts and their canonical neighbors.
 func (c *Classifier) ConceptSchema(concepts []string) (application.SchemaDocument, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
@@ -73,7 +69,6 @@ func (c *Classifier) ConceptSchema(concepts []string) (application.SchemaDocumen
 	return meta.conceptSchema(concepts)
 }
 
-// NewSession opens warm #external control pools for repeated streaming calls.
 func (c *Classifier) NewSession() (application.ClassificationSession, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
@@ -99,7 +94,7 @@ func (c *Classifier) Classify(batch application.ClassificationBatch) (applicatio
 
 func workerBudget() int { return min(max(1, runtime.GOMAXPROCS(0)), 8) }
 
-func (c *Classifier) poolFor(meta *metamodel, eval bool) *ctrlPool {
+func (c *Classifier) poolFor(meta *metamodel, eval bool) *wasmCtrlPool {
 	terms := make([]string, 0, len(meta.questions)*2+len(meta.conceptKeys))
 	for p := range meta.questions {
 		terms = append(terms, fmt.Sprintf("ext_fact(%s,%s,yes)", warmSlot, p), fmt.Sprintf("ext_fact(%s,%s,no)", warmSlot, p))
@@ -108,12 +103,12 @@ func (c *Classifier) poolFor(meta *metamodel, eval bool) *ctrlPool {
 		for _, k := range meta.conceptKeys {
 			terms = append(terms, fmt.Sprintf("focus_concept(%s,%s)", warmSlot, k))
 		}
-		return newCtrlPool(c.lib, c.progs.model+c.progs.engine+c.progs.trace+warmPrelude, terms)
+		return c.lib.newPool(c.progs.model+c.progs.engine+c.progs.trace+warmPrelude, terms)
 	}
-	return newCtrlPool(c.lib, c.progs.model+c.progs.probeEngine+warmPrelude, terms, [2]string{cfgEnumMode, modeCautious})
+	return c.lib.newPool(c.progs.model+c.progs.probeEngine+warmPrelude, terms, [2]string{cfgEnumMode, modeCautious})
 }
 
-func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, probePool *ctrlPool) (application.ClassificationReport, error) {
+func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, probePool *wasmCtrlPool) (application.ClassificationReport, error) {
 	meta, err := c.loadMeta()
 	if err != nil {
 		return application.ClassificationReport{}, err
@@ -161,7 +156,7 @@ func (c *Classifier) classify(batch application.ClassificationBatch, evalPool, p
 	return application.ClassificationReport{Items: reports}, nil
 }
 
-func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta *metamodel, evalPool *ctrlPool, toASP, fromASP map[string]string, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
+func (c *Classifier) evalComponents(batch application.ClassificationBatch, meta *metamodel, evalPool *wasmCtrlPool, toASP, fromASP map[string]string, states map[string]*candState) (map[[2]string][]application.TraceEdge, map[[2]string][]application.TraceEdge, error) {
 	comps := splitComponents(batch)
 	if evalPool == nil && len(comps) > 1 {
 		evalPool = c.poolFor(meta, true)
@@ -301,7 +296,7 @@ func (c *Classifier) runAbduction(items []application.CandidateInput, states map
 			}
 		}
 	}
-	atoms, err := c.lib.solve(c.progs.model+c.progs.abduction+b.String(), [2]string{"solver.opt_strategy", "usc"})
+	atoms, err := c.lib.solve(c.progs.model+c.progs.abduction+b.String(), [2]string{cfgOptStrategy, optStrategyUSC})
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -256,7 +256,7 @@ func (m *metamodel) linkKindDocs() map[string][]string {
 	return out
 }
 
-func (c *Classifier) rankQuestions(items []application.CandidateInput, states map[string]*candState, statuses map[[2]string]vocab.VerdictStatus, reports []application.ItemReport, meta *metamodel, prober *ctrlPool, compact bool, audience string) error {
+func (c *Classifier) rankQuestions(items []application.CandidateInput, states map[string]*candState, statuses map[[2]string]vocab.VerdictStatus, reports []application.ItemReport, meta *metamodel, prober *wasmCtrlPool, compact bool, audience string) error {
 	wMin, wExp, wSpl, wProg := float64(meta.weight["minimax"])/4, float64(meta.weight["expected"])/4, float64(meta.weight["split"])/4, float64(meta.weight["progress"])/4
 	limit := 5
 	if compact {
@@ -364,7 +364,7 @@ func (c *Classifier) rankQuestions(items []application.CandidateInput, states ma
 	})
 }
 
-func probeTier(prober *ctrlPool, base []application.Evidence, preds []string, parallel bool) (map[string][]string, error) {
+func probeTier(prober *wasmCtrlPool, base []application.Evidence, preds []string, parallel bool) (map[string][]string, error) {
 	if !parallel || len(preds) < 6 {
 		return prober.probeWhatIf(base, preds)
 	}

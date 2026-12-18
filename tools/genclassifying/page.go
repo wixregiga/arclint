@@ -305,7 +305,6 @@ func (p *page) intake() error {
 	p.printf("## %s is an intake word\n\n", sentenceCase(b.Title))
 	p.printf("%s%s\n\n", b.Definition.Labelled(), p.cite(b.Definition.Sources))
 	p.printf("%s\n\n", b.Records.Note)
-	p.guidance(b.Guidance)
 	return nil
 }
 
@@ -342,26 +341,10 @@ func (p *page) family(title, lead string, terms []string) error {
 			}
 			p.printf("\n")
 		}
-		p.guidance(b.Guidance)
 	}
 	return nil
 }
 
-func (p *page) guidance(gs []vocab.Guidance) {
-	if len(gs) == 0 {
-		return
-	}
-	for _, g := range gs {
-		mark := ""
-		if g.Fundamental {
-			mark = "**Fundamental.** "
-		}
-		p.printf("- %s%s%s\n", mark, g.Labelled(), p.cite(g.Sources))
-	}
-	p.printf("\n")
-}
-
-// checked says where a block invariant is evaluated.
 func checked(inv vocab.BlockInvariant) string {
 	var s string
 	switch inv.Level() {
@@ -372,8 +355,6 @@ func checked(inv vocab.BlockInvariant) string {
 		if !inv.Enforcement.Languages.All {
 			s += " in " + strings.Join(inv.Enforcement.Languages.Names, ", ")
 		}
-	case vocab.LevelMilestone:
-		s = "not yet; waits for the `" + inv.Enforcement.Needs + "` milestone"
 	}
 	if inv.Enforcement.Severity == "warning" {
 		s += ", as a warning"
@@ -472,11 +453,7 @@ func (p *page) homes(entries exampleEntries) error {
 	if err != nil {
 		return err
 	}
-	for _, g := range ab.Guidance {
-		if g.Fundamental {
-			p.printf("The application service is the one place a rule never lives: %s%s\n\n", lowerFirst(g.Labelled()), p.cite(g.Sources))
-		}
-	}
+	p.printf("The application service is the one place a rule never lives: %s%s\n\n", lowerFirst(ab.Definition.Labelled()), p.cite(ab.Definition.Sources))
 	return nil
 }
 

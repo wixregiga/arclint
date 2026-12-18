@@ -1,4 +1,3 @@
-% Human views consume this projection of the classification model.
 #show requirement/5.
 #show concept/5.
 #show provenance/3.
@@ -20,3 +19,21 @@
 #show can_realize/2.
 #show can_contain/2.
 #show can_cause/2.
+#show arclint_structural_block/3.
+#show arclint_block/4.
+#show arclint_property/5.
+#show arclint_relation_kind_order/2.
+#show arclint_invariant/6.
+#show arclint_invariant_fact/3.
+#show arclint_invariant_lang/3.
+#show arclint_invariant_limitation/3.
+#show arclint_declined/5.
+#show arclint_citation/8.
+#show arclint_convention/3.
+#show arclint_concept_target/3.
+#show arclint_concept_alias/2.
+#show arclint_claim_chooser/2.
+#show arclint_define_order/2.
+#show arclint_valid_role/1.
+#show arclint_valid_space/1.
+#show arclint_issue/1.

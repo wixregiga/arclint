@@ -29,6 +29,7 @@ func TestBlockKeysAreTheMetaModelRecordings(t *testing.T) {
 		{"domain_event", "name", eventKeys},
 		{"domain_service", "name", serviceKeys},
 		{"specification", "name", specificationKeys},
+		{"use_case", "name", useCaseKeys},
 		{"context_relation", "", relationKeys},
 	}
 	for _, c := range cases {
