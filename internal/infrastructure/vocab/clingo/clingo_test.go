@@ -868,3 +868,36 @@ func TestEmbeddedWasmBackendSolvesAndSessions(t *testing.T) {
 		t.Fatalf("wasm warm value_object verdict = %+v ok=%v, want Supported", v, ok)
 	}
 }
+
+func TestWasmBackendIdlePoolClosesEvictedInstances(t *testing.T) {
+	wb, err := loadWasmBackend()
+	if err != nil {
+		t.Fatalf("loadWasmBackend: %v", err)
+	}
+	bounded := &wasmBackend{rt: wb.rt, compiled: wb.compiled, maxIdle: 1}
+	first, err := bounded.acquireInstance()
+	if err != nil {
+		t.Fatalf("acquire first: %v", err)
+	}
+	second, err := bounded.acquireInstance()
+	if err != nil {
+		first.close()
+		t.Fatalf("acquire second: %v", err)
+	}
+	bounded.releaseInstance(first)
+	bounded.releaseInstance(second)
+	if len(bounded.idle) != 1 || bounded.idle[0] != first {
+		t.Fatalf("idle pool = %d, want 1 retaining first", len(bounded.idle))
+	}
+	if second.mod != nil {
+		t.Fatalf("evicted instance was not closed")
+	}
+	reused, err := bounded.acquireInstance()
+	if err != nil {
+		t.Fatalf("reacquire first: %v", err)
+	}
+	if reused != first {
+		t.Fatalf("expected pooled instance reuse")
+	}
+	reused.close()
+}

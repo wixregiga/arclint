@@ -11,7 +11,6 @@ import (
 	"github.com/wixregiga/arclint/internal/application"
 )
 
-// DomainTools builds the 4-tool DDD workbench surface over application use cases.
 func DomainTools(discover application.DiscoverDomain, evaluate application.EvaluateDomain, define application.DefineClassifiedDomain, remove application.RemoveDomainDefinition) []Tool {
 	return []Tool{
 		{

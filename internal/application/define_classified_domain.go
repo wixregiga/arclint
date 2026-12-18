@@ -18,19 +18,16 @@ import (
 )
 
 type (
-	// DefineRelationInput describes a context relation to classify and record.
 	DefineRelationInput struct {
 		DefineRelationRequest
 		Evidence []EvidenceBlock
 	}
-	// DefineEntryInput pairs candidate evidence with a DefineDomainRequest.
 	DefineEntryInput struct {
 		ID           string
 		Evidence     []EvidenceBlock
 		EvidenceOnly bool
 		Req          DefineDomainRequest
 	}
-	// DefineBatch groups project, entries, links, and relations for gated recording.
 	DefineBatch struct {
 		ExpectedRevision string
 		Digest           string
@@ -39,7 +36,6 @@ type (
 		Links            []CandidateLink
 		Relations        []DefineRelationInput
 	}
-	// DefineRefusal explains why an entry or relation was not authorized to record.
 	DefineRefusal struct {
 		ID            string              `json:"id"`
 		Concept       string              `json:"concept"`
@@ -49,7 +45,6 @@ type (
 		Missing       []string            `json:"missing,omitempty"`
 		NextQuestions []RankedQuestion    `json:"next_questions,omitempty"`
 	}
-	// DefineResult reports the outcome of a dry-run or applied evidence-gated domain define batch.
 	DefineResult struct {
 		Source   string               `json:"source"`
 		Applied  bool                 `json:"applied"`
@@ -61,7 +56,6 @@ type (
 		Errors   []string             `json:"errors,omitempty"`
 		Planned  []DomainDefineResult `json:"planned,omitempty"`
 	}
-	// DefineClassifiedDomain classifies evidence, gates via vocab.Classification, stages writes, and commits on apply.
 	DefineClassifiedDomain struct {
 		knowledge  vocab.Repository
 		directory  string
@@ -76,7 +70,6 @@ type (
 	}
 )
 
-// NewDefineClassifiedDomain constructs DefineClassifiedDomain.
 func NewDefineClassifiedDomain(knowledge vocab.Repository, directory string, classifier ConceptClassifier, rules rule.Repository, extensions conformance.ExtensionEvaluator) (DefineClassifiedDomain, error) {
 	if knowledge == nil || directory == "" || classifier == nil {
 		return DefineClassifiedDomain{}, fmt.Errorf("define classified domain: missing repository, directory, or classifier")
@@ -137,7 +130,6 @@ func hasRecordableBatchItem(batch DefineBatch) bool {
 	return false
 }
 
-// Execute classifies, gates, stages, validates, and optionally commits batch.
 func (uc DefineClassifiedDomain) Execute(batch DefineBatch, apply bool) (DefineResult, error) {
 	if !hasRecordableBatchItem(batch) {
 		return DefineResult{}, fmt.Errorf("define classified domain: empty definition batch")

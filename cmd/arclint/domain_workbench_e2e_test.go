@@ -265,7 +265,6 @@ links:
 		t.Fatalf("application_service = %s/%s/%s", st, act, kind)
 	}
 
-	// Negative define traps: unverified relation, unverified repo/factory, standalone aggregate_root.
 	domainPath := filepath.Join(dir, "domain.arclint.yaml")
 	beforeDisk, _ := os.ReadFile(domainPath)
 	for name, badYAML := range map[string]string{

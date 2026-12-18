@@ -37,7 +37,6 @@ const schemaExamples = "## Classify Example\n```yaml\nitems:\n" +
 	"  - {id: lending/grace-period-days, concept: question, context: lending, name: grace-period-days, text: \"Does a three-day grace period apply before fines accrue?\"}\n" +
 	"relations:\n  - {from: catalog, to: lending, kind: conformist, description: Lending adopts catalog titles as published., evidence: [{source_kind: developer_decision, source: Design, quote: Lending adopts catalog titles without translation., yes: [one_relationship, connected, adopts_model], no: [translation, shared_subset, shared_language]}]}\n```\n"
 
-// ValidateFormat checks output format before executing any command side effects.
 func (Codec) ValidateFormat(subcmd, format string) error {
 	if format == "" || format == "md" || format == "human" || format == "json" || (format == "yaml" && subcmd == "classify") {
 		return nil
@@ -49,7 +48,6 @@ func (Codec) ValidateFormat(subcmd, format string) error {
 	return fmt.Errorf("unknown format %q for domain %s (%s)", format, subcmd, allowed)
 }
 
-// WriteSchema writes the executable black-box schema in md or json.
 func (Codec) WriteSchema(w io.Writer, doc application.SchemaDocument, format string) error {
 	return render(w, doc, format, false, func(b *strings.Builder) {
 		if len(doc.LinkKinds) == 0 && len(doc.ConceptsDetail) > 0 {
@@ -170,7 +168,6 @@ func writePredicatesMD(b *strings.Builder, predicates []application.SchemaPredic
 	}
 }
 
-// WriteDiscover writes a discovery result in md or json.
 func (Codec) WriteDiscover(w io.Writer, res application.DiscoverResult, format string) error {
 	return render(w, res, format, false, func(b *strings.Builder) {
 		fmt.Fprintf(b, "# Domain Discover: `%s`\n\n- Revision: `%s`\n", res.Source, res.Revision)
@@ -221,7 +218,6 @@ func (Codec) WriteDiscover(w io.Writer, res application.DiscoverResult, format s
 	})
 }
 
-// WriteEvaluate writes an evaluation result in md or json.
 func (Codec) WriteEvaluate(w io.Writer, res application.EvaluateResult, format string) error {
 	return render(w, res, format, false, func(b *strings.Builder) {
 		fmt.Fprintf(b, "# Domain Evaluate (`%s`): `%s`\n\n- Revision: `%s`\n", res.Status, res.Source, res.Revision)
@@ -285,12 +281,10 @@ func (Codec) WriteEvaluate(w io.Writer, res application.EvaluateResult, format s
 	})
 }
 
-// WriteReport writes a classification report in md, json, or yaml.
 func (Codec) WriteReport(w io.Writer, rep application.ClassificationReport, format string, compactJSON bool) error {
 	return render(w, rep, format, compactJSON, func(b *strings.Builder) { formatReportMD(b, rep) })
 }
 
-// WriteDefine writes a define dry-run or apply result in md or json.
 func (Codec) WriteDefine(w io.Writer, res application.DefineResult, format string) error {
 	return render(w, res, format, false, func(b *strings.Builder) {
 		mode := "Dry-Run"

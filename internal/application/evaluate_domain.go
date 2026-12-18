@@ -27,12 +27,10 @@ const (
 )
 
 type (
-	// EvidenceLink connects a candidate to another candidate id inside an evidence block.
 	EvidenceLink struct {
 		Kind string `json:"kind" yaml:"kind"`
 		To   string `json:"to" yaml:"to"`
 	}
-	// EvidenceBlock groups observed predicates and links under one sourced passage.
 	EvidenceBlock struct {
 		SourceKind string         `json:"source_kind" yaml:"source_kind"`
 		Source     string         `json:"source" yaml:"source"`
@@ -41,7 +39,6 @@ type (
 		No         []string       `json:"no,omitempty" yaml:"no,omitempty"`
 		Links      []EvidenceLink `json:"links,omitempty" yaml:"links,omitempty"`
 	}
-	// EvaluateItem describes one candidate with sourced evidence, canonical claim, and optional recording fields.
 	EvaluateItem struct {
 		ID           string          `json:"id" yaml:"id"`
 		Label        string          `json:"label,omitempty" yaml:"label,omitempty"`
@@ -65,12 +62,10 @@ type (
 		To           string          `json:"to,omitempty" yaml:"to,omitempty"`
 		EvidenceOnly bool            `json:"evidence_only,omitempty" yaml:"evidence_only,omitempty"`
 	}
-	// EvaluateProject carries optional project name and description edits.
 	EvaluateProject struct {
 		Name        string `json:"name,omitempty" yaml:"name,omitempty"`
 		Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	}
-	// EvaluateRequest asks to classify claims against the live domain model and preview structural impact.
 	EvaluateRequest struct {
 		Intent           string           `json:"intent,omitempty" yaml:"intent,omitempty"`
 		Audience         string           `json:"audience,omitempty" yaml:"audience,omitempty"`
@@ -79,13 +74,11 @@ type (
 		Items            []EvaluateItem   `json:"items,omitempty" yaml:"items,omitempty"`
 		Links            []CandidateLink  `json:"links,omitempty" yaml:"links,omitempty"`
 	}
-	// QuestionTarget preserves one candidate's original rank and score inside a grouped question.
 	QuestionTarget struct {
 		ID    string  `json:"id"`
 		Rank  int     `json:"rank"`
 		Score float64 `json:"score"`
 	}
-	// GroupedQuestion merges identical clarifying prompts across candidates without altering rank order.
 	GroupedQuestion struct {
 		Key         string           `json:"key"`
 		Participant string           `json:"participant"`
@@ -93,7 +86,6 @@ type (
 		Prompt      string           `json:"prompt"`
 		Targets     []QuestionTarget `json:"targets"`
 	}
-	// EvaluatedItem reports model-aware status, existing matches, and Clingo verdicts for one candidate.
 	EvaluatedItem struct {
 		ID              string                 `json:"id"`
 		Name            string                 `json:"name,omitempty"`
@@ -109,14 +101,12 @@ type (
 		Splits          [][2]string            `json:"splits,omitempty"`
 		LinkWarnings    []string               `json:"link_warnings,omitempty"`
 	}
-	// ImpactPreview summarizes staged mutations, affected references, and validation errors.
 	ImpactPreview struct {
 		Diff         vocab.LanguageDiff `json:"diff"`
 		AffectedRefs []string           `json:"affected_refs,omitempty"`
 		Errors       []string           `json:"errors,omitempty"`
 		Refusals     []DefineRefusal    `json:"refusals,omitempty"`
 	}
-	// ReadyDefineRequest is a copy-ready payload accepted by domain_define and arclint domain define.
 	ReadyDefineRequest struct {
 		ExpectedRevision string           `json:"expected_revision"`
 		Digest           string           `json:"digest"`
@@ -124,7 +114,6 @@ type (
 		Items            []EvaluateItem   `json:"items,omitempty"`
 		Links            []CandidateLink  `json:"links,omitempty"`
 	}
-	// EvaluateResult combines model-aware verdicts, grouped questions, impact preview, and copy-ready define request.
 	EvaluateResult struct {
 		Source          string                   `json:"source"`
 		Status          string                   `json:"status"`
@@ -139,7 +128,6 @@ type (
 		Errors          []string                 `json:"errors,omitempty"`
 		NextAction      string                   `json:"next_action,omitempty"`
 	}
-	// EvaluateDomain coordinates model-aware claim evaluation, question grouping, and dry-run impact preview.
 	EvaluateDomain struct {
 		knowledge  vocab.Repository
 		classifier ConceptClassifier
@@ -147,7 +135,6 @@ type (
 	}
 )
 
-// NewEvaluateDomain constructs EvaluateDomain.
 func NewEvaluateDomain(knowledge vocab.Repository, classifier ConceptClassifier, define DefineClassifiedDomain) (EvaluateDomain, error) {
 	if knowledge == nil || classifier == nil {
 		return EvaluateDomain{}, fmt.Errorf("evaluate domain: missing repository or classifier")
@@ -155,7 +142,6 @@ func NewEvaluateDomain(knowledge vocab.Repository, classifier ConceptClassifier,
 	return EvaluateDomain{knowledge, classifier, define}, nil
 }
 
-// Execute evaluates candidate claims against the live recording and canonical Clingo model without writing to disk.
 func (uc EvaluateDomain) Execute(req EvaluateRequest) (EvaluateResult, error) {
 	intent, err := vocab.ParseClassificationIntent(req.Intent)
 	if err != nil {
@@ -449,7 +435,6 @@ func itemTouchesActiveLinks(it EvaluateItem, items []EvaluateItem, included []bo
 	return false
 }
 
-// EvaluateItemsToDefineBatch converts unified EvaluateItem entries into a DefineBatch for DefineClassifiedDomain.
 func EvaluateItemsToDefineBatch(project *EvaluateProject, items []EvaluateItem, links []CandidateLink, expectedRev, digest string) (DefineBatch, error) {
 	batch := DefineBatch{
 		ExpectedRevision: strings.TrimSpace(expectedRev),

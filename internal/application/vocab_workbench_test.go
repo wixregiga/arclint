@@ -124,7 +124,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("new define: %v", err)
 	}
 
-	// P0 #6 & P1 #2: empty batch, empty project, and relation kind under items return errors.
 	if _, err := uc.Execute(application.DefineBatch{}, true); err == nil {
 		t.Fatalf("expected error on empty define batch")
 	}
@@ -137,7 +136,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected relation-under-items error directing to relations, got %v", err)
 	}
 
-	// Non-Supported and non-domain concepts are all refused without touching disk.
 	refused, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "open-vo", Req: application.DefineDomainRequest{Concept: "value_object", Name: "OpenVO"}},
 		{ID: "plaus-vo", Req: application.DefineDomainRequest{Concept: "value_object", Name: "PlausVO"}},
@@ -153,7 +151,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected 9 refusals and 0 saves, got refusals=%d applied=%v saves=%d err=%v", len(refused.Refusals), refused.Applied, repo.saves, err)
 	}
 
-	// P0 #2: relation without Supported verdict is refused.
 	unverifiedRel, err := uc.Execute(application.DefineBatch{
 		Relations: []application.DefineRelationInput{{
 			DefineRelationRequest: application.DefineRelationRequest{From: "lending", To: "catalog", SetKind: true, Kind: "conformist"},
@@ -163,7 +160,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected unverified relation refusal, got %+v err=%v", unverifiedRel, err)
 	}
 
-	// P0 #4: Supported aggregate_root with Open aggregate cannot create a new aggregate.
 	rootOnly, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
 		{ID: "LoanRootOnly", Req: application.DefineDomainRequest{Concept: "aggregate_root", Context: "lending", Name: "LoanRootOnly", Change: vocab.Change{SetDefinition: true, Definition: "Root."}}},
@@ -172,7 +168,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected aggregate_root creation refusal, got %+v err=%v", rootOnly, err)
 	}
 
-	// P0 #3 & P0 #1: aggregate AND aggregate_root setting repository/factory without independent Supported items are refused.
 	unverifiedProp, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: "Loans."}}},
 		{ID: "Loan", Req: application.DefineDomainRequest{Concept: "aggregate", Context: "lending", Name: "Loan", Change: vocab.Change{SetDefinition: true, Definition: "Loan.", SetRepository: true, Repository: "FakeRepo", SetFactory: true, Factory: "FakeFactory"}}},
@@ -189,7 +184,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected 2 refusals for unverified repository/factory on new aggregate via aggregate_root, got %+v err=%v", unverifiedRootNew, err)
 	}
 
-	// P1 #2: non-ErrNotExist ruleset error is surfaced loudly.
 	boomRules := errors.New("corrupt rules.arclint.yaml")
 	ucBroken, _ := application.NewDefineClassifiedDomain(repo, t.TempDir(), cls, stubRulesRepo{err: boomRules}, stubExtEval{})
 	if _, err := ucBroken.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
@@ -198,7 +192,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected ruleset load error propagated, got %v", err)
 	}
 
-	// Word-limit overflow, em dash, and extension adapter-vocab rule fail validation and never write.
 	overlong, err := uc.Execute(application.DefineBatch{Items: []application.DefineEntryInput{
 		{ID: "lending", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "lending", Change: vocab.Change{SetDefinition: true, Definition: strings.Repeat("word ", 65)}}},
 	}}, true)
@@ -212,7 +205,6 @@ func TestDefineClassifiedDomainGatesAllP0RulesAndValidates(t *testing.T) {
 		t.Fatalf("expected em-dash + adapter-term errors and 0 saves, got errs=%v err=%v saves=%d", badText.Errors, err, repo.saves)
 	}
 
-	// Valid Supported batch with standalone repository, factory, and Supported relation.
 	validBatch := application.DefineBatch{
 		Items: []application.DefineEntryInput{
 			{ID: "catalog", Req: application.DefineDomainRequest{Concept: "bounded_context", Name: "catalog", Change: vocab.Change{SetDefinition: true, Definition: "Catalog titles."}}},

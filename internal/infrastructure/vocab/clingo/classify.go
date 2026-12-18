@@ -87,7 +87,6 @@ func (c *Classifier) NewSession() (application.ClassificationSession, error) {
 	return &streamSession{c, eval, probe}, nil
 }
 
-// Classify evaluates one batch natively without report-level signature deduplication.
 func (c *Classifier) Classify(batch application.ClassificationBatch) (application.ClassificationReport, error) {
 	return c.classify(batch, nil, nil)
 }

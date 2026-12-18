@@ -36,12 +36,10 @@ func (uc PublishSkillProtocol) Execute(dir string) (changed bool, path string, e
 	return changed, path, nil
 }
 
-// RenderExamples returns the executable references/examples.md content.
 func (uc PublishSkillProtocol) RenderExamples() string {
 	return vocab.SkillExamplesMarkdown()
 }
 
-// ExecuteExamples writes references/examples.md under dir, reporting whether it changed.
 func (uc PublishSkillProtocol) ExecuteExamples(dir string) (changed bool, path string, err error) {
 	content := []byte(uc.RenderExamples())
 	changed, path, err = uc.writer.Write(dir, vocab.SkillExamplesFile, content)

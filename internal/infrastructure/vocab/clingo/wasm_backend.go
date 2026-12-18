@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,7 +48,9 @@ func SolveProgram(program string) ([]string, error) {
 type wasmBackend struct {
 	rt       wazero.Runtime
 	compiled wazero.CompiledModule
-	instPool sync.Pool
+	idleMu   sync.Mutex
+	idle     []*wasmInstance
+	maxIdle  int
 }
 
 var (
@@ -99,7 +102,7 @@ func newWasmBackend() (*wasmBackend, error) {
 		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("compile embedded clingo wasm: %w", err)
 	}
-	return &wasmBackend{rt: rt, compiled: compiled}, nil
+	return &wasmBackend{rt: rt, compiled: compiled, maxIdle: max(runtime.NumCPU(), 2)}, nil
 }
 
 type wasmInstance struct {
@@ -508,18 +511,41 @@ func (w *wasmInstance) runLastModel(ctrl uint32, op string) ([]string, error) {
 	return w.symbolsToStrings(syms)
 }
 
+func (b *wasmBackend) acquireInstance() (*wasmInstance, error) {
+	b.idleMu.Lock()
+	if n := len(b.idle); n > 0 {
+		w := b.idle[n-1]
+		b.idle[n-1] = nil
+		b.idle = b.idle[:n-1]
+		b.idleMu.Unlock()
+		return w, nil
+	}
+	b.idleMu.Unlock()
+	return b.newInstance()
+}
+
+func (b *wasmBackend) releaseInstance(w *wasmInstance) {
+	if w == nil {
+		return
+	}
+	b.idleMu.Lock()
+	limit := b.maxIdle
+	if limit <= 0 {
+		limit = 2
+	}
+	if len(b.idle) < limit {
+		b.idle = append(b.idle, w)
+		b.idleMu.Unlock()
+		return
+	}
+	b.idleMu.Unlock()
+	w.close()
+}
+
 func (b *wasmBackend) withControl(program string, singleShot bool, fn func(*wasmInstance, uint32) error) error {
-	var (
-		w   *wasmInstance
-		err error
-	)
-	if v := b.instPool.Get(); v != nil {
-		w = v.(*wasmInstance)
-	} else {
-		w, err = b.newInstance()
-		if err != nil {
-			return err
-		}
+	w, err := b.acquireInstance()
+	if err != nil {
+		return err
 	}
 	var args []string
 	if singleShot {
@@ -535,7 +561,7 @@ func (b *wasmBackend) withControl(program string, singleShot bool, fn func(*wasm
 	if runErr != nil || freeErr != nil {
 		w.close()
 	} else {
-		b.instPool.Put(w)
+		b.releaseInstance(w)
 	}
 	return runErr
 }

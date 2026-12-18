@@ -22,10 +22,7 @@ type Repository interface {
 	Record(UbiquitousLanguage) error
 }
 
-// RevisionGuardedRepository atomically verifies the live revision across
-// processes before persisting a replacement UbiquitousLanguage.
-//
-//nolint:iface // Domain-owned vocabulary port is consumed and implemented across package boundaries.
+//nolint:iface // Domain-owned port consumed across packages.
 type RevisionGuardedRepository interface {
 	Repository
 	RecordIfRevision(expectedRevision string, updated UbiquitousLanguage) (currentRevision string, matched bool, err error)

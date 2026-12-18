@@ -1,17 +1,23 @@
-FROM debian:bookworm-slim AS build
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git cmake ninja-build bison re2c python3 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV WASI_SDK_VERSION=35
+ENV WASI_SDK_SHA256=92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72
 ENV WASI_SDK_PATH=/opt/wasi-sdk
 RUN mkdir -p /opt/wasi-sdk && \
-    curl -fSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz" \
-    | tar -xz --strip-components=1 -C /opt/wasi-sdk
+    curl -fsSL -o /tmp/wasi-sdk.tar.gz "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz" && \
+    echo "${WASI_SDK_SHA256}  /tmp/wasi-sdk.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/wasi-sdk.tar.gz --strip-components=1 -C /opt/wasi-sdk && \
+    rm -f /tmp/wasi-sdk.tar.gz
 
 WORKDIR /src
-RUN git clone --depth 1 --branch v5.8.3 --recurse-submodules --shallow-submodules https://github.com/potassco/clingo.git
+ENV CLINGO_TAG=v5.8.3
+ENV CLINGO_COMMIT=2ef91640ed3355c3211e9995edecdb20b16b0e38
+RUN git clone --depth 1 --branch "${CLINGO_TAG}" --recurse-submodules --shallow-submodules https://github.com/potassco/clingo.git && \
+    test "$(git -C /src/clingo rev-parse HEAD)" = "${CLINGO_COMMIT}"
 
 COPY exports.c /src/exports.c
 COPY wasi_compat.h /src/wasi_compat.h

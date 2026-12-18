@@ -1,6 +1,5 @@
 package vocab
 
-// SkillExamplesMarkdown returns the generated references/examples.md content.
 func SkillExamplesMarkdown() string {
 	return `# Domain Librarian Executable Reference Examples
 

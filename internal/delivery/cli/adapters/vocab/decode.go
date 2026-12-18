@@ -1,5 +1,3 @@
-// Package vocabcodec decodes strict JSON/YAML domain workbench batches and
-// renders concise Markdown, JSON, or YAML outputs for `arclint domain`.
 package vocabcodec
 
 import (
@@ -17,10 +15,8 @@ import (
 	"github.com/wixregiga/arclint/internal/domain/vocab"
 )
 
-// Codec implements cli.VocabCodec using strict gopkg.in/yaml.v3 and encoding/json.
 type Codec struct{}
 
-// New returns the domain workbench CLI codec adapter.
 func New() Codec { return Codec{} }
 
 type (
@@ -80,7 +76,6 @@ func decodeStrict(raw []byte, dst any) error {
 	return nil
 }
 
-// DecodeBatch strictly parses JSON or YAML classification batches.
 func (Codec) DecodeBatch(raw []byte) (application.ClassificationBatch, error) {
 	var doc struct {
 		Items []classifyWireItem `yaml:"items"`
@@ -99,7 +94,6 @@ func (Codec) DecodeBatch(raw []byte) (application.ClassificationBatch, error) {
 	return application.ClassificationBatch{Items: items, Links: doc.Links}, nil
 }
 
-// DecodeEvaluate strictly parses a JSON or YAML `arclint domain evaluate` request.
 func (Codec) DecodeEvaluate(raw []byte) (application.EvaluateRequest, error) {
 	var doc struct {
 		Intent           string                       `yaml:"intent"`
@@ -125,7 +119,6 @@ func (Codec) DecodeEvaluate(raw []byte) (application.EvaluateRequest, error) {
 	}, nil
 }
 
-// DecodeDefine strictly parses a JSON or YAML `arclint domain define` batch.
 func (Codec) DecodeDefine(raw []byte) (application.DefineBatch, error) {
 	var doc struct {
 		ExpectedRevision string `yaml:"expected_revision"`

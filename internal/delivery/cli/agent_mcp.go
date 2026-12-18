@@ -9,12 +9,10 @@ import (
 	"syscall"
 )
 
-// MCPServer serves Model Context Protocol requests over an input/output stream.
 type MCPServer interface {
 	Serve(ctx context.Context, r io.Reader, w io.Writer) error
 }
 
-// NewMCPCommand exposes the sealed MCP server at `arclint agents mcp [path]`.
 func NewMCPCommand(server MCPServer) Command {
 	return Command{
 		Name:    "mcp",

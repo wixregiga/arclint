@@ -9,14 +9,12 @@ import (
 )
 
 type (
-	// DiscoverRequest asks for existing model matches and scoped canonical concept criteria.
 	DiscoverRequest struct {
 		Terms   []string `json:"terms,omitempty" yaml:"terms,omitempty"`
 		Claims  []string `json:"claims,omitempty" yaml:"claims,omitempty"`
 		Context string   `json:"context,omitempty" yaml:"context,omitempty"`
 		Level   int      `json:"level,omitempty" yaml:"level,omitempty"`
 	}
-	// SuggestedItem is a copy-ready candidate skeleton for domain_evaluate.
 	SuggestedItem struct {
 		ID      string   `json:"id"`
 		Name    string   `json:"name"`
@@ -24,7 +22,6 @@ type (
 		Claim   string   `json:"claim,omitempty"`
 		Check   []string `json:"check,omitempty"`
 	}
-	// DiscoverResult combines live UbiquitousLanguage lookup with scoped canonical schema.
 	DiscoverResult struct {
 		Source         string                    `json:"source"`
 		Found          bool                      `json:"found"`
@@ -39,14 +36,12 @@ type (
 		SuggestedItems []SuggestedItem           `json:"suggested_items,omitempty"`
 		NextAction     string                    `json:"next_action,omitempty"`
 	}
-	// DiscoverDomain pairs existing-model discovery with progressive canonical concept schema lookup.
 	DiscoverDomain struct {
 		knowledge  vocab.Repository
 		classifier ConceptClassifier
 	}
 )
 
-// NewDiscoverDomain constructs DiscoverDomain.
 func NewDiscoverDomain(knowledge vocab.Repository, classifier ConceptClassifier) (DiscoverDomain, error) {
 	if knowledge == nil || classifier == nil {
 		return DiscoverDomain{}, fmt.Errorf("discover domain: missing repository or classifier")
@@ -54,7 +49,6 @@ func NewDiscoverDomain(knowledge vocab.Repository, classifier ConceptClassifier)
 	return DiscoverDomain{knowledge, classifier}, nil
 }
 
-// Execute inspects the live domain recording and returns scoped canonical criteria and suggested evaluate items.
 func (uc DiscoverDomain) Execute(req DiscoverRequest) (DiscoverResult, error) {
 	lang, found, err := uc.knowledge.RecordedLanguage()
 	if err != nil {

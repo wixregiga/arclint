@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// SkillMarkdown returns the generated domain-librarian SKILL.md content.
 func SkillMarkdown() string {
 	var b strings.Builder
 	b.WriteString("---\n")

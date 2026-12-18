@@ -113,7 +113,6 @@ func (r Repository) Record(m vocab.UbiquitousLanguage) error {
 	return nil
 }
 
-// RecordIfRevision atomically checks expectedRevision under a cross-process lock before persisting m.
 func (r Repository) RecordIfRevision(expectedRevision string, m vocab.UbiquitousLanguage) (string, bool, error) {
 	var curRev string
 	var matched bool

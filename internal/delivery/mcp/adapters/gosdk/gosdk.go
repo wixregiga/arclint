@@ -1,4 +1,3 @@
-// Package gosdk is the sealed adapter isolating github.com/modelcontextprotocol/go-sdk.
 package gosdk
 
 import (
@@ -11,17 +10,14 @@ import (
 	"github.com/wixregiga/arclint/internal/delivery/mcp"
 )
 
-// Adapter implements mcp.Server backed by the official Go MCP SDK.
 type Adapter struct{}
 
-// New returns a sealed Go MCP SDK server adapter.
 func New() Adapter { return Adapter{} }
 
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// Serve runs the MCP server over r and w using newline-delimited JSON-RPC frames.
 func (Adapter) Serve(ctx context.Context, info mcp.Implementation, tools []mcp.Tool, r io.Reader, w io.Writer) error {
 	srv := sdkmcp.NewServer(&sdkmcp.Implementation{Name: info.Name, Version: info.Version}, nil)
 	openWorld := false

@@ -27,7 +27,6 @@ const (
 	flagConcepts                                       = "concepts"
 )
 
-// VocabCodec decodes strict JSON/YAML domain workbench inputs and renders compact outputs.
 type VocabCodec interface {
 	ValidateFormat(subcmd, format string) error
 	DecodeBatch(raw []byte) (application.ClassificationBatch, error)
@@ -40,8 +39,6 @@ type VocabCodec interface {
 	WriteDefine(w io.Writer, res application.DefineResult, format string) error
 }
 
-// DomainWorkbench groups the canonical DDD discovery, evaluation, classification,
-// and evidence-gated recording dependencies wired under `arclint domain`.
 type DomainWorkbench struct {
 	Classify application.ClassifyDomain
 	Discover application.DiscoverDomain

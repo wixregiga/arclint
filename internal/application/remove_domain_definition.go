@@ -82,7 +82,6 @@ func (uc RemoveDomainDefinition) Execute(concept, context, owner, name string) (
 	}, nil
 }
 
-// GuardedRemoveRequest removes one entry or relation when ExpectedRevision matches.
 type GuardedRemoveRequest struct {
 	ExpectedRevision string `json:"expected_revision"`
 	Concept          string `json:"concept"`
@@ -93,7 +92,6 @@ type GuardedRemoveRequest struct {
 	To               string `json:"to,omitempty"`
 }
 
-// GuardedRemoveResult reports the outcome of a revision-guarded removal.
 type GuardedRemoveResult struct {
 	Source   string              `json:"source"`
 	Status   string              `json:"status"`
@@ -104,7 +102,6 @@ type GuardedRemoveResult struct {
 	Errors   []string            `json:"errors,omitempty"`
 }
 
-// ExecuteGuarded verifies ExpectedRevision before removing one domain entry or relation.
 func (uc RemoveDomainDefinition) ExecuteGuarded(req GuardedRemoveRequest) (GuardedRemoveResult, error) {
 	exp := strings.TrimSpace(req.ExpectedRevision)
 	if exp == "" {

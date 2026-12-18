@@ -6,53 +6,39 @@ import (
 )
 
 const (
-	// AgentsSkillDirectory is the default project-relative Codex/Antigravity skill directory.
 	AgentsSkillDirectory = ".agents/skills/" + SkillName
-	// ClaudeSkillDirectory is the default project-relative Claude Code skill directory.
 	ClaudeSkillDirectory = ".claude/skills/" + SkillName
 )
 
-// SkillDirectories returns every directory the skill is written into by default, in write order.
 func SkillDirectories() []string {
 	return []string{AgentsSkillDirectory, ClaudeSkillDirectory}
 }
 
 const (
-	// SkillProtocolFile is the skill entrypoint filename.
 	SkillProtocolFile = "SKILL.md"
 	// SkillVocabularyFile is the VOCAB.yaml filename.
 	SkillVocabularyFile = "VOCAB.yaml"
-	// SkillExamplesFile is the executable reference examples path relative to the skill directory.
-	SkillExamplesFile = "references/examples.md"
+	SkillExamplesFile   = "references/examples.md"
 )
 
 const (
-	// SchemaDirectory is the project-relative directory where ArcLint writes generated JSON Schemas.
 	SchemaDirectory = ".arclint/schemas"
-	// SchemaFileName is the Ubiquitous Language schema filename.
-	SchemaFileName = "domain.arclint.schema.json"
-	// SchemaPath is the relative path to the generated domain schema.
-	SchemaPath = SchemaDirectory + "/" + SchemaFileName
+	SchemaFileName  = "domain.arclint.schema.json"
+	SchemaPath      = SchemaDirectory + "/" + SchemaFileName
 )
 
 const (
-	// SkillName is the unified generated ArcLint domain skill identifier.
-	SkillName = "domain-librarian"
-	// SkillDescription is the skill frontmatter description for agent discovery.
+	SkillName        = "domain-librarian"
 	SkillDescription = "Drive domain discovery, plain-English owner interviews, canonical DDD classification, Ubiquitous Language recording or removal, and test-first domain implementation with ArcLint's deterministic domain workbench (MCP tools domain_discover, domain_evaluate, domain_define, domain_remove or arclint domain CLI). Use when adding or changing domain features, fixing domain bugs, categorizing DDD concepts (bounded_context, aggregate, entity, value_object, invariant, assertion, specification, domain_event, domain_service, context_relation), or maintaining a project's Ubiquitous Language."
 )
 
 const (
-	// SkillTitle is the top-level heading of SKILL.md.
 	SkillTitle = "Domain Librarian"
 
-	// SkillIntro introduces the unified black-box domain workbench workflow.
 	SkillIntro = "Maintain the project's Ubiquitous Language and implement domain changes through ArcLint's deterministic domain workbench. Treat the classification engine as a black box: never guess tactical DDD kinds from prose, never read solver internals, and never hand-edit `domain.arclint.yaml` or `domain.arclint.cml`."
 
-	// SkillReference tells the agent when to load each supporting skill reference file.
 	SkillReference = "- Load `VOCAB.yaml` (same directory) when checking canonical definitions, bibliography tiers, `declined_rules`, `distillation_rules`, `classification_workbench` predicates, or word limits.\n- Load [references/examples.md](references/examples.md) when building MCP JSON or `arclint domain` CLI payloads for `domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`, deferred boundaries, or non-domain short-circuits."
 
-	// SkillEconomy summarizes tool economy and black-box discipline.
 	SkillEconomy = "Prefer connected `arclint` MCP tools (`domain_discover`, `domain_evaluate`, `domain_define`, `domain_remove`) over shell calls; use `arclint domain` CLI only when no MCP server is connected. If an MCP tool returns an error or refusal, fix the input and retry through MCP instead of silently switching to CLI. Do not launch `arclint agents mcp` from a shell inside a session; configure it in the host (`command: arclint`, `args: [\"agents\", \"mcp\"]`). Never ask what the input already answers."
 )
 
@@ -74,7 +60,6 @@ func claimChooserInline() string {
 	return strings.Join(parts, ", ")
 }
 
-// SkillProtocolRules returns the ordered SKILL.md protocol rules derived from the meta-model.
 func SkillProtocolRules() []string {
 	return []string{
 		"**Orient and discover first.** Run `arclint context . --format json` (and `arclint context <paths>` before opening or editing target files) to see owning zones, contracts, and the recording path. Call `domain_discover` with candidate `terms` and tentative canonical `claims` (" + claimChooserInline() + "; `relation` resolves to `context_relation`) to inspect live `revision`, existing `matches`, `open_questions`, cross-context `homonyms`, and scoped `predicates` (`participant` and `space`).",
@@ -106,7 +91,6 @@ type LibraryFile struct {
 	Rules        []string
 }
 
-// LibraryFileSpec describes the recorded model independent of YAML or CML syntax.
 func LibraryFileSpec() LibraryFile {
 	return LibraryFile{
 		Purpose:      "The project's shared domain language. Inspect with domain_discover or arclint context/domain; evaluate evidence with domain_evaluate or arclint domain evaluate; commit with domain_define / domain_remove or arclint domain define / remove so ArcLint validates and writes the format.",
@@ -143,19 +127,13 @@ func LibraryFileSpec() LibraryFile {
 const VOCABHeaderComment = "# domain-librarian core reference: canonical DDD vocabulary, workbench predicates, distillation rules, declined rules, clarification protocol, and bibliography."
 
 const (
-	// SchemaID is the published JSON Schema $id for domain.arclint.schema.json.
-	SchemaID = "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/" + SchemaFileName
-	// SchemaDraft is the JSON Schema meta-schema URI.
-	SchemaDraft = "https://json-schema.org/draft/2020-12/schema"
-	// SchemaTitle is the published title of domain.arclint.schema.json.
-	SchemaTitle = "ArcLint ubiquitous-language domain recording"
-	// SchemaDescription describes domain.arclint.schema.json.
-	SchemaDescription = "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions."
-	// SchemaVersionDescription describes the version property in domain.arclint.schema.json.
+	SchemaID                 = "https://raw.githubusercontent.com/wixregiga/arclint/main/docs/schemas/" + SchemaFileName
+	SchemaDraft              = "https://json-schema.org/draft/2020-12/schema"
+	SchemaTitle              = "ArcLint ubiquitous-language domain recording"
+	SchemaDescription        = "The project's recorded Ubiquitous Language, organized by bounded context and validated against ArcLint's canonical DDD meta-model. Record changes through the domain workbench (domain_discover, domain_evaluate, domain_define, domain_remove) or arclint domain commands rather than hand-editing. Every term carries a definition and lives in one context. Every entity belongs to its aggregate, and every invariant lives under the term that enforces it. Aliases point at the canonical term. Unresolved classifications stay under questions."
 	SchemaVersionDescription = "Document version. This library accepts version 1 only."
 )
 
-// SkillAgentWorkflow connects classification to the workflow order that workflow hooks advise on.
 const SkillAgentWorkflow = `When the user requests workflow hooks, run arclint agents hooks install and check arclint agents hooks status. Installation writes one hook command, which runs the installing arclint by its path with agents hooks event, into each host's user configuration, so the hooks run in every project and worktree; --project writes the project's personal files instead. Claude Code runs the hooks in sessions that start after installation; Codex runs them after the user trusts them in /hooks. Status reports the last hook event that reached the project, which is the evidence that a host ran them. A request to review a domain does not itself request installation.
 
 Work in the order the Workflow section of AGENTS.md states, which the hooks repeat at session start: arclint context for the paths, a short statement of the change, a new or changed meaning evaluated and recorded before code, one complete implementation path, then verification with arclint check . and the project's tests. The hooks advise once when observed work skips a step. They never block a tool call, and repeating an action does not repeat the advice.

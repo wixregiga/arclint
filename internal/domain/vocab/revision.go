@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// FieldDiff records one semantic field change on an existing entry.
 type FieldDiff struct {
 	Path   string `json:"path"`
 	Field  string `json:"field"`
@@ -17,7 +16,6 @@ type FieldDiff struct {
 	After  string `json:"after,omitempty"`
 }
 
-// LanguageDiff summarizes entries created, updated, or removed between two languages.
 type LanguageDiff struct {
 	Created []string    `json:"created,omitempty"`
 	Updated []string    `json:"updated,omitempty"`
@@ -25,7 +23,6 @@ type LanguageDiff struct {
 	Changes []FieldDiff `json:"changes,omitempty"`
 }
 
-// Empty reports whether no semantic differences were found.
 func (d LanguageDiff) Empty() bool {
 	return len(d.Created) == 0 && len(d.Updated) == 0 && len(d.Removed) == 0 && len(d.Changes) == 0
 }
@@ -89,7 +86,6 @@ func stripContext(c BoundedContext) canonicalContext {
 	return cc
 }
 
-// Revision returns a canonical SHA-256 hash of the recorded language, ignoring file path and line numbers.
 func (l UbiquitousLanguage) Revision() string {
 	type canonicalLanguage struct {
 		Project     string
@@ -119,7 +115,6 @@ func (l UbiquitousLanguage) Revision() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// SummaryDiff compares this language against other and returns structured created, updated, and removed entries.
 func (l UbiquitousLanguage) SummaryDiff(other UbiquitousLanguage) LanguageDiff {
 	before := languageEntries(l)
 	after := languageEntries(other)

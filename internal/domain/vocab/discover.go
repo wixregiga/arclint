@@ -6,14 +6,12 @@ import (
 	"unicode"
 )
 
-// DiscoveryQuery filters recorded entries, homonyms, and questions in a UbiquitousLanguage.
 type DiscoveryQuery struct {
 	Terms   []string
 	Context string
 	Level   int
 }
 
-// DiscoveryMatch describes one recorded domain entry matching a discovery query.
 type DiscoveryMatch struct {
 	Context     string   `json:"context"`
 	Concept     string   `json:"concept"`
@@ -32,20 +30,17 @@ type DiscoveryMatch struct {
 	RelatedRefs []string `json:"related_refs,omitempty"`
 }
 
-// DiscoveryHomonym flags one term or alias present in multiple bounded contexts.
 type DiscoveryHomonym struct {
 	Term     string   `json:"term"`
 	Contexts []string `json:"contexts"`
 }
 
-// DiscoveryQuestion surfaces one recorded open question.
 type DiscoveryQuestion struct {
 	Context string `json:"context"`
 	Key     string `json:"key"`
 	Text    string `json:"text"`
 }
 
-// DiscoveryResult holds model-aware lookup results for a UbiquitousLanguage.
 type DiscoveryResult struct {
 	Project       string              `json:"project,omitempty"`
 	Contexts      []string            `json:"contexts,omitempty"`
@@ -67,7 +62,6 @@ const (
 	matchList  = "listed"
 )
 
-// Discover searches the recorded language by exact name, alias, and normalized tokens with progressive detail levels.
 func (l UbiquitousLanguage) Discover(q DiscoveryQuery) DiscoveryResult {
 	level := q.Level
 	if level <= 0 {
@@ -524,7 +518,6 @@ func isStopWord(w string) bool {
 	return discoveryStopWords[w]
 }
 
-// ScopeMatches filters discovery matches by context and, for owner-scoped entries, by owner.
 func ScopeMatches(matches []DiscoveryMatch, concept, ctxName, owner string) []DiscoveryMatch {
 	ownerScoped := concept == string(ConceptEntity) ||
 		concept == string(ConceptInvariant) ||
@@ -544,7 +537,6 @@ func ScopeMatches(matches []DiscoveryMatch, concept, ctxName, owner string) []Di
 	return out
 }
 
-// CanonicalAliasName returns the unique canonical entry name when matches hit a recorded alias.
 func CanonicalAliasName(matches []DiscoveryMatch, concept, ctxName, owner string) string {
 	found := ""
 	for _, m := range ScopeMatches(matches, concept, ctxName, owner) {

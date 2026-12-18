@@ -28,7 +28,6 @@ func TestClassificationAuthorizesSupportedRecordableConcepts(t *testing.T) {
 		}
 	}
 
-	// Repository, factory, and relation kinds are recordable keys via IsRecordableKey.
 	indirect := []string{
 		"repository", "factory", "conformist", "anticorruption_layer",
 		"customer_supplier", "open_host_service", "published_language",
@@ -73,7 +72,6 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		}
 	}
 
-	// P0 #4: creating a new aggregate requires Supported aggregate (not aggregate_root).
 	aggCls, _ := NewClassification("aggregate", VerdictSupported)
 	if err := aggCls.CanCreateAggregate(); err != nil {
 		t.Fatalf("CanCreateAggregate(aggregate, Supported) = %v, want nil", err)
@@ -87,8 +85,6 @@ func TestClassificationRefusesUnsupportedAndNonRecordableConcepts(t *testing.T) 
 		t.Fatalf("CanCreateAggregate(aggregate, Open) = %v, want ErrClassificationRefused", err)
 	}
 
-	// P0 #1: aggregate property mutation requires independent Supported classification
-	// on BOTH aggregate and aggregate_root classifications.
 	entCls, _ := NewClassification("entity", VerdictSupported)
 	if !aggCls.MutatesAggregate() || !rootCls.MutatesAggregate() || entCls.MutatesAggregate() {
 		t.Fatalf("MutatesAggregate mismatch: agg=%v root=%v ent=%v", aggCls.MutatesAggregate(), rootCls.MutatesAggregate(), entCls.MutatesAggregate())

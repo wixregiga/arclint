@@ -17,8 +17,6 @@ var (
 	processLocks   = map[string]*sync.Mutex{}
 )
 
-// WithRecordingLock serializes access to a DomainRecording across goroutines
-// and OS processes using an advisory lock file in the system temp directory.
 func WithRecordingLock(root string, recording vocab.DomainRecording, fn func() error) (returnErr error) {
 	resolved, err := ResolveRecording(root, recording)
 	if err != nil {
