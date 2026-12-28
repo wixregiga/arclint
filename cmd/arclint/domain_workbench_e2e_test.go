@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -876,6 +877,135 @@ func TestDomainLibrarianReferenceExamplesExecuteCleanly(t *testing.T) {
 	defRaw := runMetaBin(t, dir, string(evalOut.DefineRequest), 0, "domain", "define", "--apply", "--format", "json", "-")
 	if !strings.Contains(defRaw, `"applied": true`) {
 		t.Fatalf("expected applied=true from examples.md section 2 define_request: %s", defRaw)
+	}
+	if !strings.Contains(md, "usecase/changes-and-reads-its-own-aggregates") {
+		t.Fatalf("examples.md must note usecase/changes-and-reads-its-own-aggregates for use_case changes and reads")
+	}
+	if !strings.Contains(md, "usecase/loaded-aggregates-have-repositories") {
+		t.Fatalf("examples.md must note usecase/loaded-aggregates-have-repositories for use_case aggregates")
+	}
+
+	assertOptionalExample := func(heading, wantClaim string, checkItem func(id, owner, name string, reads []string, devYes []string) bool) (string, string) {
+		t.Helper()
+		liveDiscRaw := runMetaBin(t, dir, "", 0, "domain", "discover", "--context", "lending", "--format", "json")
+		var liveDisc struct {
+			Revision string `json:"revision"`
+		}
+		if err := json.Unmarshal([]byte(liveDiscRaw), &liveDisc); err != nil || liveDisc.Revision == "" {
+			t.Fatalf("discover before %q failed: %v %s", heading, err, liveDiscRaw)
+		}
+		blockJSON := strings.ReplaceAll(extractJSONBlock(t, md, heading), "sha256:<revision-from-discover>", liveDisc.Revision)
+		var req struct {
+			Items []struct {
+				ID       string   `json:"id"`
+				Owner    string   `json:"owner"`
+				Name     string   `json:"name"`
+				Claim    string   `json:"claim"`
+				Reads    []string `json:"reads"`
+				Evidence []struct {
+					SourceKind string   `json:"source_kind"`
+					Yes        []string `json:"yes"`
+				} `json:"evidence"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(blockJSON), &req); err != nil {
+			t.Fatalf("unmarshal %q: %v", heading, err)
+		}
+		var itemID, itemName string
+		for _, it := range req.Items {
+			if it.Claim != wantClaim {
+				continue
+			}
+			var devYes []string
+			for _, ev := range it.Evidence {
+				if ev.SourceKind == "developer_decision" {
+					devYes = append(devYes, ev.Yes...)
+				}
+			}
+			if checkItem(it.ID, it.Owner, it.Name, it.Reads, devYes) {
+				itemID = it.ID
+				itemName = it.Name
+			}
+		}
+		if itemID == "" {
+			t.Fatalf("%q must include a valid %s example", heading, wantClaim)
+		}
+		optRaw := runMetaBin(t, dir, blockJSON, 0, "domain", "evaluate", "--format", "json", "-")
+		var optOut struct {
+			Status string `json:"status"`
+			Items  []struct {
+				ID      string `json:"id"`
+				Verdict string `json:"verdict"`
+				Handoff string `json:"handoff"`
+			} `json:"items"`
+			Questions     []any           `json:"questions"`
+			DefineRequest json.RawMessage `json:"define_request"`
+		}
+		if err := json.Unmarshal([]byte(optRaw), &optOut); err != nil || optOut.Status != "ready_to_define" || len(optOut.Questions) != 0 || len(optOut.DefineRequest) == 0 {
+			t.Fatalf("expected ready_to_define from %q: err=%v out=%s", heading, err, optRaw)
+		}
+		var gotVerdict, gotHandoff string
+		for _, it := range optOut.Items {
+			if it.ID == itemID {
+				gotVerdict, gotHandoff = it.Verdict, it.Handoff
+			}
+		}
+		if gotVerdict != "Supported" || gotHandoff != "supported_change" {
+			t.Fatalf("%q item %s evaluated to verdict=%q handoff=%q, want Supported/supported_change", heading, itemID, gotVerdict, gotHandoff)
+		}
+		optDef := runMetaBin(t, dir, string(optOut.DefineRequest), 0, "domain", "define", "--apply", "--format", "json", "-")
+		if !strings.Contains(optDef, `"applied": true`) {
+			t.Fatalf("expected applied=true from %q define_request: %s", heading, optDef)
+		}
+		return itemID, itemName
+	}
+
+	_, repoName := assertOptionalExample("### Aggregate Repository (When Direct Lookup or a Use Case Needs One)", "repository", func(_, owner, _ string, _ []string, devYes []string) bool {
+		return owner == "Loan" && slices.Contains(devYes, "collection") && slices.Contains(devYes, "root_access") && slices.Contains(devYes, "storage_hidden")
+	})
+	_, readsUseCaseName := assertOptionalExample("### Use-Case `reads` (Aggregates of the Same Context Only)", "use_case", func(_, _, _ string, reads []string, _ []string) bool {
+		return slices.Contains(reads, "Loan")
+	})
+
+	overviewRaw := runMetaBin(t, dir, "", 0, "domain", "--format", "json")
+	var overview struct {
+		Contexts []struct {
+			Name       string `json:"name"`
+			Aggregates []struct {
+				Name       string `json:"name"`
+				Repository string `json:"repository"`
+			} `json:"aggregates"`
+			UseCases []struct {
+				Name  string   `json:"name"`
+				Reads []string `json:"reads"`
+			} `json:"useCases"`
+		} `json:"contexts"`
+	}
+	if err := json.Unmarshal([]byte(overviewRaw), &overview); err != nil {
+		t.Fatalf("unmarshal domain overview after section 6 apply: %v\n%s", err, overviewRaw)
+	}
+	var gotRepo string
+	var gotReads []string
+	for _, ctx := range overview.Contexts {
+		if ctx.Name != "lending" {
+			continue
+		}
+		for _, agg := range ctx.Aggregates {
+			if agg.Name == "Loan" {
+				gotRepo = agg.Repository
+			}
+		}
+		for _, uc := range ctx.UseCases {
+			if uc.Name == readsUseCaseName {
+				gotReads = uc.Reads
+			}
+		}
+	}
+	if gotRepo != repoName {
+		t.Fatalf("recorded Loan repository = %q, want %q", gotRepo, repoName)
+	}
+	if !slices.Contains(gotReads, "Loan") {
+		t.Fatalf("recorded %s reads = %v, want Loan", readsUseCaseName, gotReads)
 	}
 
 	deferJSON := strings.ReplaceAll(extractJSONBlock(t, md, "## 3. Deferred Technical Boundary and Transfer Links"), "sha256:<revision-from-discover>", disc.Revision)
