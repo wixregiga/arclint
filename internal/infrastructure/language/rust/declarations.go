@@ -716,7 +716,7 @@ func isAsyncFunction(n *gotreesitter.Node, lang *gotreesitter.Language, src []by
 	}
 	for i := 0; i < fm.ChildCount(); i++ {
 		c := fm.Child(i)
-		if c != nil && (c.Type(lang) == "async" || c.Text(src) == "async") {
+		if c != nil && (c.Type(lang) == kwAsync || c.Text(src) == kwAsync) {
 			return true
 		}
 	}
