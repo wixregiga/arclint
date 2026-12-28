@@ -1456,3 +1456,198 @@ pub fn inv() {
 		t.Errorf("src/guards.rs line 14 lost unknown_dep::run; got %+v", guards.Imports)
 	}
 }
+
+func TestMacroTokenTreeLocalBindingsShadowDependencies(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "macro_local_bindings"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = "1.0"
+other_crate = "1.0"
+`,
+		"src/lib.rs": `pub mod local;
+pub mod facade;
+pub mod use_alias;
+pub mod dollar_crate_alias;
+pub mod grouped_use;
+pub mod mod_and_struct;
+pub mod extern_alias;
+pub mod explicit_global;
+pub mod self_rebind;
+pub mod cfg_if_shadow;
+pub mod no_leak;
+pub mod anti_bypass_macro;
+pub mod anti_bypass_cfg_if;
+`,
+		"src/local/mod.rs": `pub mod sub;
+pub fn run() {}
+`,
+		"src/local/sub.rs": `pub fn run() {}
+`,
+		"src/facade.rs": `pub use crate::local::*;
+`,
+		"src/use_alias.rs": `macro_rules! m_use_alias {
+    () => {{ use crate::local as serde; serde::run(); }};
+}
+`,
+		"src/dollar_crate_alias.rs": `macro_rules! m_dollar_crate_alias {
+    () => { use $crate::local as serde; serde::sub::run(); };
+}
+`,
+		"src/grouped_use.rs": `macro_rules! m_grouped_use {
+    () => {{ use crate::local::{self as serde, sub as other_crate}; serde::run(); other_crate::run(); }};
+}
+`,
+		"src/mod_and_struct.rs": `macro_rules! m_mod_and_struct {
+    () => {{ mod serde { pub fn run() {} } serde::run(); struct other_crate; other_crate::new(); }};
+}
+`,
+		"src/extern_alias.rs": `macro_rules! m_extern_alias {
+    () => {{ extern crate core as serde; serde::mem::size_of::<i32>(); }};
+}
+`,
+		"src/explicit_global.rs": `macro_rules! m_explicit_global {
+    () => {{ use crate::local as serde; ::serde::run(); }};
+}
+`,
+		"src/self_rebind.rs": `macro_rules! m_self_rebind {
+    () => {{ use serde::de as serde; serde::Deserialize::deserialize(); }};
+}
+`,
+		"src/cfg_if_shadow.rs": `pub fn f() {
+    cfg_if! { if #[cfg(unix)] { use crate::local as serde; serde::run(); } }
+}
+`,
+		"src/no_leak.rs": `macro_rules! m_inner {
+    () => {{ use crate::local as serde; serde::run(); }};
+}
+pub fn outer() {
+    serde::Serialize::serialize();
+}
+`,
+		"src/anti_bypass_macro.rs": `macro_rules! m_bypass {
+    () => {{
+        use crate as root;
+        root::local::sub::run();
+        use std as sys;
+        let _ = sys::fs::read("x");
+        extern crate serde as s;
+        let _ = s::from_str("x");
+        use std::*;
+        let _ = fs::read("x");
+        use crate::facade::*;
+        sub::run();
+    }};
+}
+`,
+		"src/anti_bypass_cfg_if.rs": `pub fn f() {
+    cfg_if! { if #[cfg(unix)] {
+        use crate as root;
+        root::local::sub::run();
+        use std as sys;
+        let _ = sys::fs::read("x");
+        extern crate serde as s;
+        let _ = s::from_str("x");
+        use std::*;
+        let _ = fs::read("x");
+        use crate::facade::*;
+        sub::run();
+    } }
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if has("src/use_alias.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/use_alias.rs falsely emitted external serde: %+v", facts["src/use_alias.rs"].Imports)
+	}
+	if !has("src/use_alias.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/use_alias.rs missing internal crate::local::run -> src/local/mod.rs: %+v", facts["src/use_alias.rs"].Imports)
+	}
+
+	if has("src/dollar_crate_alias.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/dollar_crate_alias.rs falsely emitted external serde: %+v", facts["src/dollar_crate_alias.rs"].Imports)
+	}
+	if !has("src/dollar_crate_alias.rs", conformance.ImportInternal, "crate::local::sub::run", "src/local/sub.rs") {
+		t.Errorf("src/dollar_crate_alias.rs missing internal crate::local::sub::run -> src/local/sub.rs: %+v", facts["src/dollar_crate_alias.rs"].Imports)
+	}
+
+	if has("src/grouped_use.rs", conformance.ImportExternal, "serde", "") || has("src/grouped_use.rs", conformance.ImportExternal, "other_crate", "") {
+		t.Errorf("src/grouped_use.rs falsely emitted external dep: %+v", facts["src/grouped_use.rs"].Imports)
+	}
+	if !has("src/grouped_use.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/grouped_use.rs missing internal crate::local::run -> src/local/mod.rs: %+v", facts["src/grouped_use.rs"].Imports)
+	}
+	if !has("src/grouped_use.rs", conformance.ImportInternal, "crate::local::sub::run", "src/local/sub.rs") {
+		t.Errorf("src/grouped_use.rs missing internal crate::local::sub::run -> src/local/sub.rs: %+v", facts["src/grouped_use.rs"].Imports)
+	}
+
+	if has("src/mod_and_struct.rs", conformance.ImportExternal, "serde", "") || has("src/mod_and_struct.rs", conformance.ImportExternal, "other_crate", "") {
+		t.Errorf("src/mod_and_struct.rs falsely emitted external dep: %+v", facts["src/mod_and_struct.rs"].Imports)
+	}
+
+	if has("src/extern_alias.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/extern_alias.rs falsely emitted external serde: %+v", facts["src/extern_alias.rs"].Imports)
+	}
+	if !has("src/extern_alias.rs", conformance.ImportStdlib, "core::mem::size_of", "") {
+		t.Errorf("src/extern_alias.rs missing stdlib core::mem::size_of: %+v", facts["src/extern_alias.rs"].Imports)
+	}
+
+	if !has("src/explicit_global.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/explicit_global.rs lost explicit ::serde external dependency: %+v", facts["src/explicit_global.rs"].Imports)
+	}
+
+	if !has("src/self_rebind.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/self_rebind.rs missing external serde: %+v", facts["src/self_rebind.rs"].Imports)
+	}
+
+	if has("src/cfg_if_shadow.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_if_shadow.rs falsely emitted external serde: %+v", facts["src/cfg_if_shadow.rs"].Imports)
+	}
+	if !has("src/cfg_if_shadow.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/cfg_if_shadow.rs missing internal crate::local::run -> src/local/mod.rs: %+v", facts["src/cfg_if_shadow.rs"].Imports)
+	}
+
+	if !has("src/no_leak.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/no_leak.rs lost outer external serde: %+v", facts["src/no_leak.rs"].Imports)
+	}
+	if !has("src/no_leak.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/no_leak.rs missing internal crate::local::run -> src/local/mod.rs: %+v", facts["src/no_leak.rs"].Imports)
+	}
+
+	for _, rel := range []string{"src/anti_bypass_macro.rs", "src/anti_bypass_cfg_if.rs"} {
+		if !has(rel, conformance.ImportInternal, "crate::local::sub::run", "src/local/sub.rs") {
+			t.Errorf("%s missing root::local::sub::run -> src/local/sub.rs: %+v", rel, facts[rel].Imports)
+		}
+		if !has(rel, conformance.ImportStdlib, "std::fs::read", "") {
+			t.Errorf("%s missing std::fs::read: %+v", rel, facts[rel].Imports)
+		}
+		if !has(rel, conformance.ImportExternal, "serde", "") {
+			t.Errorf("%s missing external serde via extern crate alias: %+v", rel, facts[rel].Imports)
+		}
+		if !has(rel, conformance.ImportInternal, "sub::run", "src/local/sub.rs") {
+			t.Errorf("%s missing wildcard sub::run -> src/local/sub.rs: %+v", rel, facts[rel].Imports)
+		}
+		stdFsReadCount := 0
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == conformance.ImportStdlib && imp.Path == "std::fs::read" {
+				stdFsReadCount++
+			}
+		}
+		if stdFsReadCount != 2 {
+			t.Errorf("%s expected 2 std::fs::read entries (alias + glob), got %d: %+v", rel, stdFsReadCount, facts[rel].Imports)
+		}
+	}
+}

@@ -28,6 +28,11 @@ const (
 	kwCfgAttr     = "cfg_attr"
 	kwPath        = "path"
 	kwAsync       = "async"
+	kwUse         = "use"
+	kwExtern      = "extern"
+	kwMod         = "mod"
+	kwAs          = "as"
+	kwUnion       = "union"
 
 	tokColonColon = "::"
 	tokDollar     = "$"
@@ -37,6 +42,9 @@ const (
 	tokRShift     = ">>"
 	tokHash       = "#"
 	tokBang       = "!"
+	tokSemi       = ";"
+	tokComma      = ","
+	tokStar       = "*"
 
 	nodeInnerAttributeItem   = "inner_attribute_item"
 	nodeAttributeItem        = "attribute_item"
@@ -1131,7 +1139,11 @@ func isKnownStdlibTopModule(root, mod string) bool {
 }
 
 func (e *extractor) recordQualifiedCandidate(segs []string, leading bool, line int, scope *lexicalScope, inlineMod []string) {
-	res := expandLexicalPath(segs, leading, scope, callSpan{}, true)
+	e.recordQualifiedCandidateWithSkip(segs, leading, line, scope, inlineMod, callSpan{})
+}
+
+func (e *extractor) recordQualifiedCandidateWithSkip(segs []string, leading bool, line int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
+	res := expandLexicalPath(segs, leading, scope, skipSpan, true)
 	if res.shadowed || len(res.segments) == 0 {
 		return
 	}
@@ -1198,7 +1210,242 @@ func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope, in
 	if tt == nil {
 		return
 	}
-	e.scanTokenSlice(e.flattenTokenTree(tt), scope, inlineMod)
+	tokens := e.flattenTokenTree(tt)
+	localScope := e.seedTokenTreeScope(tokens, scope, inlineMod)
+	e.scanTokenSlice(tokens, localScope, inlineMod, callSpan{})
+}
+
+func tokenTreeUseSpan(tokens []ttToken, start, end int) callSpan {
+	if start < 0 || start >= len(tokens) {
+		return callSpan{}
+	}
+	last := end - 1
+	if last < start {
+		last = start
+	}
+	if last >= len(tokens) {
+		last = len(tokens) - 1
+	}
+	if tokens[start].node == nil || tokens[last].node == nil {
+		return callSpan{}
+	}
+	return callSpan{start: tokens[start].node.StartByte(), end: tokens[last].node.EndByte()}
+}
+
+func findTokenKind(tokens []ttToken, start int, kind string) int {
+	for k := start; k < len(tokens); k++ {
+		if tokens[k].kind == kind {
+			return k
+		}
+	}
+	return len(tokens)
+}
+
+func ensureTokenTreeChildScope(parent, child *lexicalScope) *lexicalScope {
+	if child != nil {
+		return child
+	}
+	return newLexicalScope(parent, true)
+}
+
+func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, inlineMod []string) *lexicalScope {
+	var child *lexicalScope
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		switch tok.kind {
+		case declKindStruct, declKindEnum, nodeTrait, nodeType, kwUnion:
+			if i+1 < len(tokens) && !tokens[i+1].isMetaVar &&
+				(tokens[i+1].kind == nodeIdentifier || tokens[i+1].kind == nodeTypeIdentifier) {
+				child = ensureTokenTreeChildScope(parent, child)
+				child.add(tokens[i+1].text)
+			}
+		case kwMod:
+			if i+1 < len(tokens) && !tokens[i+1].isMetaVar && tokens[i+1].kind == nodeIdentifier {
+				child = ensureTokenTreeChildScope(parent, child)
+				child.add(tokens[i+1].text)
+			}
+		case kwExtern:
+			i = e.seedTokenTreeExternAt(tokens, i, parent, &child)
+		case kwUse:
+			semi := findTokenKind(tokens, i+1, tokSemi)
+			child = ensureTokenTreeChildScope(parent, child)
+			e.seedTokenTreeUseTree(tokens[i+1:semi], nil, false, tokenTreeUseSpan(tokens, i, semi), child, inlineMod)
+			i = semi
+		case nodeIdentifier:
+			if tok.text == kwExtern {
+				i = e.seedTokenTreeExternAt(tokens, i, parent, &child)
+				continue
+			}
+			if tok.text == kwUnion && i+1 < len(tokens) && !tokens[i+1].isMetaVar &&
+				(tokens[i+1].kind == nodeIdentifier || tokens[i+1].kind == nodeTypeIdentifier) {
+				child = ensureTokenTreeChildScope(parent, child)
+				child.add(tokens[i+1].text)
+			}
+		}
+	}
+	if child != nil {
+		return child
+	}
+	return parent
+}
+
+func (e *extractor) seedTokenTreeExternAt(tokens []ttToken, i int, parent *lexicalScope, child **lexicalScope) int {
+	if i+1 >= len(tokens) || tokens[i+1].kind != kwCrate {
+		return i
+	}
+	semi := findTokenKind(tokens, i+2, tokSemi)
+	*child = ensureTokenTreeChildScope(parent, *child)
+	seedTokenTreeExternCrate(tokens[i+2:semi], tokenTreeUseSpan(tokens, i, semi), *child)
+	return semi
+}
+
+func seedTokenTreeExternCrate(tokens []ttToken, span callSpan, scope *lexicalScope) {
+	if len(tokens) < 3 || tokens[1].kind != kwAs {
+		return
+	}
+	nameTok := tokens[0]
+	aliasTok := tokens[2]
+	if nameTok.isMetaVar || aliasTok.isMetaVar || aliasTok.kind != nodeIdentifier || aliasTok.text == "_" {
+		return
+	}
+	target := stripRawIdent(nameTok.text)
+	leading := true
+	if target == kwSelf {
+		target = kwCrate
+		leading = false
+	}
+	scope.addUse(aliasTok.text, scopeUseBinding{
+		segments:          []string{target},
+		leadingColonColon: leading,
+		span:              span,
+		fromExternCrate:   true,
+		declScope:         scope,
+	})
+}
+
+func splitTopLevelTokenComma(tokens []ttToken) [][]ttToken {
+	var parts [][]ttToken
+	start := 0
+	for i, tok := range tokens {
+		if tok.kind == tokComma {
+			if i > start {
+				parts = append(parts, tokens[start:i])
+			}
+			start = i + 1
+		}
+	}
+	if start < len(tokens) {
+		parts = append(parts, tokens[start:])
+	}
+	return parts
+}
+
+func (e *extractor) seedTokenTreeUseTree(tokens []ttToken, prefix []string, leading bool, span callSpan, scope *lexicalScope, inlineMod []string) {
+	for _, branch := range splitTopLevelTokenComma(tokens) {
+		e.seedTokenTreeUseBranch(branch, prefix, leading, span, scope, inlineMod)
+	}
+}
+
+func (e *extractor) seedTokenTreeUseBranch(tokens []ttToken, prefix []string, leading bool, span callSpan, scope *lexicalScope, inlineMod []string) {
+	if len(tokens) == 0 {
+		return
+	}
+	idx := 0
+	branchLeading := leading
+	if len(prefix) == 0 && tokens[idx].kind == tokColonColon {
+		branchLeading = true
+		idx++
+	}
+	segs, firstMetaVar, endedWithColonColon, nextIdx := collectTokenTreePath(tokens, idx, false)
+	metaRoot := false
+	if firstMetaVar && len(segs) > 0 {
+		if segs[0] == kwDollarCrate && len(prefix) == 0 {
+			segs[0] = kwCrate
+			branchLeading = false
+		} else {
+			metaRoot = true
+		}
+	}
+	if endedWithColonColon && nextIdx < len(tokens) && tokens[nextIdx].kind == nodeTokenTree {
+		inner := e.flattenTokenTree(tokens[nextIdx].node)
+		if len(inner) >= 2 && inner[0].kind == "{" && inner[len(inner)-1].kind == "}" {
+			inner = inner[1 : len(inner)-1]
+		}
+		if !metaRoot {
+			nextPrefix := append(append([]string(nil), prefix...), segs...)
+			e.seedTokenTreeUseTree(inner, nextPrefix, branchLeading, span, scope, inlineMod)
+		}
+		return
+	}
+	if len(segs) == 0 && nextIdx < len(tokens) && tokens[nextIdx].kind == nodeTokenTree {
+		inner := e.flattenTokenTree(tokens[nextIdx].node)
+		if len(inner) >= 2 && inner[0].kind == "{" && inner[len(inner)-1].kind == "}" {
+			inner = inner[1 : len(inner)-1]
+		}
+		e.seedTokenTreeUseTree(inner, prefix, branchLeading, span, scope, inlineMod)
+		return
+	}
+	if nextIdx < len(tokens) && tokens[nextIdx].kind == tokStar {
+		if !metaRoot {
+			seedTokenTreeWildcard(prefix, segs, branchLeading, span, scope, inlineMod)
+		}
+		return
+	}
+	if len(segs) == 0 {
+		return
+	}
+	full := resolveUseBranchSegments(prefix, segs)
+	if nextIdx+1 < len(tokens) && tokens[nextIdx].kind == kwAs {
+		aliasTok := tokens[nextIdx+1]
+		if aliasTok.isMetaVar || aliasTok.kind != nodeIdentifier || aliasTok.text == "_" {
+			return
+		}
+		if metaRoot {
+			scope.add(aliasTok.text)
+			return
+		}
+		scope.addUse(aliasTok.text, scopeUseBinding{
+			segments:          full,
+			leadingColonColon: branchLeading,
+			span:              span,
+			declScope:         scope,
+		})
+		return
+	}
+	if metaRoot {
+		return
+	}
+	if len(full) > 1 || (branchLeading && len(full) == 1) {
+		scope.addUse(full[len(full)-1], scopeUseBinding{
+			segments:          full,
+			leadingColonColon: branchLeading,
+			span:              span,
+			declScope:         scope,
+		})
+	}
+}
+
+func seedTokenTreeWildcard(prefix, segs []string, branchLeading bool, span callSpan, scope *lexicalScope, inlineMod []string) {
+	wcSegs := append(append([]string(nil), prefix...), segs...)
+	if len(wcSegs) == 1 && !branchLeading && isStdlibRoot(stripRawIdent(wcSegs[0])) {
+		scope.addStdlibGlob(stripRawIdent(wcSegs[0]))
+	}
+	if len(wcSegs) > 0 {
+		scope.addWildcardUse(wildcardUseBinding{
+			segments:          wcSegs,
+			leadingColonColon: branchLeading,
+			span:              span,
+			declScope:         scope,
+			inlineModPrefix:   append([]string(nil), inlineMod...),
+		})
+	}
+}
+
+func resolveUseBranchSegments(prefix, segs []string) []string {
+	if len(prefix) > 0 && len(segs) == 1 && segs[0] == kwSelf {
+		return append([]string(nil), prefix...)
+	}
+	return append(append([]string(nil), prefix...), segs...)
 }
 
 func (e *extractor) flattenTokenTree(tt *gotreesitter.Node) []ttToken {
@@ -1253,9 +1500,22 @@ func (e *extractor) flattenTokenTree(tt *gotreesitter.Node) []ttToken {
 	return out
 }
 
-func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inlineMod []string) {
+func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
+	stmtSkip := skipSpan
+	stmtSkipEnd := -1
 	for i := 0; i < len(tokens); {
+		if stmtSkipEnd >= 0 && i > stmtSkipEnd {
+			stmtSkip = skipSpan
+			stmtSkipEnd = -1
+		}
 		tok := tokens[i]
+		if tok.kind == kwUse {
+			semi := findTokenKind(tokens, i+1, tokSemi)
+			stmtSkip = tokenTreeUseSpan(tokens, i, semi)
+			stmtSkipEnd = semi
+			i++
+			continue
+		}
 		if tok.kind == nodeTokenTree || tok.kind == nodeTokenRepetition {
 			e.scanTokenTree(tok.node, scope, inlineMod)
 			i++
@@ -1267,7 +1527,7 @@ func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inline
 			continue
 		}
 		if tok.kind == tokLT && isUFCSStart(tokens, i) {
-			if next, ok := e.tryScanAnglePath(tokens, i, scope, inlineMod); ok {
+			if next, ok := e.tryScanAnglePath(tokens, i, scope, inlineMod, stmtSkip); ok {
 				i = next
 				continue
 			}
@@ -1280,9 +1540,9 @@ func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inline
 			continue
 		}
 		segs, firstMetaVar, endedWithColonColon, nextIdx := collectTokenTreePath(tokens, i, leading)
-		e.recordTokenTreePath(segs, leading, firstMetaVar, tok.line, scope, inlineMod)
+		e.recordTokenTreePath(segs, leading, firstMetaVar, tok.line, scope, inlineMod, stmtSkip)
 		if endedWithColonColon && len(segs) > 0 && nextIdx < len(tokens) && tokens[nextIdx].kind == tokLT {
-			if next, ok := e.tryScanAnglePath(tokens, nextIdx, scope, inlineMod); ok {
+			if next, ok := e.tryScanAnglePath(tokens, nextIdx, scope, inlineMod, stmtSkip); ok {
 				i = next
 				continue
 			}
@@ -1321,7 +1581,7 @@ func collectTokenTreePath(tokens []ttToken, start int, leading bool) (segs []str
 	return segs, firstMetaVar, endedWithColonColon, j
 }
 
-func (e *extractor) recordTokenTreePath(segs []string, leading, firstMetaVar bool, line int, scope *lexicalScope, inlineMod []string) {
+func (e *extractor) recordTokenTreePath(segs []string, leading, firstMetaVar bool, line int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
 	if len(segs) == 0 {
 		return
 	}
@@ -1333,20 +1593,20 @@ func (e *extractor) recordTokenTreePath(segs []string, leading, firstMetaVar boo
 		leading = false
 	}
 	if len(segs) >= 2 || (leading && len(segs) >= 1) {
-		e.recordQualifiedCandidate(segs, leading, line, scope, inlineMod)
+		e.recordQualifiedCandidateWithSkip(segs, leading, line, scope, inlineMod, skipSpan)
 	}
 }
 
-func (e *extractor) tryScanAnglePath(tokens []ttToken, start int, scope *lexicalScope, inlineMod []string) (int, bool) {
+func (e *extractor) tryScanAnglePath(tokens []ttToken, start int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) (int, bool) {
 	end, ok := findAngleGroupEnd(tokens, start)
 	if !ok || end+1 >= len(tokens) || tokens[end+1].kind != tokColonColon {
 		return 0, false
 	}
-	e.scanTokenSlice(tokens[start+1:end], scope, inlineMod)
-	return e.consumePathContinuation(tokens, end+1, scope, inlineMod), true
+	e.scanTokenSlice(tokens[start+1:end], scope, inlineMod, skipSpan)
+	return e.consumePathContinuation(tokens, end+1, scope, inlineMod, skipSpan), true
 }
 
-func (e *extractor) consumePathContinuation(tokens []ttToken, start int, scope *lexicalScope, inlineMod []string) int {
+func (e *extractor) consumePathContinuation(tokens []ttToken, start int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) int {
 	k := start
 	for k < len(tokens) && tokens[k].kind == tokColonColon {
 		k++
@@ -1358,7 +1618,7 @@ func (e *extractor) consumePathContinuation(tokens []ttToken, start int, scope *
 			if !ok {
 				return k
 			}
-			e.scanTokenSlice(tokens[k+1:end], scope, inlineMod)
+			e.scanTokenSlice(tokens[k+1:end], scope, inlineMod, skipSpan)
 			k = end + 1
 			continue
 		}
@@ -1406,14 +1666,14 @@ func isUFCSStart(tokens []ttToken, idx int) bool {
 	}
 	switch prev.kind {
 	case "(", "[", "{",
-		",", ";", ":", "=>", "->", "=",
-		"+", "-", "*", "/", "%", "&", "|", "^", "!",
+		tokComma, tokSemi, ":", "=>", "->", "=",
+		"+", "-", tokStar, "/", "%", "&", "|", "^", tokBang,
 		"&&", "||", "==", "!=", tokLT, "<=", tokGT, ">=",
 		"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
 		"..", "..=", "@",
-		"as", "return", "break", "yield", "if", "else", "while", "for", "in",
+		kwAs, "return", "break", "yield", "if", "else", "while", "for", "in",
 		"match", "let", "const", "static", "mut", "ref", "move", kwAsync,
-		"await", "unsafe", "box", "dyn", "impl", "where", "type", "pub":
+		"await", "unsafe", "box", "dyn", "impl", "where", nodeType, "pub":
 		return true
 	}
 	return false
@@ -1421,10 +1681,10 @@ func isUFCSStart(tokens []ttToken, idx int) bool {
 
 func isDisallowedInsideAngleGroup(kind string) bool {
 	switch kind {
-	case ";", "&&", "||", "==", "!=", "<=", ">=", "=>",
+	case tokSemi, "&&", "||", "==", "!=", "<=", ">=", "=>",
 		"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
 		"let", "if", "else", "match", "while", "loop", "return", "break", "continue",
-		"struct", "enum", "trait", "mod", "use":
+		declKindStruct, declKindEnum, nodeTrait, kwMod, kwUse:
 		return true
 	}
 	return false
