@@ -145,3 +145,98 @@ test("begins a language with no domain file through the embedded Studio", async 
   await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("lending");
   expect((await studio.overview()).contexts![0].definition).toBe("Lending books to members.");
 });
+
+test("records, displays, links, refuses invalid edits, edits, clears, and maps a use_case", async ({ page }) => {
+  const studio = new StudioPage(page, "/empty/");
+  await studio.open();
+
+  await studio.navigator.getByRole("button", { name: "+ Context" }).click();
+  await studio.field("Name").fill("ordering");
+  await studio.field("Definition").fill("Taking and fulfilling customer orders.");
+  await studio.card.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("ordering");
+
+  for (const [name, id, repo, def] of [
+    ["Order", "OrderID", "OrderRepository", "A customer's request to buy items."],
+    ["Cart", "CartID", "CartRepository", "Items held before checkout."],
+  ]) {
+    await studio.navigator.getByRole("button", { name: "Record in ordering" }).click();
+    await studio.navigator.getByRole("menuitem", { name: /Aggregate/ }).click();
+    await studio.field("Name").fill(name);
+    await studio.field("Definition").fill(def);
+    await studio.field("Identity").fill(id);
+    await studio.card.getByRole("button", { name: "Engineering details" }).click();
+    await studio.field("Repository").fill(repo);
+    await studio.card.getByRole("button", { name: "Record", exact: true }).click();
+    await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText(name);
+  }
+
+  await studio.navigator.getByRole("button", { name: "Record in ordering" }).click();
+  await studio.navigator.getByRole("menuitem", { name: /Domain service/ }).click();
+  await studio.field("Name").fill("Pricing");
+  await studio.field("Definition").fill("Calculates order totals.");
+  await studio.card.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("Pricing");
+
+  await studio.navigator.getByRole("button", { name: "Record in ordering" }).click();
+  await studio.navigator.getByRole("menuitem", { name: /Use case/ }).click();
+  await studio.field("Name").fill("PlaceOrder");
+  await studio.field("Definition").fill("Turns a cart into an order.");
+  await studio.field("Started by").fill("customer");
+  await studio.card.getByRole("button", { name: "Engineering details" }).click();
+  await studio.field("Decided by").selectOption("Pricing");
+  await studio.field("Changes").fill("MissingAgg");
+  await studio.field("Reads").fill("Cart");
+  await studio.card.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(studio.card.getByRole("alert")).toContainText("usecase/changes-and-reads-its-own-aggregates");
+  await expect(studio.field("Changes")).toHaveValue("MissingAgg");
+
+  await studio.field("Changes").fill("Order");
+  await studio.card.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(studio.card.getByRole("form")).toHaveCount(0);
+  await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("PlaceOrder");
+  await expect(studio.card).toContainText("customer");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Decided by");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Pricing");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Changes");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Order");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Reads");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Cart");
+
+  await studio.card.getByRole("region", { name: "Connections" }).getByRole("button", { name: /Pricing/ }).click();
+  await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("Pricing");
+  await expect(studio.card.getByRole("region", { name: "Connections" })).toContainText("Decides for");
+
+  await studio.select("ordering");
+  await expect(studio.card.getByRole("region", { name: "Recorded here" })).toContainText("PlaceOrder");
+
+  await page.getByRole("button", { name: "empty", exact: true }).click();
+  await expect(studio.card).toContainText("1 use case");
+
+  await page.getByRole("tab", { name: "Map" }).click();
+  await expect(page.getByRole("group", { name: "Entries of ordering" }).getByRole("button", { name: "Use case PlaceOrder" })).toBeVisible();
+  await page.getByRole("tab", { name: "Language" }).click();
+
+  await studio.select("PlaceOrder");
+  await studio.card.getByRole("button", { name: "Edit", exact: true }).click();
+  await studio.field("Started by").fill("");
+  await studio.field("Reads").fill("");
+  await studio.card.getByRole("button", { name: "Save" }).click();
+  await expect(studio.card.getByRole("form")).toHaveCount(0);
+
+  await page.reload();
+  const after = await studio.overview();
+  const uc = after.contexts!.find((c) => c.name === "ordering")!.useCases![0];
+  expect(after.counts?.useCases).toBe(1);
+  expect(uc).toEqual({
+    name: "PlaceOrder",
+    definition: "Turns a cart into an order.",
+    decidedBy: "Pricing",
+    changes: ["Order"],
+  });
+
+  await studio.select("ordering");
+  await studio.card.getByRole("button", { name: "Remove…" }).click();
+  await studio.card.getByRole("button", { name: "Remove ordering" }).click();
+  await expect(studio.card.getByRole("heading", { level: 1 })).toHaveText("empty");
+});

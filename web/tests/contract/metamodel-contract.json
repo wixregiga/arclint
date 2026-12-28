@@ -1,0 +1,125 @@
+{
+  "concepts": [
+    "bounded_context",
+    "aggregate",
+    "entity",
+    "value_object",
+    "domain_event",
+    "domain_service",
+    "invariant",
+    "assertion",
+    "specification",
+    "use_case",
+    "question"
+  ],
+  "contextConcepts": [
+    "aggregate",
+    "value_object",
+    "domain_event",
+    "domain_service",
+    "specification",
+    "use_case",
+    "question"
+  ],
+  "ownerConcepts": {
+    "entity": ["aggregate"],
+    "invariant": ["aggregate", "value_object"],
+    "assertion": ["aggregate", "domain_service"]
+  },
+  "memberConcepts": {
+    "aggregate": ["entity", "invariant", "assertion"],
+    "value_object": ["invariant"],
+    "domain_service": ["assertion"]
+  },
+  "countsFields": [
+    "contexts",
+    "aggregates",
+    "entities",
+    "valueObjects",
+    "invariants",
+    "assertions",
+    "specifications",
+    "events",
+    "services",
+    "useCases",
+    "questions",
+    "relations"
+  ],
+  "contextFields": [
+    "name",
+    "definition",
+    "aggregates",
+    "valueObjects",
+    "events",
+    "services",
+    "specifications",
+    "useCases",
+    "questions"
+  ],
+  "changeProperties": [
+    { "domain": "definition", "wire": "definition", "kind": "scalar" },
+    { "domain": "identity", "wire": "identity", "kind": "scalar" },
+    { "domain": "aliases", "wire": "aliases", "kind": "list" },
+    { "domain": "repository", "wire": "repository", "kind": "scalar" },
+    { "domain": "factory", "wire": "factory", "kind": "scalar" },
+    { "domain": "raised_by", "wire": "raisedBy", "kind": "scalar" },
+    { "domain": "started_by", "wire": "startedBy", "kind": "scalar" },
+    { "domain": "decided_by", "wire": "decidedBy", "kind": "scalar" },
+    { "domain": "changes", "wire": "changes", "kind": "list" },
+    { "domain": "reads", "wire": "reads", "kind": "list" },
+    { "domain": "on", "wire": "on", "kind": "scalar" },
+    { "domain": "statement", "wire": "statement", "kind": "scalar" },
+    { "domain": "verified_by", "wire": "verifiedBy", "kind": "list" },
+    { "domain": "text", "wire": "text", "kind": "scalar" }
+  ],
+  "conceptProperties": {
+    "bounded_context": [
+      { "wire": "definition", "required": true, "kind": "scalar" }
+    ],
+    "aggregate": [
+      { "wire": "definition", "required": true, "kind": "scalar" },
+      { "wire": "identity", "required": true, "kind": "scalar" },
+      { "wire": "aliases", "required": false, "kind": "list" },
+      { "wire": "repository", "required": false, "kind": "scalar" },
+      { "wire": "factory", "required": false, "kind": "scalar" }
+    ],
+    "entity": [
+      { "wire": "definition", "required": true, "kind": "scalar" },
+      { "wire": "identity", "required": false, "kind": "scalar" },
+      { "wire": "aliases", "required": false, "kind": "list" }
+    ],
+    "value_object": [
+      { "wire": "definition", "required": true, "kind": "scalar" },
+      { "wire": "aliases", "required": false, "kind": "list" }
+    ],
+    "domain_event": [
+      { "wire": "definition", "required": true, "kind": "scalar" },
+      { "wire": "raisedBy", "required": false, "kind": "scalar" }
+    ],
+    "domain_service": [
+      { "wire": "definition", "required": true, "kind": "scalar" }
+    ],
+    "invariant": [
+      { "wire": "statement", "required": true, "kind": "scalar" },
+      { "wire": "verifiedBy", "required": false, "kind": "list" }
+    ],
+    "assertion": [
+      { "wire": "on", "required": true, "kind": "scalar" },
+      { "wire": "statement", "required": true, "kind": "scalar" },
+      { "wire": "verifiedBy", "required": false, "kind": "list" }
+    ],
+    "specification": [
+      { "wire": "definition", "required": true, "kind": "scalar" }
+    ],
+    "use_case": [
+      { "wire": "definition", "required": true, "kind": "scalar" },
+      { "wire": "startedBy", "required": false, "kind": "scalar" },
+      { "wire": "decidedBy", "required": false, "kind": "scalar" },
+      { "wire": "changes", "required": false, "kind": "list" },
+      { "wire": "reads", "required": false, "kind": "list" }
+    ],
+    "question": [
+      { "wire": "text", "required": true, "kind": "scalar" }
+    ]
+  }
+}

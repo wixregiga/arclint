@@ -498,6 +498,7 @@ func showJSONDoc(v application.DomainEntryView) map[string]any {
 		doc["events"] = namesOf(len(ctx.Events), func(i int) string { return ctx.Events[i].Name })
 		doc["services"] = namesOf(len(ctx.Services), func(i int) string { return ctx.Services[i].Name })
 		doc["specifications"] = namesOf(len(ctx.Specifications), func(i int) string { return ctx.Specifications[i].Name })
+		doc["useCases"] = namesOf(len(ctx.UseCases), func(i int) string { return ctx.UseCases[i].Name })
 		doc["questions"] = namesOf(len(ctx.Questions), func(i int) string { return ctx.Questions[i].Key })
 		doc["relations"] = relationsToJSON(v.Relations)
 	case vocab.ConceptAggregate:
@@ -747,33 +748,15 @@ func defineJSONDoc(r cli.DomainDefineReport) map[string]any {
 	return doc
 }
 
-// changedValue is what a changed property now holds, as the change
-// recorded it.
 func changedValue(property string, ch vocab.Change) any {
-	switch property {
-	case "definition":
-		return ch.Definition
-	case "statement":
-		return ch.Statement
-	case "text":
-		return ch.Text
-	case "on":
-		return ch.On
-	case "identity":
-		return ch.Identity
-	case "aliases":
-		return emptyList(ch.Aliases)
-	case "verified_by":
-		return emptyList(ch.VerifiedBy)
-	case "repository":
-		return ch.Repository
-	case "factory":
-		return ch.Factory
-	case "raised_by":
-		return ch.RaisedBy
-	default:
+	val, ok := ch.PropertyValue(property)
+	if !ok {
 		return nil
 	}
+	if val.IsList {
+		return emptyList(val.List)
+	}
+	return val.Text
 }
 
 func emptyList(v []string) []string {

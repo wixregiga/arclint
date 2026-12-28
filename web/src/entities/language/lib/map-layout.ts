@@ -145,6 +145,7 @@ function layoutWrapped(entries: readonly Entry[], context: string, columnHeight:
   }
   column(ofConcept(entries, context, "value_object"), (v) => membersOf(entries, v), 220);
   column(ofConcept(entries, context, "domain_service"), (s) => membersOf(entries, s), 220);
+  column(ofConcept(entries, context, "use_case"), () => [], 220);
   const raised = new Set(aggregates.flatMap((a) => raisedByAggregate(a).map((e) => e.key)));
   const loose = entries.filter(
     (e) => e.context === context && ((e.concept === "domain_event" && !raised.has(e.key)) || e.concept === "specification" || e.concept === "question"),

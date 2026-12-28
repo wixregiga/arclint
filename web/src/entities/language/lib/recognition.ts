@@ -10,7 +10,7 @@ import { aliasesOf, type Entry } from "../model/entry";
 import type { Concept } from "../model/concept";
 
 /** The concepts whose names and aliases prose may name; rules and questions are tied on purpose, never guessed. */
-export const RECOGNIZED_CONCEPTS: readonly Concept[] = ["bounded_context", "aggregate", "entity", "value_object", "domain_event", "domain_service", "specification"];
+export const RECOGNIZED_CONCEPTS: readonly Concept[] = ["bounded_context", "aggregate", "entity", "value_object", "domain_event", "domain_service", "specification", "use_case"];
 
 /**
  * One place the text spells a recorded name or alias. One entry is a cue

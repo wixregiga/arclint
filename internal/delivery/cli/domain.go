@@ -1129,7 +1129,7 @@ stderr, and a file the ruleset names silences it. The domain file is written
 in YAML or CML, as bounded contexts,
 each holding its aggregates (with their entities, invariants, and assertions),
 value objects (with their invariants), domain events, domain services,
-specifications, and open questions, plus the context map's relations.
+specifications, use cases (in YAML), and open questions, plus the context map's relations.
 
 The moment a domain is recorded, the invariants of the Domain-Driven Design
 building blocks apply to it: arclint check reports an aggregate whose root or
@@ -1164,7 +1164,7 @@ const overviewLong = `Summarize the project's domain model for understanding.
 
 The overview presents the recorded model grouped by bounded context: every
 aggregate with its members, invariants, and assertions; every value object with
-its invariants; then events, services, specifications, and open questions. When
+its invariants; then events, services, specifications, use cases, and open questions. When
 the repository has been scanned, each invariant, assertion, and specification
 names the declaration that carries it, or says that none does.
 

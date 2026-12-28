@@ -9,6 +9,7 @@ export interface EntryFormProps {
   values: DraftValues;
   /** The aggregates of the context, for an event's Raised by. */
   aggregates: readonly string[];
+  services?: readonly string[];
   /** The reason the last save was refused, in the server's words. */
   error: string | null;
   busy: boolean;
@@ -24,7 +25,7 @@ export interface EntryFormProps {
  * factory, verifying tests) stay folded unless recorded or asked for.
  */
 export function EntryForm(props: EntryFormProps) {
-  const { concept, recorded, values, aggregates, error, busy, onChange, onSave, onCancel } = props;
+  const { concept, recorded, values, aggregates, services = [], error, busy, onChange, onSave, onCancel } = props;
   const id = useId();
   const specs = propertiesOf(concept);
   const advanced = specs.filter((s) => s.advanced);
@@ -72,6 +73,16 @@ export function EntryForm(props: EntryFormProps) {
               </option>
             ))}
             {value !== "" && !aggregates.includes(value) ? <option value={value}>{value} (not recorded in this context)</option> : null}
+          </select>
+        ) : spec.shape === "service" ? (
+          <select {...common} ref={ref as React.Ref<HTMLSelectElement>} onChange={(e) => onChange(spec.name, e.target.value)}>
+            <option value="">No domain service decides it</option>
+            {services.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+            {value !== "" && !services.includes(value) ? <option value={value}>{value} (not recorded in this context)</option> : null}
           </select>
         ) : (
           <input {...common} ref={ref as React.Ref<HTMLInputElement>} type="text" autoComplete="off" spellCheck={false} onChange={(e) => onChange(spec.name, e.target.value)} />

@@ -206,7 +206,7 @@ func (c Concept) Doc() ConceptDoc {
 			"What user goal does this interaction achieve through the system?",
 			"Which bounded context owns this use case?",
 		}
-		doc.Supplies = "The project supplies the use case's name, definition, and optional aliases."
+		doc.Supplies = "The project supplies the use case's name and definition; who starts it, the domain service that decides for it, and the aggregates it changes or reads are optional."
 	case ConceptBoundedContext:
 		doc.Questions = []string{
 			"Which people or teams use this term, and do they mean the same thing?",

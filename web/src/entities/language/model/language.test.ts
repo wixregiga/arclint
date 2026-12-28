@@ -6,6 +6,7 @@ import { differences, proposedKeys, relationDifferences, standingOf } from "./st
 import { searchEntries } from "../lib/search";
 import { layoutContext } from "../lib/map-layout";
 import { layoutContextMap } from "../lib/context-map-layout";
+import { recognize } from "../lib/recognition";
 
 const counts = { contexts: 0, aggregates: 0, entities: 0, valueObjects: 0, invariants: 0, assertions: 0, specifications: 0, events: 0, services: 0, questions: 0, relations: 0 };
 
@@ -192,5 +193,80 @@ describe("layouts", () => {
     expect(layout.lines.length).toBe(1);
     expect(layout.lines[0].kind).toBe("customer_supplier");
     expect(layoutContextMap([], []).nodes).toEqual([]);
+  });
+});
+
+describe("use_case support", () => {
+  const withUseCases: OverviewDocument = {
+    ...shop,
+    counts: { ...counts, useCases: 1 },
+    contexts: [
+      {
+        ...shop.contexts![0],
+        aggregates: [
+          ...shop.contexts![0].aggregates!,
+          { name: "Cart", definition: "A shopper's cart.", identity: "CartID", repository: "CartRepository" },
+        ],
+        useCases: [
+          {
+            name: "PlaceOrder",
+            definition: "Turns a cart into an order.",
+            startedBy: "customer",
+            decidedBy: "Pricing",
+            changes: ["Order"],
+            reads: ["Cart"],
+          },
+        ],
+      },
+      shop.contexts![1],
+    ],
+  };
+
+  it("flattens use cases with all properties and wires forward and inverse connections", () => {
+    const entries = entriesOf(withUseCases);
+    const by = (name: string) => entries.find((e) => e.name === name)!;
+    const uc = by("PlaceOrder");
+    expect(uc.concept).toBe("use_case");
+    expect(uc.properties).toEqual({
+      definition: "Turns a cart into an order.",
+      startedBy: "customer",
+      decidedBy: "Pricing",
+      changes: ["Order"],
+      reads: ["Cart"],
+    });
+    expect(connectionsOf(entries, withUseCases.relations!, uc).map((c) => `${c.label} ${c.entry.name}`)).toEqual([
+      "Decided by Pricing",
+      "Changes Order",
+      "Reads Cart",
+    ]);
+    expect(connectionsOf(entries, withUseCases.relations!, by("Pricing")).map((c) => `${c.label} ${c.entry.name}`)).toEqual([
+      "Guarantees priced-once",
+      "Decides for PlaceOrder",
+    ]);
+    expect(connectionsOf(entries, withUseCases.relations!, by("Order")).map((c) => `${c.label} ${c.entry.name}`)).toContain(
+      "Changed by PlaceOrder",
+    );
+    expect(connectionsOf(entries, withUseCases.relations!, by("Cart")).map((c) => `${c.label} ${c.entry.name}`)).toEqual([
+      "Read by PlaceOrder",
+    ]);
+  });
+
+  it("tracks diffs, lays out on the map, recognizes in prose, and searches properties", () => {
+    const accepted = entriesOf(withUseCases);
+    const edited: OverviewDocument = JSON.parse(JSON.stringify(withUseCases));
+    edited.contexts![0].useCases![0].reads = [];
+    const current = entriesOf(edited);
+    const diffs = differences(accepted, current);
+    expect(diffs.map((d) => `${d.kind} ${d.concept} ${d.name}`)).toEqual(["changed use_case PlaceOrder"]);
+    expect(diffs[0].fields).toEqual([{ field: "reads", before: ["Cart"], after: [] }]);
+    expect(standingOf(proposedKeys(diffs), entryKey("sales", "use_case", "", "PlaceOrder"))).toBe("proposed");
+
+    const layout = layoutContext(accepted, "sales", { width: 1200, height: 700 });
+    expect(layout.nodes.some((n) => n.key === entryKey("sales", "use_case", "", "PlaceOrder"))).toBe(true);
+
+    const cues = recognize("Run PlaceOrder now.", accepted);
+    expect(cues.map((c) => c.entries[0].name)).toContain("PlaceOrder");
+
+    expect(searchEntries(accepted, "customer").map((h) => `${h.matchedBy}:${h.entry.name}`)).toContain("property:PlaceOrder");
   });
 });

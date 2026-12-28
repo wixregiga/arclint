@@ -387,6 +387,99 @@ func TestDefineRecordsThroughTheUseCaseAndTheOverviewFollows(t *testing.T) {
 	}
 }
 
+func TestDefineUseCaseThroughHTTPAndOverviewFollows(t *testing.T) {
+	clone := scratchClone(t)
+	h := handler(t, clone)
+
+	rec := post(t, h, mapserve.DefinePath, "application/json",
+		`{"concept":"aggregate","context":"identityaccess","name":"Tenant","change":{"repository":"TenantRepository"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set Tenant repository: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = post(t, h, mapserve.DefinePath, "application/json",
+		`{"concept":"aggregate","context":"identityaccess","name":"User","change":{"repository":"UserRepository"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set User repository: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = post(t, h, mapserve.DefinePath, "application/json",
+		`{"concept":"domain_service","context":"identityaccess","name":"Provisioning","change":{"definition":"Decides tenant provisioning rules."}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create Provisioning service: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = post(t, h, mapserve.DefinePath, "application/json",
+		`{"concept":"use_case","context":"identityaccess","name":"ProvisionTenant","change":{"definition":"Provision a new tenant.","startedBy":"administrator","decidedBy":"Provisioning","changes":["Tenant"],"reads":["User"]}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create use_case: status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Result  string         `json:"result"`
+		Type    string         `json:"type"`
+		Name    string         `json:"name"`
+		Changed []string       `json:"changed"`
+		Values  map[string]any `json:"values"`
+	}
+	decode(t, rec, &created)
+	if created.Result != "created" || created.Type != "use_case" || created.Name != "ProvisionTenant" {
+		t.Fatalf("created = %+v", created)
+	}
+	if created.Values["started_by"] != "administrator" || created.Values["decided_by"] != "Provisioning" {
+		t.Fatalf("created values = %#v", created.Values)
+	}
+
+	var overview struct {
+		Counts   map[string]int `json:"counts"`
+		Contexts []struct {
+			Name     string `json:"name"`
+			UseCases []struct {
+				Name       string   `json:"name"`
+				Definition string   `json:"definition"`
+				StartedBy  string   `json:"startedBy"`
+				DecidedBy  string   `json:"decidedBy"`
+				Changes    []string `json:"changes"`
+				Reads      []string `json:"reads"`
+			} `json:"useCases"`
+		} `json:"contexts"`
+	}
+	decode(t, get(t, h, http.MethodGet, mapserve.OverviewPath), &overview)
+	if overview.Counts["useCases"] != 1 || len(overview.Contexts[0].UseCases) != 1 {
+		t.Fatalf("overview useCases missing: %+v", overview)
+	}
+	uc := overview.Contexts[0].UseCases[0]
+	if uc.Name != "ProvisionTenant" || uc.StartedBy != "administrator" || uc.DecidedBy != "Provisioning" || len(uc.Changes) != 1 || uc.Changes[0] != "Tenant" || len(uc.Reads) != 1 || uc.Reads[0] != "User" {
+		t.Fatalf("overview use case = %+v", uc)
+	}
+
+	rec = post(t, h, mapserve.DefinePath, "application/json",
+		`{"concept":"use_case","context":"identityaccess","name":"ProvisionTenant","change":{"startedBy":"","reads":[]}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear use_case fields: status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var updated struct {
+		Values map[string]any `json:"values"`
+	}
+	decode(t, rec, &updated)
+	if updated.Values["started_by"] != "" {
+		t.Fatalf("cleared started_by = %#v", updated.Values["started_by"])
+	}
+	if reads, ok := updated.Values["reads"].([]any); !ok || len(reads) != 0 {
+		t.Fatalf("cleared reads = %#v, want []", updated.Values["reads"])
+	}
+
+	for _, bad := range []struct {
+		name, body, want string
+	}{
+		{"invalid decidedBy", `{"concept":"use_case","context":"identityaccess","name":"ProvisionTenant","change":{"decidedBy":"Tenant"}}`, "usecase/decided-by-its-own-service"},
+		{"invalid changes", `{"concept":"use_case","context":"identityaccess","name":"ProvisionTenant","change":{"changes":["EmailAddress"]}}`, "usecase/changes-and-reads-its-own-aggregates"},
+		{"invalid reads", `{"concept":"use_case","context":"identityaccess","name":"ProvisionTenant","change":{"reads":["MissingAgg"]}}`, "usecase/changes-and-reads-its-own-aggregates"},
+	} {
+		rec = post(t, h, mapserve.DefinePath, "application/json", bad.body)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), bad.want) {
+			t.Errorf("%s: status = %d, body %s; want 422 containing %q", bad.name, rec.Code, rec.Body.String(), bad.want)
+		}
+	}
+}
+
 func TestARefusedEditSaysWhyAndChangesNothing(t *testing.T) {
 	clone := scratchClone(t)
 	h := handler(t, clone)

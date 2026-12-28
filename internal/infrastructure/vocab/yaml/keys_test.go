@@ -32,7 +32,9 @@ func TestBlockKeysAreTheMetaModelRecordings(t *testing.T) {
 		{"use_case", "name", useCaseKeys},
 		{"context_relation", "", relationKeys},
 	}
+	covered := map[string]bool{"question": true}
 	for _, c := range cases {
+		covered[c.term] = true
 		block, ok := model.Block(c.term)
 		if !ok {
 			t.Fatalf("block %q missing from the meta-model", c.term)
@@ -47,15 +49,19 @@ func TestBlockKeysAreTheMetaModelRecordings(t *testing.T) {
 			t.Errorf("%s: adapter keys %v, the meta-model records %v", c.term, c.keys, want)
 		}
 	}
+	for _, block := range model.Blocks {
+		if len(block.Records.Properties) > 0 && !covered[block.Term] {
+			t.Errorf("meta-model block %q has recorded properties but is missing from YAML keys parity test", block.Term)
+		}
+	}
 	if documentKeys[0] != keyVersion {
 		t.Errorf("the document's first key is %q, want version", documentKeys[0])
 	}
-	// A question is a keyed text: key and one text.
 	question, ok := model.Block("question")
 	if !ok {
 		t.Fatal("block question missing from the meta-model")
 	}
-	if len(question.Records.Properties) != 2 || question.Records.Properties[0].Name != "key" {
+	if len(question.Records.Properties) != 2 || question.Records.Properties[0].Name != "key" || question.Records.Properties[1].Name != "text" {
 		t.Errorf("question records %+v; the adapter writes it as key: text", question.Records.Properties)
 	}
 }

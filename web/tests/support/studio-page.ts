@@ -57,11 +57,14 @@ export interface OverviewLike {
   found: boolean;
   project?: string;
   description?: string;
+  counts?: { useCases?: number };
   contexts?: {
     name: string;
     definition: string;
     aggregates?: { name: string; definition: string; identity: string; aliases?: string[]; entities?: { name: string }[]; invariants?: { key: string }[]; repository?: string }[];
     valueObjects?: { name: string; definition: string; aliases?: string[] }[];
+    services?: { name: string; definition: string }[];
+    useCases?: { name: string; definition: string; startedBy?: string; decidedBy?: string; changes?: string[]; reads?: string[] }[];
     questions?: { key: string; text: string }[];
   }[];
 }

@@ -1,4 +1,4 @@
-import { aliasesOf, readingOf, textOf, type Entry } from "../model/entry";
+import { aliasesOf, listOf, readingOf, textOf, type Entry } from "../model/entry";
 
 export type MatchedBy = "name" | "alias" | "reading" | "property";
 
@@ -53,7 +53,7 @@ export function searchEntries(entries: readonly Entry[], query: string): SearchH
       hits.push({ entry, matchedBy: "reading", alias: null, snippet: snippetAround(reading, q) });
       continue;
     }
-    const other = [textOf(entry, "identity"), textOf(entry, "on"), textOf(entry, "raisedBy"), entry.owner, entry.context].join(" ").toLowerCase();
+    const other = [textOf(entry, "identity"), textOf(entry, "on"), textOf(entry, "raisedBy"), textOf(entry, "startedBy"), textOf(entry, "decidedBy"), ...listOf(entry, "changes"), ...listOf(entry, "reads"), entry.owner, entry.context].join(" ").toLowerCase();
     if (other.includes(q)) hits.push({ entry, matchedBy: "property", alias: null, snippet: null });
   }
   return hits

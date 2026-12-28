@@ -15,6 +15,7 @@ export interface CountsDocument {
   specifications: number;
   events: number;
   services: number;
+  useCases?: number;
   questions: number;
   relations: number;
 }
@@ -75,6 +76,15 @@ export interface TermDocument {
   definition: string;
 }
 
+export interface UseCaseDocument {
+  name: string;
+  definition: string;
+  startedBy?: string;
+  decidedBy?: string;
+  changes?: string[];
+  reads?: string[];
+}
+
 export interface QuestionDocument {
   key: string;
   text: string;
@@ -88,6 +98,7 @@ export interface ContextDocument {
   events?: EventDocument[];
   services?: ServiceDocument[];
   specifications?: TermDocument[];
+  useCases?: UseCaseDocument[];
   questions?: QuestionDocument[];
 }
 
@@ -129,6 +140,10 @@ export interface ChangeRequest {
   repository?: string;
   factory?: string;
   raisedBy?: string;
+  startedBy?: string;
+  decidedBy?: string;
+  changes?: string[];
+  reads?: string[];
 }
 
 export interface DefineRequest {
