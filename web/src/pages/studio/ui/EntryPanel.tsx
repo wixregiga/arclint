@@ -56,6 +56,7 @@ export function EntryPanel(props: EntryPanelProps) {
   const connections = connectionsOf(entries, relations, entry);
   const missing = missingRequired(entry);
   const aggregates = ofConcept(entries, entry.context, "aggregate").map((a) => a.name);
+  const services = ofConcept(entries, entry.context, "domain_service").map((s) => s.name);
   const canHold = MEMBER_CONCEPTS[entry.concept] ?? [];
   const members = membersOf(entries, entry);
   const owner = entry.owner === "" ? null : entry.owner;
@@ -85,7 +86,7 @@ export function EntryPanel(props: EntryPanelProps) {
       </header>
 
       {editing ? (
-        <EntryForm concept={entry.concept} recorded={entry} values={draft ?? {}} aggregates={aggregates} error={error} busy={busy} onChange={props.onChange} onSave={props.onSave} onCancel={props.onCancel} />
+        <EntryForm concept={entry.concept} recorded={entry} values={draft ?? {}} aggregates={aggregates} services={services} error={error} busy={busy} onChange={props.onChange} onSave={props.onSave} onCancel={props.onCancel} />
       ) : (
         <>
           {draft ? (
@@ -107,7 +108,12 @@ export function EntryPanel(props: EntryPanelProps) {
               .filter((p) => p.required || (p.shape === "list" ? listOf(entry, p.name).length > 0 : textOf(entry, p.name) !== ""))
               .map((p) => {
                 const value = p.shape === "list" ? listOf(entry, p.name) : [textOf(entry, p.name)].filter((v) => v !== "");
-                const target = p.name === "raisedBy" || p.name === "identity" ? connections.find((c) => (p.name === "raisedBy" ? c.kind === "raised-by" : c.kind === "identity")) : undefined;
+                const target =
+                  p.name === "raisedBy" || p.name === "identity" || p.name === "decidedBy"
+                    ? connections.find((c) =>
+                        p.name === "raisedBy" ? c.kind === "raised-by" : p.name === "decidedBy" ? c.kind === "decided-by" : c.kind === "identity",
+                      )
+                    : undefined;
                 return (
                   <div className="st-property" key={p.name}>
                     <dt>{p.label}</dt>
@@ -119,11 +125,21 @@ export function EntryPanel(props: EntryPanelProps) {
                           {value[0]}
                         </button>
                       ) : (
-                        value.map((v) => (
-                          <span key={v} className={p.advanced ? "st-value st-value--code" : "st-value"}>
-                            {v}
-                          </span>
-                        ))
+                        value.map((v) => {
+                          const linked =
+                            p.name === "changes" || p.name === "reads"
+                              ? connections.find((c) => c.kind === p.name && c.entry.name === v)
+                              : undefined;
+                          return linked ? (
+                            <button key={v} type="button" className="st-link-button" onClick={() => onSelect(linked.entry)}>
+                              {v}
+                            </button>
+                          ) : (
+                            <span key={v} className={p.advanced ? "st-value st-value--code" : "st-value"}>
+                              {v}
+                            </span>
+                          );
+                        })
                       )}
                     </dd>
                   </div>

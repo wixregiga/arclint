@@ -47,6 +47,7 @@ export const studioStylesheet: string = String.raw`
   --kind-domain_event: #cf1033;
   --kind-domain_service: #c01790;
   --kind-specification: #776b1b;
+  --kind-use_case: #0d6e6e;
   --kind-invariant: #5a4fcf;
   --kind-assertion: #8a3ab9;
   --kind-question: #4b4e4c;
@@ -908,6 +909,7 @@ export const studioStylesheet: string = String.raw`
 .st-kind-badge--domain_event { --kind-color: var(--kind-domain_event); }
 .st-kind-badge--domain_service { --kind-color: var(--kind-domain_service); }
 .st-kind-badge--specification { --kind-color: var(--kind-specification); }
+.st-kind-badge--use_case { --kind-color: var(--kind-use_case); }
 .st-kind-badge--invariant { --kind-color: var(--kind-invariant); }
 .st-kind-badge--assertion { --kind-color: var(--kind-assertion); }
 .st-kind-badge--question { --kind-color: var(--kind-question); }
@@ -1276,6 +1278,7 @@ export const studioStylesheet: string = String.raw`
 .st-concept-map__node--domain_event circle { fill: var(--kind-domain_event); }
 .st-concept-map__node--domain_service circle { fill: var(--kind-domain_service); }
 .st-concept-map__node--specification circle { fill: var(--kind-specification); }
+.st-concept-map__node--use_case circle { fill: var(--kind-use_case); }
 .st-concept-map__node--invariant circle { fill: var(--kind-invariant); }
 .st-concept-map__node--assertion circle { fill: var(--kind-assertion); }
 .st-concept-map__node--question circle { fill: var(--kind-question); }
@@ -1457,6 +1460,7 @@ export const studioStylesheet: string = String.raw`
 .st-use--domain_event { --use-color: var(--kind-domain_event); }
 .st-use--domain_service { --use-color: var(--kind-domain_service); }
 .st-use--specification { --use-color: var(--kind-specification); }
+.st-use--use_case { --use-color: var(--kind-use_case); }
 .st-use--invariant { --use-color: var(--kind-invariant); }
 .st-use--assertion { --use-color: var(--kind-assertion); }
 

@@ -39,29 +39,15 @@ interface StudioContract {
 const contractPath = path.resolve(import.meta.dirname, "metamodel-contract.json");
 const contract: StudioContract = JSON.parse(readFileSync(contractPath, "utf8"));
 
-const PENDING_STUDIO_ISSUE_230 = {
-  concepts: new Set<string>(["use_case"]),
-  countsFields: new Set<string>(["useCases"]),
-  contextFields: new Set<string>(["useCases"]),
-  changeProperties: new Set<string>(["startedBy", "decidedBy", "changes", "reads"]),
-};
-
-function assertParityWithBidirectionalWaiver(label: string, actual: readonly string[], expected: readonly string[], waived: ReadonlySet<string>) {
+function assertExactParity(label: string, actual: readonly string[], expected: readonly string[]) {
   const actualSet = new Set(actual);
   const expectedSet = new Set(expected);
 
   for (const item of expected) {
-    if (waived.has(item)) {
-      expect(actualSet.has(item), `${label}: waived item "${item}" is now implemented; remove it from PENDING_STUDIO_ISSUE_230`).toBe(false);
-    } else {
-      expect(actualSet.has(item), `${label}: missing "${item}" from metamodel-contract.json`).toBe(true);
-    }
+    expect(actualSet.has(item), `${label}: missing "${item}" from metamodel-contract.json`).toBe(true);
   }
   for (const item of actual) {
     expect(expectedSet.has(item), `${label}: unexpected item "${item}" absent from metamodel-contract.json`).toBe(true);
-  }
-  for (const item of waived) {
-    expect(expectedSet.has(item), `${label}: stale waiver "${item}" absent from metamodel-contract.json`).toBe(true);
   }
 }
 
@@ -75,6 +61,7 @@ const COUNTS_DOCUMENT_KEYS = {
   specifications: true,
   events: true,
   services: true,
+  useCases: true,
   questions: true,
   relations: true,
 } satisfies Record<keyof CountsDocument, true>;
@@ -87,6 +74,7 @@ const CONTEXT_DOCUMENT_KEYS = {
   events: true,
   services: true,
   specifications: true,
+  useCases: true,
   questions: true,
 } satisfies Record<keyof ContextDocument, true>;
 
@@ -101,12 +89,16 @@ const CHANGE_REQUEST_KEYS = {
   repository: true,
   factory: true,
   raisedBy: true,
+  startedBy: true,
+  decidedBy: true,
+  changes: true,
+  reads: true,
 } satisfies Record<keyof ChangeRequest, true>;
 
 describe("Studio metamodel contract parity", () => {
-  it("keeps CONCEPTS and CONTEXT_CONCEPTS aligned with metamodel-contract.json modulo #230", () => {
-    assertParityWithBidirectionalWaiver("CONCEPTS", CONCEPTS, contract.concepts, PENDING_STUDIO_ISSUE_230.concepts);
-    assertParityWithBidirectionalWaiver("CONTEXT_CONCEPTS", CONTEXT_CONCEPTS, contract.contextConcepts, PENDING_STUDIO_ISSUE_230.concepts);
+  it("keeps CONCEPTS and CONTEXT_CONCEPTS aligned with metamodel-contract.json", () => {
+    assertExactParity("CONCEPTS", CONCEPTS, contract.concepts);
+    assertExactParity("CONTEXT_CONCEPTS", CONTEXT_CONCEPTS, contract.contextConcepts);
   });
 
   it("keeps owner and member nesting aligned with metamodel-contract.json", () => {
@@ -125,18 +117,17 @@ describe("Studio metamodel contract parity", () => {
     }
   });
 
-  it("keeps transport DTO keys aligned with metamodel-contract.json modulo #230", () => {
-    assertParityWithBidirectionalWaiver("CountsDocument", Object.keys(COUNTS_DOCUMENT_KEYS), contract.countsFields, PENDING_STUDIO_ISSUE_230.countsFields);
-    assertParityWithBidirectionalWaiver("ContextDocument", Object.keys(CONTEXT_DOCUMENT_KEYS), contract.contextFields, PENDING_STUDIO_ISSUE_230.contextFields);
-    assertParityWithBidirectionalWaiver(
+  it("keeps transport DTO keys aligned with metamodel-contract.json", () => {
+    assertExactParity("CountsDocument", Object.keys(COUNTS_DOCUMENT_KEYS), contract.countsFields);
+    assertExactParity("ContextDocument", Object.keys(CONTEXT_DOCUMENT_KEYS), contract.contextFields);
+    assertExactParity(
       "ChangeRequest",
       Object.keys(CHANGE_REQUEST_KEYS),
       contract.changeProperties.map((p) => p.wire),
-      PENDING_STUDIO_ISSUE_230.changeProperties,
     );
   });
 
-  it("flattens every unwaived context concept in entriesOfContext and formats counts in countsLine", () => {
+  it("flattens every context concept in entriesOfContext and formats counts in countsLine", () => {
     const entries = entriesOfContext({
       name: "sales",
       definition: "Selling.",
@@ -145,6 +136,7 @@ describe("Studio metamodel contract parity", () => {
       events: [{ name: "OrderPlaced", definition: "Placed." }],
       services: [{ name: "Pricing", definition: "Prices." }],
       specifications: [{ name: "Overdue", definition: "Past due." }],
+      useCases: [{ name: "PlaceOrder", definition: "Places an order.", startedBy: "customer", decidedBy: "Pricing", changes: ["Order"] }],
       questions: [{ key: "refund", text: "When?" }],
     });
     const seen = new Set<Concept>(entries.map((e) => e.concept));
@@ -162,10 +154,11 @@ describe("Studio metamodel contract parity", () => {
       specifications: 1,
       events: 1,
       services: 1,
+      useCases: 1,
       questions: 1,
       relations: 1,
     });
-    for (const expected of ["1 context", "1 aggregate", "1 entity", "1 value object", "1 invariant", "1 assertion", "1 specification", "1 event", "1 service", "1 question", "1 relation"]) {
+    for (const expected of ["1 context", "1 aggregate", "1 entity", "1 value object", "1 invariant", "1 assertion", "1 specification", "1 event", "1 service", "1 use case", "1 question", "1 relation"]) {
       expect(line).toContain(expected);
     }
   });

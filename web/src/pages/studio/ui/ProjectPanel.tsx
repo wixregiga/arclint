@@ -174,6 +174,7 @@ export function countsLine(counts: OverviewDocument["counts"]): string {
     [counts.specifications, "specification", "specifications"],
     [counts.events, "event", "events"],
     [counts.services, "service", "services"],
+    [counts.useCases ?? 0, "use case", "use cases"],
     [counts.questions, "question", "questions"],
     [counts.relations, "relation", "relations"],
   ];

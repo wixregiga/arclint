@@ -41,4 +41,61 @@ describe("entry form", () => {
     expect(removeRequestFrom(order)).toEqual({ concept: "aggregate", context: "sales", owner: "", name: "Order" });
     expect(removeRequestFrom(entries[0])).toEqual({ concept: "bounded_context", context: "", owner: "", name: "sales" });
   });
+
+  it("edits and clears use_case properties accurately", () => {
+    const withUC = entriesOf({
+      source: "domain.arclint.yaml",
+      found: true,
+      counts: { ...counts, useCases: 1 },
+      contexts: [
+        {
+          name: "sales",
+          definition: "Selling.",
+          useCases: [
+            {
+              name: "PlaceOrder",
+              definition: "Turns a cart into an order.",
+              startedBy: "customer",
+              decidedBy: "Pricing",
+              changes: ["Order"],
+              reads: ["Cart"],
+            },
+          ],
+        },
+      ],
+    });
+    const uc = withUC.find((e) => e.concept === "use_case")!;
+    expect(draftOf("use_case", uc)).toEqual({
+      [NAME]: "PlaceOrder",
+      definition: "Turns a cart into an order.",
+      startedBy: "customer",
+      decidedBy: "Pricing",
+      changes: "Order",
+      reads: "Cart",
+    });
+    const cleared = defineRequestFrom(
+      { concept: "use_case", context: "sales", owner: "" },
+      uc,
+      { ...draftOf("use_case", uc), startedBy: "", decidedBy: "", reads: "" },
+    );
+    expect(cleared).toEqual({
+      concept: "use_case",
+      context: "sales",
+      owner: "",
+      name: "PlaceOrder",
+      change: { startedBy: "", decidedBy: "", reads: [] },
+    });
+    const created = defineRequestFrom(
+      { concept: "use_case", context: "sales", owner: "" },
+      null,
+      { [NAME]: "CancelOrder", definition: "Cancels an order.", startedBy: "support", decidedBy: "", changes: "Order\nInventory", reads: "" },
+    );
+    expect(created).toEqual({
+      concept: "use_case",
+      context: "sales",
+      owner: "",
+      name: "CancelOrder",
+      change: { definition: "Cancels an order.", startedBy: "support", changes: ["Order", "Inventory"] },
+    });
+  });
 });

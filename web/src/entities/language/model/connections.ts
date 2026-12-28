@@ -1,6 +1,6 @@
 import type { RelationDocument } from "../../../shared/transport/index";
 import { CONCEPT_TITLE } from "./concept";
-import { membersOf, ofConcept, ownerOf, textOf, type Entry } from "./entry";
+import { listOf, membersOf, ofConcept, ownerOf, textOf, type Entry } from "./entry";
 
 /**
  * A connection the recording states between two entries: the owner a
@@ -9,7 +9,7 @@ import { membersOf, ofConcept, ownerOf, textOf, type Entry } from "./entry";
  * the relations of the context map between bounded contexts. Studio
  * derives nothing beyond what is recorded.
  */
-export type ConnectionKind = "owner" | "member" | "raises" | "raised-by" | "identity" | "identity-of" | "relation";
+export type ConnectionKind = "owner" | "member" | "raises" | "raised-by" | "identity" | "identity-of" | "decided-by" | "decides" | "changes" | "changed-by" | "reads" | "read-by" | "relation";
 
 export interface Connection {
   kind: ConnectionKind;
@@ -51,6 +51,29 @@ export function connectionsOf(entries: readonly Entry[], relations: readonly Rel
   if (entry.concept === "aggregate") {
     for (const e of ofConcept(entries, entry.context, "domain_event")) {
       if (textOf(e, "raisedBy") === entry.name) out.push({ kind: "raises", label: "Raises", entry: e });
+    }
+    for (const u of ofConcept(entries, entry.context, "use_case")) {
+      if (listOf(u, "changes").includes(entry.name)) out.push({ kind: "changed-by", label: "Changed by", entry: u });
+      if (listOf(u, "reads").includes(entry.name)) out.push({ kind: "read-by", label: "Read by", entry: u });
+    }
+  }
+  if (entry.concept === "domain_service") {
+    for (const u of ofConcept(entries, entry.context, "use_case")) {
+      if (textOf(u, "decidedBy") === entry.name) out.push({ kind: "decides", label: "Decides for", entry: u });
+    }
+  }
+  if (entry.concept === "use_case") {
+    const decidedBy = textOf(entry, "decidedBy");
+    const service = decidedBy === "" ? null : (ofConcept(entries, entry.context, "domain_service").find((s) => s.name === decidedBy) ?? null);
+    if (service) out.push({ kind: "decided-by", label: "Decided by", entry: service });
+    const aggregates = ofConcept(entries, entry.context, "aggregate");
+    for (const name of listOf(entry, "changes")) {
+      const target = aggregates.find((a) => a.name === name);
+      if (target) out.push({ kind: "changes", label: "Changes", entry: target });
+    }
+    for (const name of listOf(entry, "reads")) {
+      const target = aggregates.find((a) => a.name === name);
+      if (target) out.push({ kind: "reads", label: "Reads", entry: target });
     }
   }
   const identity = identityTarget(entries, entry);

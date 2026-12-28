@@ -15,6 +15,7 @@ export const CONCEPTS = [
   "invariant",
   "assertion",
   "specification",
+  "use_case",
   "question",
 ] as const;
 
@@ -34,6 +35,7 @@ export const CONCEPT_TITLE: Readonly<Record<Concept, string>> = {
   invariant: "Invariant",
   assertion: "Assertion",
   specification: "Specification",
+  use_case: "Use case",
   question: "Open question",
 };
 
@@ -53,6 +55,7 @@ export const CONCEPT_MARK: Readonly<Record<Concept, string>> = {
   invariant: "I",
   assertion: "G",
   specification: "Sp",
+  use_case: "UC",
   question: "?",
 };
 
@@ -67,6 +70,7 @@ export const CONCEPT_MEANING: Readonly<Record<Concept, string>> = {
   invariant: "A rule that always holds for the thing it belongs to.",
   assertion: "A guarantee of one named operation.",
   specification: "A named business condition that can decide whether something satisfies it.",
+  use_case: "A way of using the system to achieve a user goal.",
   question: "Something not yet settled about the language.",
 };
 
@@ -85,7 +89,7 @@ export const MEMBER_CONCEPTS: Readonly<Partial<Record<Concept, readonly Concept[
 };
 
 /** The concepts a bounded context records directly, in the recording's order. */
-export const CONTEXT_CONCEPTS: readonly Concept[] = ["aggregate", "value_object", "domain_event", "domain_service", "specification", "question"];
+export const CONTEXT_CONCEPTS: readonly Concept[] = ["aggregate", "value_object", "domain_event", "domain_service", "specification", "use_case", "question"];
 
 export type PropertyName =
   | "definition"
@@ -94,12 +98,16 @@ export type PropertyName =
   | "repository"
   | "factory"
   | "raisedBy"
+  | "startedBy"
+  | "decidedBy"
+  | "changes"
+  | "reads"
   | "statement"
   | "verifiedBy"
   | "on"
   | "text";
 
-export type PropertyShape = "prose" | "text" | "list" | "aggregate";
+export type PropertyShape = "prose" | "text" | "list" | "aggregate" | "service";
 
 export interface PropertySpec {
   name: PropertyName;
@@ -146,6 +154,13 @@ const PROPERTIES: Readonly<Record<Concept, readonly PropertySpec[]>> = {
     verifiedBy,
   ],
   specification: [definition],
+  use_case: [
+    definition,
+    { name: "startedBy", label: "Started by", required: false, shape: "text", advanced: false, hint: "Who or what starts this use case." },
+    { name: "decidedBy", label: "Decided by", required: false, shape: "service", advanced: true, hint: "The domain service that decides for it, when one does." },
+    { name: "changes", label: "Changes", required: false, shape: "list", advanced: true, hint: "Aggregates this use case changes, one per line." },
+    { name: "reads", label: "Reads", required: false, shape: "list", advanced: true, hint: "Aggregates this use case reads without changing, one per line." },
+  ],
   question: [{ name: "text", label: "Question", required: true, shape: "prose", advanced: false, hint: "What is not yet settled." }],
 };
 

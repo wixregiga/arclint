@@ -18,6 +18,7 @@ export type {
   RemoveRequest,
   ServiceDocument,
   TermDocument,
+  UseCaseDocument,
   ValueObjectDocument,
 } from "./documents";
 export { FEATURE_READINGS, isFeatureReading } from "./feature-documents";

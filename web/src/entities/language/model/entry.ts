@@ -78,6 +78,15 @@ export function entriesOfContext(ctx: ContextDocument): Entry[] {
     for (const a of s.assertions ?? []) out.push(assertionEntry(c, s.name, a));
   }
   for (const s of ctx.specifications ?? []) out.push(entry(c, "specification", "", s.name, { definition: s.definition ?? "" }));
+  for (const u of ctx.useCases ?? []) {
+    out.push(entry(c, "use_case", "", u.name, {
+      definition: u.definition ?? "",
+      startedBy: u.startedBy ?? "",
+      decidedBy: u.decidedBy ?? "",
+      changes: u.changes ?? [],
+      reads: u.reads ?? [],
+    }));
+  }
   for (const q of ctx.questions ?? []) out.push(entry(c, "question", "", q.key, { text: q.text ?? "" }));
   return out;
 }

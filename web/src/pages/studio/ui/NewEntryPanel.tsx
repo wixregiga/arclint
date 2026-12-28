@@ -28,7 +28,7 @@ export function NewEntryPanel({ concept, context, owner, entries, values, busy, 
         </div>
         <p className="st-note">{CONCEPT_MEANING[concept]}</p>
       </header>
-      <EntryForm concept={concept} recorded={null} values={values} aggregates={ofConcept(entries, context, "aggregate").map((a) => a.name)} error={error} busy={busy} onChange={onChange} onSave={onSave} onCancel={onCancel} />
+      <EntryForm concept={concept} recorded={null} values={values} aggregates={ofConcept(entries, context, "aggregate").map((a) => a.name)} services={ofConcept(entries, context, "domain_service").map((s) => s.name)} error={error} busy={busy} onChange={onChange} onSave={onSave} onCancel={onCancel} />
     </article>
   );
 }
