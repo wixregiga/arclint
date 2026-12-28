@@ -33,6 +33,22 @@ const (
 	kwMod         = "mod"
 	kwAs          = "as"
 	kwUnion       = "union"
+	kwFn          = "fn"
+	kwLet         = "let"
+	kwStatic      = "static"
+	kwPub         = "pub"
+	kwUnsafe      = "unsafe"
+	kwDefault     = "default"
+	kwImpl        = "impl"
+	kwMacroRules  = "macro_rules!"
+	kwIf          = "if"
+	kwElse        = "else"
+	kwWhile       = "while"
+	kwFor         = "for"
+	kwLoop        = "loop"
+	kwMatch       = "match"
+	kwDyn         = "dyn"
+	tokAndAnd     = "&&"
 
 	tokColonColon = "::"
 	tokDollar     = "$"
@@ -1207,12 +1223,376 @@ type ttToken struct {
 // scanTokenTree extracts :: paths inside attribute or macro token trees
 // (e.g. #[derive(serde::Serialize)] or serde_json::json!(crate::foo::Bar)).
 func (e *extractor) scanTokenTree(tt *gotreesitter.Node, scope *lexicalScope, inlineMod []string) {
+	e.scanTokenTreeInScope(tt, scope, inlineMod, false)
+}
+
+func (e *extractor) scanTokenTreeInScope(tt *gotreesitter.Node, scope *lexicalScope, inlineMod []string, seedInPlace bool) {
 	if tt == nil {
 		return
 	}
-	tokens := e.flattenTokenTree(tt)
-	localScope := e.seedTokenTreeScope(tokens, scope, inlineMod)
+	tokens := e.stripCfgTestTokenTreeItems(e.flattenTokenTree(tt))
+	if len(tokens) == 0 {
+		return
+	}
+	localScope := e.seedTokenTreeScope(tokens, scope, inlineMod, seedInPlace)
 	e.scanTokenSlice(tokens, localScope, inlineMod, callSpan{})
+}
+
+func isBracketTokenTree(tok ttToken, lang *gotreesitter.Language) bool {
+	return tok.kind == nodeTokenTree && tok.node != nil && tok.node.ChildCount() >= 2 && tok.node.Child(0).Type(lang) == "["
+}
+
+func bracketAttrChildren(bracket *gotreesitter.Node, lang *gotreesitter.Language) []*gotreesitter.Node {
+	count := bracket.ChildCount()
+	if count < 2 {
+		return nil
+	}
+	out := make([]*gotreesitter.Node, 0, count-2)
+	for i := 1; i < count-1; i++ {
+		c := bracket.Child(i)
+		ct := c.Type(lang)
+		if ct == nodeLineComment || ct == nodeBlockComment {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func isTokenTreeCfgTestAttr(bracket *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	inner := bracketAttrChildren(bracket, lang)
+	if len(inner) != 2 || inner[0].Type(lang) != nodeIdentifier || inner[1].Type(lang) != nodeTokenTree {
+		return false
+	}
+	switch inner[0].Text(src) {
+	case kwCfg:
+		clauses := splitTokenTreeClauses(inner[1], lang)
+		return len(clauses) == 1 && evalCfgPred(clauses[0], lang, src, false) == cfgFalse
+	case kwCfgAttr:
+		return evalCfgAttrExcluded(inner[1], lang, src, false)
+	}
+	return false
+}
+
+func isTokenTreeTestAttr(bracket *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	inner := bracketAttrChildren(bracket, lang)
+	if len(inner) > 1 && inner[len(inner)-1].Type(lang) == nodeTokenTree {
+		inner = inner[:len(inner)-1]
+	}
+	if len(inner) == 0 {
+		return false
+	}
+	idx := 0
+	if inner[0].Type(lang) == tokColonColon {
+		idx++
+	}
+	expectIdent := true
+	var last *gotreesitter.Node
+	for ; idx < len(inner); idx++ {
+		ct := inner[idx].Type(lang)
+		if expectIdent {
+			if ct != nodeIdentifier {
+				return false
+			}
+			last = inner[idx]
+			expectIdent = false
+			continue
+		}
+		if ct != tokColonColon {
+			return false
+		}
+		expectIdent = true
+	}
+	return last != nil && !expectIdent && isTestAttrName(stripRawIdent(last.Text(src)))
+}
+
+func (e *extractor) stripCfgTestTokenTreeItems(tokens []ttToken) []ttToken {
+	for i := 0; i+2 < len(tokens); i++ {
+		if tokens[i].kind == tokHash && tokens[i+1].kind == tokBang && isBracketTokenTree(tokens[i+2], e.lang) {
+			if isTokenTreeCfgTestAttr(tokens[i+2].node, e.lang, e.src) {
+				return nil
+			}
+		}
+	}
+	var out []ttToken
+	for i := 0; i < len(tokens); {
+		if tokens[i].kind != tokHash || i+1 >= len(tokens) || !isBracketTokenTree(tokens[i+1], e.lang) {
+			if out != nil {
+				out = append(out, tokens[i])
+			}
+			i++
+			continue
+		}
+		attrEnd, cfgTest, testAttr := e.collectTokenTreeAttrs(tokens, i)
+		if cfgTest || (testAttr && tokenTreeItemIsFn(tokens, attrEnd, e.lang)) {
+			if out == nil {
+				out = make([]ttToken, i, len(tokens))
+				copy(out, tokens[:i])
+			}
+			i = skipTokenTreeAnnotatedItem(tokens, attrEnd, e.lang)
+			continue
+		}
+		if out != nil {
+			out = append(out, tokens[i:attrEnd]...)
+		}
+		i = attrEnd
+	}
+	if out != nil {
+		return out
+	}
+	return tokens
+}
+
+func (e *extractor) collectTokenTreeAttrs(tokens []ttToken, start int) (attrEnd int, cfgTest, testAttr bool) {
+	attrEnd = start
+	for attrEnd+1 < len(tokens) && tokens[attrEnd].kind == tokHash && isBracketTokenTree(tokens[attrEnd+1], e.lang) {
+		bracket := tokens[attrEnd+1].node
+		if isTokenTreeCfgTestAttr(bracket, e.lang, e.src) {
+			cfgTest = true
+		}
+		if isTokenTreeTestAttr(bracket, e.lang, e.src) {
+			testAttr = true
+		}
+		attrEnd += 2
+	}
+	return attrEnd, cfgTest, testAttr
+}
+
+func isModifierOrItemStart(tok ttToken) bool {
+	switch tok.kind {
+	case kwPub, kwFn, declKindStruct, declKindEnum, nodeTrait, kwImpl, kwMod,
+		kwUse, kwExtern, declKindConst, kwStatic, nodeType, kwUnion, kwAsync, kwUnsafe:
+		return true
+	case nodeIdentifier:
+		return tok.text == kwExtern || tok.text == kwUnion || tok.text == kwDefault
+	}
+	return false
+}
+
+func isConstModifierNext(tok ttToken) bool {
+	switch tok.kind {
+	case kwFn, kwUnsafe, kwAsync, kwExtern:
+		return true
+	case nodeIdentifier:
+		return tok.text == kwExtern
+	}
+	return false
+}
+
+func isFnModifierNext(tok ttToken) bool {
+	switch tok.kind {
+	case kwFn, nodeTrait, kwImpl, kwUnsafe, kwAsync, kwExtern, declKindConst:
+		return true
+	case nodeIdentifier:
+		return tok.text == kwExtern || tok.text == kwDefault
+	}
+	return false
+}
+
+func isStringLiteralKind(kind string) bool {
+	return kind == "string_literal" || kind == "raw_string_literal"
+}
+
+func isNamedFnDecl(tokens []ttToken, headIdx int) bool {
+	return headIdx+1 < len(tokens) && tokens[headIdx].kind == kwFn &&
+		(tokens[headIdx+1].kind == nodeIdentifier || tokens[headIdx+1].isMetaVar)
+}
+
+func skipItemPrefixModifiers(tokens []ttToken, start int, lang *gotreesitter.Language) int {
+	k := start
+	for k < len(tokens) {
+		tok := tokens[k]
+		if tok.kind == kwPub {
+			k++
+			if k < len(tokens) && tokens[k].kind == nodeTokenTree &&
+				tokens[k].node != nil && tokens[k].node.ChildCount() >= 2 && tokens[k].node.Child(0).Type(lang) == "(" {
+				k++
+			}
+			continue
+		}
+		if tok.isMetaVar && k+1 < len(tokens) && isModifierOrItemStart(tokens[k+1]) {
+			k++
+			continue
+		}
+		if tok.kind == declKindConst {
+			if k+1 < len(tokens) && isConstModifierNext(tokens[k+1]) {
+				k++
+				continue
+			}
+			break
+		}
+		if tok.kind == kwAsync || tok.kind == kwUnsafe || (tok.kind == nodeIdentifier && tok.text == kwDefault) {
+			if k+1 < len(tokens) && isFnModifierNext(tokens[k+1]) {
+				k++
+				continue
+			}
+			break
+		}
+		if tok.kind == kwExtern || (tok.kind == nodeIdentifier && tok.text == kwExtern) {
+			if k+1 < len(tokens) && tokens[k+1].kind == kwCrate {
+				return k
+			}
+			next := k + 1
+			if next < len(tokens) && isStringLiteralKind(tokens[next].kind) {
+				next++
+			}
+			if next < len(tokens) && (isBraceTokenTree(tokens[next], lang) || isFnModifierNext(tokens[next])) {
+				k = next
+				continue
+			}
+			break
+		}
+		break
+	}
+	return k
+}
+
+func tokenTreeItemIsFn(tokens []ttToken, start int, lang *gotreesitter.Language) bool {
+	return isNamedFnDecl(tokens, skipItemPrefixModifiers(tokens, start, lang))
+}
+
+func isSemiTerminatedTokenTreeItem(tokens []ttToken, headIdx int, lang *gotreesitter.Language) bool {
+	tok := tokens[headIdx]
+	if tok.kind == declKindConst {
+		return headIdx+1 >= len(tokens) || !isBraceTokenTree(tokens[headIdx+1], lang)
+	}
+	return tok.kind == kwUse || tok.kind == kwExtern || (tok.kind == nodeIdentifier && tok.text == kwExtern) ||
+		tok.kind == nodeType || tok.kind == kwStatic || tok.kind == kwLet
+}
+
+func isBraceOrSemiTokenTreeItem(tokens []ttToken, headIdx int) bool {
+	tok := tokens[headIdx]
+	if tok.kind == kwFn {
+		return isNamedFnDecl(tokens, headIdx)
+	}
+	return tok.kind == kwMod || tok.kind == declKindStruct || tok.kind == declKindEnum ||
+		tok.kind == nodeTrait || tok.kind == kwImpl || tok.kind == kwUnion || tok.kind == kwMacroRules ||
+		(tok.kind == nodeIdentifier && tok.text == kwUnion)
+}
+
+func isBlockExprTokenTreeItem(tokens []ttToken, headIdx int, lang *gotreesitter.Language) bool {
+	tok := tokens[headIdx]
+	switch tok.kind {
+	case kwIf, kwWhile, kwFor, kwLoop, kwMatch:
+		return true
+	case kwUnsafe, kwAsync, declKindConst:
+		return headIdx+1 < len(tokens) && isBraceTokenTree(tokens[headIdx+1], lang)
+	}
+	return false
+}
+
+func skipBlockExprTokenTreeItem(tokens []ttToken, headIdx int, lang *gotreesitter.Language) int {
+	k := headIdx + 1
+	for k < len(tokens) && !isBraceTokenTree(tokens[k], lang) {
+		k++
+	}
+	if k >= len(tokens) {
+		return len(tokens)
+	}
+	k++
+	if tokens[headIdx].kind != kwIf {
+		return k
+	}
+	for k < len(tokens) && tokens[k].kind == kwElse {
+		k++
+		if k < len(tokens) && tokens[k].kind == kwIf {
+			k++
+			for k < len(tokens) && !isBraceTokenTree(tokens[k], lang) {
+				k++
+			}
+			if k < len(tokens) {
+				k++
+			}
+			continue
+		}
+		if k < len(tokens) && isBraceTokenTree(tokens[k], lang) {
+			k++
+		}
+	}
+	return k
+}
+
+func skipBracedMacroInvocation(tokens []ttToken, start int, lang *gotreesitter.Language) (int, bool) {
+	leading := start < len(tokens) && tokens[start].kind == tokColonColon
+	if !leading && (start >= len(tokens) || !isTokenTreePathToken(tokens[start])) {
+		return 0, false
+	}
+	segs, _, endedWithColonColon, nextIdx := collectTokenTreePath(tokens, start, leading)
+	if len(segs) == 0 || endedWithColonColon {
+		return 0, false
+	}
+	if nextIdx+1 < len(tokens) && tokens[nextIdx].kind == tokBang && isBraceTokenTree(tokens[nextIdx+1], lang) {
+		return nextIdx + 2, true
+	}
+	return 0, false
+}
+
+func skipTokenTreeAnnotatedItem(tokens []ttToken, start int, lang *gotreesitter.Language) int {
+	if start >= len(tokens) {
+		return start
+	}
+	if isBraceTokenTree(tokens[start], lang) {
+		return start + 1
+	}
+	headIdx := skipItemPrefixModifiers(tokens, start, lang)
+	if headIdx < len(tokens) && isSemiTerminatedTokenTreeItem(tokens, headIdx, lang) {
+		semi := findTokenSemi(tokens, headIdx)
+		if semi < len(tokens) {
+			return semi + 1
+		}
+		return len(tokens)
+	}
+	if headIdx < len(tokens) && isBlockExprTokenTreeItem(tokens, headIdx, lang) {
+		return skipBlockExprTokenTreeItem(tokens, headIdx, lang)
+	}
+	if headIdx < len(tokens) && isBraceOrSemiTokenTreeItem(tokens, headIdx) {
+		return skipUntilBraceOrSemi(tokens, headIdx, lang)
+	}
+	if next, ok := skipBracedMacroInvocation(tokens, start, lang); ok {
+		return next
+	}
+	return skipUntilDelimiter(tokens, start)
+}
+
+func skipUntilBraceOrSemi(tokens []ttToken, start int, lang *gotreesitter.Language) int {
+	angleDepth := 0
+	for k := start; k < len(tokens); k++ {
+		kind := tokens[k].kind
+		if kind == tokLT {
+			angleDepth++
+			continue
+		}
+		if kind == tokGT && angleDepth > 0 {
+			angleDepth--
+			continue
+		}
+		if kind == tokSemi || (angleDepth == 0 && isBraceTokenTree(tokens[k], lang)) {
+			return k + 1
+		}
+	}
+	return len(tokens)
+}
+
+func skipUntilDelimiter(tokens []ttToken, start int) int {
+	angleDepth := 0
+	for k := start; k < len(tokens); k++ {
+		kind := tokens[k].kind
+		if kind == tokLT {
+			angleDepth++
+			continue
+		}
+		if kind == tokGT && angleDepth > 0 {
+			angleDepth--
+			continue
+		}
+		if angleDepth == 0 && kind == tokComma {
+			return k
+		}
+		if kind == tokSemi {
+			return k + 1
+		}
+	}
+	return len(tokens)
 }
 
 func tokenTreeUseSpan(tokens []ttToken, start, end int) callSpan {
@@ -1232,9 +1612,9 @@ func tokenTreeUseSpan(tokens []ttToken, start, end int) callSpan {
 	return callSpan{start: tokens[start].node.StartByte(), end: tokens[last].node.EndByte()}
 }
 
-func findTokenKind(tokens []ttToken, start int, kind string) int {
+func findTokenSemi(tokens []ttToken, start int) int {
 	for k := start; k < len(tokens); k++ {
-		if tokens[k].kind == kind {
+		if tokens[k].kind == tokSemi {
 			return k
 		}
 	}
@@ -1252,8 +1632,11 @@ func isBraceTokenTree(tok ttToken, lang *gotreesitter.Language) bool {
 	return tok.kind == nodeTokenTree && tok.node != nil && tok.node.ChildCount() >= 2 && tok.node.Child(0).Type(lang) == "{"
 }
 
-func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, inlineMod []string) *lexicalScope {
+func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, inlineMod []string, seedInPlace bool) *lexicalScope {
 	var child *lexicalScope
+	if seedInPlace {
+		child = parent
+	}
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
 		switch tok.kind {
@@ -1275,7 +1658,7 @@ func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, i
 		case kwExtern:
 			i = e.seedTokenTreeExternAt(tokens, i, parent, &child)
 		case kwUse:
-			semi := findTokenKind(tokens, i+1, tokSemi)
+			semi := findTokenSemi(tokens, i+1)
 			child = ensureTokenTreeChildScope(parent, child)
 			e.seedTokenTreeUseTree(tokens[i+1:semi], nil, false, tokenTreeUseSpan(tokens, i, semi), child, inlineMod)
 			i = semi
@@ -1302,7 +1685,7 @@ func (e *extractor) seedTokenTreeExternAt(tokens []ttToken, i int, parent *lexic
 	if i+1 >= len(tokens) || tokens[i+1].kind != kwCrate {
 		return i
 	}
-	semi := findTokenKind(tokens, i+2, tokSemi)
+	semi := findTokenSemi(tokens, i+2)
 	*child = ensureTokenTreeChildScope(parent, *child)
 	seedTokenTreeExternCrate(tokens[i+2:semi], tokenTreeUseSpan(tokens, i, semi), *child)
 	return semi
@@ -1509,26 +1892,84 @@ func (e *extractor) flattenTokenTree(tt *gotreesitter.Node) []ttToken {
 	return out
 }
 
-func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
-	stmtSkip := skipSpan
-	stmtSkipEnd := -1
-	for i := 0; i < len(tokens); {
-		if stmtSkipEnd >= 0 && i > stmtSkipEnd {
-			stmtSkip = skipSpan
-			stmtSkipEnd = -1
+func (e *extractor) recordTokenTreeUseTree(tokens []ttToken, prefix []string, leading bool, line int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
+	for _, branch := range splitTopLevelTokenComma(tokens) {
+		e.recordTokenTreeUseBranch(branch, prefix, leading, line, scope, inlineMod, skipSpan)
+	}
+}
+
+func (e *extractor) recordTokenTreeUseBranch(tokens []ttToken, prefix []string, leading bool, line int, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
+	if len(tokens) == 0 {
+		return
+	}
+	idx := 0
+	branchLeading := leading
+	if len(prefix) == 0 && tokens[idx].kind == tokColonColon {
+		branchLeading = true
+		idx++
+	}
+	segs, firstMetaVar, endedWithColonColon, nextIdx := collectTokenTreePath(tokens, idx, false)
+	metaRoot := false
+	if firstMetaVar && len(segs) > 0 {
+		if segs[0] == kwDollarCrate && len(prefix) == 0 {
+			segs[0] = kwCrate
+			branchLeading = false
+		} else {
+			metaRoot = true
 		}
+	}
+	if endedWithColonColon && nextIdx < len(tokens) && tokens[nextIdx].kind == nodeTokenTree {
+		inner := e.flattenTokenTree(tokens[nextIdx].node)
+		if len(inner) >= 2 && inner[0].kind == "{" && inner[len(inner)-1].kind == "}" {
+			inner = inner[1 : len(inner)-1]
+		}
+		if !metaRoot {
+			nextPrefix := append(append([]string(nil), prefix...), segs...)
+			e.recordTokenTreeUseTree(inner, nextPrefix, branchLeading, tokens[nextIdx].line, scope, inlineMod, skipSpan)
+		}
+		return
+	}
+	if len(segs) == 0 && nextIdx < len(tokens) && tokens[nextIdx].kind == nodeTokenTree {
+		inner := e.flattenTokenTree(tokens[nextIdx].node)
+		if len(inner) >= 2 && inner[0].kind == "{" && inner[len(inner)-1].kind == "}" {
+			inner = inner[1 : len(inner)-1]
+		}
+		e.recordTokenTreeUseTree(inner, prefix, branchLeading, tokens[nextIdx].line, scope, inlineMod, skipSpan)
+		return
+	}
+	if metaRoot || len(segs) == 0 {
+		return
+	}
+	if nextIdx < len(tokens) && tokens[nextIdx].kind == tokStar {
+		wcSegs := append(append([]string(nil), prefix...), segs...)
+		if len(wcSegs) >= 2 || (branchLeading && len(wcSegs) >= 1) {
+			e.recordQualifiedCandidateWithSkip(wcSegs, branchLeading, line, scope, inlineMod, skipSpan)
+		}
+		return
+	}
+	full := resolveUseBranchSegments(prefix, segs)
+	if len(full) >= 2 || (branchLeading && len(full) >= 1) {
+		e.recordQualifiedCandidateWithSkip(full, branchLeading, line, scope, inlineMod, skipSpan)
+	}
+}
+
+func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inlineMod []string, skipSpan callSpan) {
+	for i := 0; i < len(tokens); {
 		tok := tokens[i]
 		if tok.kind == kwUse {
-			semi := findTokenKind(tokens, i+1, tokSemi)
-			stmtSkip = tokenTreeUseSpan(tokens, i, semi)
-			stmtSkipEnd = semi
-			i++
+			semi := findTokenSemi(tokens, i+1)
+			e.recordTokenTreeUseTree(tokens[i+1:semi], nil, false, tok.line, scope, inlineMod, tokenTreeUseSpan(tokens, i, semi))
+			if semi < len(tokens) {
+				i = semi + 1
+			} else {
+				i = len(tokens)
+			}
 			continue
 		}
-		if tok.kind == kwMod && i+2 < len(tokens) && !tokens[i+1].isMetaVar &&
-			tokens[i+1].kind == nodeIdentifier && isBraceTokenTree(tokens[i+2], e.lang) {
+		if tok.kind == kwMod && i+2 < len(tokens) && (tokens[i+1].kind == nodeIdentifier || tokens[i+1].isMetaVar) &&
+			isBraceTokenTree(tokens[i+2], e.lang) {
 			nextInline := append(append([]string(nil), inlineMod...), stripRawIdent(tokens[i+1].text))
-			e.scanTokenTree(tokens[i+2].node, newLexicalScope(nil, false), nextInline)
+			e.scanTokenTreeInScope(tokens[i+2].node, newLexicalScope(nil, false), nextInline, true)
 			i += 3
 			continue
 		}
@@ -1543,7 +1984,7 @@ func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inline
 			continue
 		}
 		if tok.kind == tokLT && isUFCSStart(tokens, i) {
-			if next, ok := e.tryScanAnglePath(tokens, i, scope, inlineMod, stmtSkip); ok {
+			if next, ok := e.tryScanAnglePath(tokens, i, scope, inlineMod, skipSpan); ok {
 				i = next
 				continue
 			}
@@ -1556,9 +1997,9 @@ func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inline
 			continue
 		}
 		segs, firstMetaVar, endedWithColonColon, nextIdx := collectTokenTreePath(tokens, i, leading)
-		e.recordTokenTreePath(segs, leading, firstMetaVar, tok.line, scope, inlineMod, stmtSkip)
+		e.recordTokenTreePath(segs, leading, firstMetaVar, tok.line, scope, inlineMod, skipSpan)
 		if endedWithColonColon && len(segs) > 0 && nextIdx < len(tokens) && tokens[nextIdx].kind == tokLT {
-			if next, ok := e.tryScanAnglePath(tokens, nextIdx, scope, inlineMod, stmtSkip); ok {
+			if next, ok := e.tryScanAnglePath(tokens, nextIdx, scope, inlineMod, skipSpan); ok {
 				i = next
 				continue
 			}
@@ -1647,6 +2088,14 @@ func (e *extractor) consumePathContinuation(tokens []ttToken, start int, scope *
 	return k
 }
 
+func isAngleTypePrefix(kind string) bool {
+	switch kind {
+	case tokLT, tokComma, "=", "->", "+", kwAs, "&", tokAndAnd, ":", kwDyn, kwImpl, "(", "[":
+		return true
+	}
+	return false
+}
+
 func findAngleGroupEnd(tokens []ttToken, start int) (int, bool) {
 	depth := 1
 	for k := start + 1; k < len(tokens); k++ {
@@ -1659,6 +2108,12 @@ func findAngleGroupEnd(tokens []ttToken, start int) (int, bool) {
 			depth--
 			if depth == 0 {
 				return k, true
+			}
+			continue
+		}
+		if kind == tokAndAnd {
+			if !isAngleTypePrefix(tokens[k-1].kind) {
+				return 0, false
 			}
 			continue
 		}
@@ -1684,12 +2139,12 @@ func isUFCSStart(tokens []ttToken, idx int) bool {
 	case "(", "[", "{",
 		tokComma, tokSemi, ":", "=>", "->", "=",
 		"+", "-", tokStar, "/", "%", "&", "|", "^", tokBang,
-		"&&", "||", "==", "!=", tokLT, "<=", tokGT, ">=",
+		tokAndAnd, "||", "==", "!=", tokLT, "<=", tokGT, ">=",
 		"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
 		"..", "..=", "@",
-		kwAs, "return", "break", "yield", "if", "else", "while", "for", "in",
-		"match", "let", "const", "static", "mut", "ref", "move", kwAsync,
-		"await", "unsafe", "box", "dyn", "impl", "where", nodeType, "pub":
+		kwAs, "return", "break", "yield", kwIf, kwElse, kwWhile, kwFor, "in",
+		kwMatch, kwLet, declKindConst, kwStatic, "mut", "ref", "move", kwAsync,
+		"await", kwUnsafe, "box", kwDyn, kwImpl, "where", nodeType, kwPub:
 		return true
 	}
 	return false
@@ -1697,9 +2152,9 @@ func isUFCSStart(tokens []ttToken, idx int) bool {
 
 func isDisallowedInsideAngleGroup(kind string) bool {
 	switch kind {
-	case tokSemi, "&&", "||", "==", "!=", "<=", ">=", "=>",
+	case tokSemi, "||", "==", "!=", "<=", ">=", "=>",
 		"+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
-		"let", "if", "else", "match", "while", "loop", "return", "break", "continue",
+		kwLet, kwIf, kwElse, kwMatch, kwWhile, kwLoop, "return", "break", "continue",
 		declKindStruct, declKindEnum, nodeTrait, kwMod, kwUse:
 		return true
 	}

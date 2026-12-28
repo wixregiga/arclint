@@ -1702,3 +1702,309 @@ pub fn outer() {
 		t.Errorf("src/inline_mod_reset_macro.rs line 8 falsely emitted external serde outside inline mod: %+v", facts["src/inline_mod_reset_macro.rs"].Imports)
 	}
 }
+
+func TestMacroTokenTreeCfgTestExclusion(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "macro_cfg_test"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = "1.0"
+other_crate = "1.0"
+`,
+		"src/lib.rs": `pub mod local;
+pub mod outer_cfg;
+pub mod inner_cfg;
+pub mod cfg_if_branch;
+pub mod cfg_not_test;
+pub mod expr_attr;
+`,
+		"src/local/mod.rs": `pub fn run() {}
+`,
+		"src/outer_cfg.rs": `macro_rules! m {
+    () => {
+        #[cfg(test)]
+        mod tests {
+            use serde::Serialize;
+        }
+        #[cfg(test)]
+        use crate::local as serde;
+        #[cfg(test)]
+        #[derive(other_crate::Derive)]
+        struct TestOnly;
+        #[test]
+        fn unit_t() {
+            other_crate::call();
+        }
+        #[tokio::test]
+        async fn async_t() {
+            other_crate::call();
+        }
+        pub fn prod() {
+            serde::from_str("x");
+        }
+    };
+}
+`,
+		"src/inner_cfg.rs": `macro_rules! m_inner_cfg {
+    () => {{
+        #![cfg(test)]
+        use serde::Serialize;
+        serde::from_str("x");
+    }};
+}
+`,
+		"src/cfg_if_branch.rs": `pub fn f() {
+    cfg_if! {
+        if #[cfg(test)] {
+            use serde::Serialize;
+        } else if #[cfg(not(test))] {
+            crate::local::run();
+        }
+    }
+}
+`,
+		"src/cfg_not_test.rs": `macro_rules! m_prod {
+    () => {
+        #[cfg(not(test))]
+        mod prod {
+            use serde::Serialize;
+        }
+    };
+}
+`,
+		"src/expr_attr.rs": `pub fn f() {
+    let _ = vec![#[cfg(test)] serde::from_str("x"), crate::local::run()];
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !has("src/outer_cfg.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/outer_cfg.rs lost production serde::from_str: %+v", facts["src/outer_cfg.rs"].Imports)
+	}
+	if has("src/outer_cfg.rs", conformance.ImportExternal, "other_crate", "") {
+		t.Errorf("src/outer_cfg.rs leaked test-only other_crate: %+v", facts["src/outer_cfg.rs"].Imports)
+	}
+	if has("src/outer_cfg.rs", conformance.ImportInternal, "", "src/local/mod.rs") {
+		t.Errorf("src/outer_cfg.rs leaked #[cfg(test)] use crate::local: %+v", facts["src/outer_cfg.rs"].Imports)
+	}
+	if len(facts["src/outer_cfg.rs"].Imports) != 1 {
+		t.Errorf("src/outer_cfg.rs expected only production serde, got %+v", facts["src/outer_cfg.rs"].Imports)
+	}
+
+	if len(facts["src/inner_cfg.rs"].Imports) != 0 {
+		t.Errorf("src/inner_cfg.rs expected no imports under #![cfg(test)], got %+v", facts["src/inner_cfg.rs"].Imports)
+	}
+
+	if has("src/cfg_if_branch.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_if_branch.rs leaked #[cfg(test)] serde: %+v", facts["src/cfg_if_branch.rs"].Imports)
+	}
+	if !has("src/cfg_if_branch.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/cfg_if_branch.rs lost #[cfg(not(test))] crate::local::run: %+v", facts["src/cfg_if_branch.rs"].Imports)
+	}
+
+	if !has("src/cfg_not_test.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_not_test.rs lost #[cfg(not(test))] serde: %+v", facts["src/cfg_not_test.rs"].Imports)
+	}
+
+	if has("src/expr_attr.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/expr_attr.rs leaked #[cfg(test)] expr serde: %+v", facts["src/expr_attr.rs"].Imports)
+	}
+	if !has("src/expr_attr.rs", conformance.ImportInternal, "crate::local::run", "src/local/mod.rs") {
+		t.Errorf("src/expr_attr.rs lost crate::local::run: %+v", facts["src/expr_attr.rs"].Imports)
+	}
+}
+
+func TestMacroTokenTreeLocalReviewRegressions(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "macro_review_regressions"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = "1.0"
+time = "0.3"
+other_crate = "1.0"
+`,
+		"src/lib.rs": `pub mod local;
+pub mod double_ref;
+pub mod grouped_use_prefix;
+pub mod metavar_mod;
+pub mod self_alias_in_mod;
+pub mod cfg_block_and_macro;
+pub mod vis_metavar_fn;
+pub mod cfg_const_and_fnptr;
+pub mod cfg_generic_comma;
+`,
+		"src/local/mod.rs": `pub struct Item;
+pub fn run() {}
+`,
+		"src/double_ref.rs": `macro_rules! m_ref {
+    () => {
+        let _ = Vec::<&&str>::new();
+        let _ = <&&str as Trait>::foo();
+    };
+}
+`,
+		"src/grouped_use_prefix.rs": `macro_rules! m_use {
+    () => {
+        use std::{time::Duration};
+        use serde::{Serialize, Deserialize};
+    };
+}
+`,
+		"src/metavar_mod.rs": `macro_rules! m_mod {
+    ($name:ident) => {
+        use std::io as time;
+        mod $name {
+            pub fn f() {
+                time::OffsetDateTime::now_utc();
+                super::super::local::run();
+            }
+        }
+    };
+}
+`,
+		"src/self_alias_in_mod.rs": `macro_rules! m_self {
+    () => {
+        mod sub {
+            use std as s;
+            pub fn f() {
+                self::s::thread::yield_now();
+            }
+        }
+    };
+}
+`,
+		"src/cfg_block_and_macro.rs": `pub fn f() {
+    cfg_if! { if #[cfg(unix)] {
+        #[cfg(test)]
+        if true {}
+        std::thread::yield_now();
+        #[cfg(test)]
+        generate_tests! {}
+        fn prod() {
+            serde::run();
+        }
+    } }
+}
+`,
+		"src/vis_metavar_fn.rs": `macro_rules! m_vis {
+    ($vis:vis) => {
+        #[cfg(test)]
+        $vis fn t() {
+            other_crate::call();
+        }
+        #[test]
+        $vis fn t2() {
+            other_crate::call();
+        }
+        fn prod() {
+            std::thread::yield_now();
+        }
+    };
+}
+`,
+		"src/cfg_const_and_fnptr.rs": `macro_rules! m_items {
+    () => {
+        #[cfg(test)]
+        const X: Result<(), serde::Error> = Ok(());
+        struct T(#[cfg(test)] fn(), std::time::Duration);
+    };
+}
+`,
+		"src/cfg_generic_comma.rs": `macro_rules! m_field {
+    () => {
+        #[cfg(test)]
+        mod serde {}
+        struct S {
+            #[cfg(test)]
+            a: Result<u8, serde::Err>,
+            b: crate::local::Item,
+        }
+    };
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, imp := range facts["src/double_ref.rs"].Imports {
+		if imp.Class == conformance.ImportUnknown {
+			t.Errorf("src/double_ref.rs emitted ImportUnknown: %+v", imp)
+		}
+	}
+
+	if has("src/grouped_use_prefix.rs", conformance.ImportExternal, "time", "") {
+		t.Errorf("src/grouped_use_prefix.rs falsely emitted external time: %+v", facts["src/grouped_use_prefix.rs"].Imports)
+	}
+	if !has("src/grouped_use_prefix.rs", conformance.ImportStdlib, "std::time", "") {
+		t.Errorf("src/grouped_use_prefix.rs missing std::time: %+v", facts["src/grouped_use_prefix.rs"].Imports)
+	}
+	if !has("src/grouped_use_prefix.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/grouped_use_prefix.rs missing external serde: %+v", facts["src/grouped_use_prefix.rs"].Imports)
+	}
+
+	if !has("src/metavar_mod.rs", conformance.ImportExternal, "time", "") {
+		t.Errorf("src/metavar_mod.rs lost external time inside mod $name: %+v", facts["src/metavar_mod.rs"].Imports)
+	}
+	if !has("src/metavar_mod.rs", conformance.ImportInternal, "super::super::local::run", "src/local/mod.rs") {
+		t.Errorf("src/metavar_mod.rs lost super::super::local::run -> src/local/mod.rs: %+v", facts["src/metavar_mod.rs"].Imports)
+	}
+
+	if !has("src/self_alias_in_mod.rs", conformance.ImportStdlib, "std::thread::yield_now", "") {
+		t.Errorf("src/self_alias_in_mod.rs missing std::thread::yield_now: %+v", facts["src/self_alias_in_mod.rs"].Imports)
+	}
+	if has("src/self_alias_in_mod.rs", conformance.ImportInternal, "", "src/self_alias_in_mod.rs") {
+		t.Errorf("src/self_alias_in_mod.rs misclassified self::s::thread::yield_now as internal: %+v", facts["src/self_alias_in_mod.rs"].Imports)
+	}
+
+	if !has("src/cfg_block_and_macro.rs", conformance.ImportStdlib, "std::thread::yield_now", "") {
+		t.Errorf("src/cfg_block_and_macro.rs lost std::thread::yield_now after #[cfg(test)] if: %+v", facts["src/cfg_block_and_macro.rs"].Imports)
+	}
+	if !has("src/cfg_block_and_macro.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_block_and_macro.rs lost serde after #[cfg(test)] braced macro: %+v", facts["src/cfg_block_and_macro.rs"].Imports)
+	}
+
+	if has("src/vis_metavar_fn.rs", conformance.ImportExternal, "other_crate", "") {
+		t.Errorf("src/vis_metavar_fn.rs leaked test-only other_crate: %+v", facts["src/vis_metavar_fn.rs"].Imports)
+	}
+	if !has("src/vis_metavar_fn.rs", conformance.ImportStdlib, "std::thread::yield_now", "") {
+		t.Errorf("src/vis_metavar_fn.rs lost prod std::thread::yield_now: %+v", facts["src/vis_metavar_fn.rs"].Imports)
+	}
+
+	if has("src/cfg_const_and_fnptr.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_const_and_fnptr.rs leaked #[cfg(test)] const serde: %+v", facts["src/cfg_const_and_fnptr.rs"].Imports)
+	}
+	if !has("src/cfg_const_and_fnptr.rs", conformance.ImportStdlib, "std::time", "") {
+		t.Errorf("src/cfg_const_and_fnptr.rs lost std::time after #[cfg(test)] fn(): %+v", facts["src/cfg_const_and_fnptr.rs"].Imports)
+	}
+
+	if has("src/cfg_generic_comma.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/cfg_generic_comma.rs leaked #[cfg(test)] Result<u8, serde::Err>: %+v", facts["src/cfg_generic_comma.rs"].Imports)
+	}
+	if !has("src/cfg_generic_comma.rs", conformance.ImportInternal, "crate::local::Item", "src/local/mod.rs") {
+		t.Errorf("src/cfg_generic_comma.rs lost crate::local::Item: %+v", facts["src/cfg_generic_comma.rs"].Imports)
+	}
+}
