@@ -1,6 +1,32 @@
 package vocab
 
+import "strings"
+
+const invariantUseCaseLoadedRepos = "usecase/loaded-aggregates-have-repositories"
+
+func skillExampleCanonicalText() (repoDef, useCaseOwnAggregates, useCaseLoadedRepos string) {
+	model := DDD()
+	if b, ok := model.Block("repository"); ok {
+		repoDef = b.Definition.Text
+	}
+	if b, ok := model.Block(string(ConceptUseCase)); ok {
+		for _, inv := range b.Invariants {
+			switch inv.ID {
+			case invariantUseCaseOwnAggregates:
+				useCaseOwnAggregates = inv.Statement
+			case invariantUseCaseLoadedRepos:
+				useCaseLoadedRepos = inv.Statement
+			}
+		}
+	}
+	return repoDef, useCaseOwnAggregates, useCaseLoadedRepos
+}
+
 func SkillExamplesMarkdown() string {
+	repoDef, useCaseRule, useCaseLoadedRepos := skillExampleCanonicalText()
+	useCaseRuleStem := strings.TrimSuffix(useCaseRule, ".")
+	useCaseLoadedReposStem := strings.TrimSuffix(useCaseLoadedRepos, ".")
+
 	return `# ArcLint Domain Executable Reference Examples
 
 Use these shapes directly with the connected ` + "`arclint`" + ` MCP tools (` + "`domain_discover`" + `, ` + "`domain_evaluate`" + `, ` + "`domain_define`" + `, ` + "`domain_remove`" + `) or the equivalent ` + "`arclint domain`" + ` CLI commands.
@@ -182,6 +208,8 @@ MCP ` + "`domain_evaluate`" + ` (or pipe the same JSON into ` + "`arclint domain
 }
 ` + "```" + `
 
+On a ` + "`use_case`" + `, ` + "`changes`" + ` and ` + "`reads`" + ` follow ` + "`" + invariantUseCaseOwnAggregates + "`" + ` (` + useCaseRuleStem + `) and ` + "`" + invariantUseCaseLoadedRepos + "`" + ` (` + useCaseLoadedReposStem + `; see Section 6 for the ` + "`claim: \"repository\"`" + ` item).
+
 When ` + "`status`" + ` is ` + "`\"ready_to_define\"`" + `, inspect ` + "`impact.diff`" + ` (` + "`created`" + `, ` + "`updated`" + `, ` + "`removed`" + `, ` + "`changes`" + `) and ` + "`impact.affected_refs`" + `, obtain owner approval, then pass ` + "`define_request`" + ` unmodified to ` + "`domain_define`" + ` (or ` + "`arclint domain define - --apply --format json`" + `).
 
 ## 3. Deferred Technical Boundary and Transfer Links
@@ -253,5 +281,66 @@ arclint domain remove question grace-period-days --context lending
 ` + "```" + `
 
 Returns ` + "`status: \"no_domain_change\"`" + ` and ` + "`required_changes: []`" + ` without running classification solves.
+
+## 6. Aggregate Repository and Use-Case Reads
+
+### Aggregate Repository (When Direct Lookup or a Use Case Needs One)
+
+` + repoDef + ` ` + useCaseLoadedReposStem + ` (` + "`" + invariantUseCaseLoadedRepos + "`" + `), while aggregates with no direct lookup need none. When an aggregate needs a repository, submit a separate ` + "`claim: \"repository\"`" + ` item naming ` + "`owner: \"<Aggregate>\"`" + ` (` + "`aggregate-property-requires-independent-support`" + `) instead of setting ` + "`repository`" + ` inline on the ` + "`aggregate`" + ` item:
+
+` + "```json" + `
+{
+  "expected_revision": "sha256:<revision-from-discover>",
+  "audience": "owner",
+  "items": [
+    {
+      "id": "lending/LoanRepository",
+      "context": "lending",
+      "owner": "Loan",
+      "name": "LoanRepository",
+      "evidence": [
+        {
+          "source_kind": "developer_decision",
+          "source": "Domain design",
+          "quote": "Callers load and store Loan roots through a collection-like interface that hides storage details.",
+          "yes": ["collection", "root_access", "storage_hidden"]
+        }
+      ],
+      "claim": "repository"
+    }
+  ]
+}
+` + "```" + `
+
+### Use-Case ` + "`reads`" + ` (Aggregates of the Same Context Only)
+
+` + useCaseRuleStem + ` (` + "`" + invariantUseCaseOwnAggregates + "`" + `). Never list value objects, member entities, or aggregates from another context in ` + "`changes`" + ` or ` + "`reads`" + `:
+
+` + "```json" + `
+{
+  "expected_revision": "sha256:<revision-from-discover>",
+  "audience": "owner",
+  "items": [
+    {
+      "id": "lending/AssessOverdueFine",
+      "context": "lending",
+      "name": "AssessOverdueFine",
+      "evidence": [
+        {
+          "source_kind": "owner_answer",
+          "source": "Operations Owner",
+          "quote": "A librarian assesses the overdue fine on a member's active loans before waiving or collecting fees.",
+          "yes": ["user_goal"]
+        }
+      ],
+      "claim": "use_case",
+      "definition": "Calculate overdue fines for a member's active loans.",
+      "started_by": "librarian",
+      "decided_by": "FineCalculator",
+      "reads": ["Loan"]
+    }
+  ]
+}
+` + "```" + `
 `
 }
