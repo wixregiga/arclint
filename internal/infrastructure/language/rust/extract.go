@@ -1248,6 +1248,10 @@ func ensureTokenTreeChildScope(parent, child *lexicalScope) *lexicalScope {
 	return newLexicalScope(parent, true)
 }
 
+func isBraceTokenTree(tok ttToken, lang *gotreesitter.Language) bool {
+	return tok.kind == nodeTokenTree && tok.node != nil && tok.node.ChildCount() >= 2 && tok.node.Child(0).Type(lang) == "{"
+}
+
 func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, inlineMod []string) *lexicalScope {
 	var child *lexicalScope
 	for i := 0; i < len(tokens); i++ {
@@ -1262,7 +1266,11 @@ func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, i
 		case kwMod:
 			if i+1 < len(tokens) && !tokens[i+1].isMetaVar && tokens[i+1].kind == nodeIdentifier {
 				child = ensureTokenTreeChildScope(parent, child)
-				child.add(tokens[i+1].text)
+				if i+2 < len(tokens) && isBraceTokenTree(tokens[i+2], e.lang) {
+					child.add(tokens[i+1].text)
+				} else {
+					child.addModDecl(tokens[i+1].text)
+				}
 			}
 		case kwExtern:
 			i = e.seedTokenTreeExternAt(tokens, i, parent, &child)
@@ -1276,8 +1284,9 @@ func (e *extractor) seedTokenTreeScope(tokens []ttToken, parent *lexicalScope, i
 				i = e.seedTokenTreeExternAt(tokens, i, parent, &child)
 				continue
 			}
-			if tok.text == kwUnion && i+1 < len(tokens) && !tokens[i+1].isMetaVar &&
-				(tokens[i+1].kind == nodeIdentifier || tokens[i+1].kind == nodeTypeIdentifier) {
+			if tok.text == kwUnion && i+2 < len(tokens) && !tokens[i+1].isMetaVar &&
+				(tokens[i+1].kind == nodeIdentifier || tokens[i+1].kind == nodeTypeIdentifier) &&
+				(isBraceTokenTree(tokens[i+2], e.lang) || tokens[i+2].kind == tokLT || tokens[i+2].kind == "where") {
 				child = ensureTokenTreeChildScope(parent, child)
 				child.add(tokens[i+1].text)
 			}
@@ -1514,6 +1523,13 @@ func (e *extractor) scanTokenSlice(tokens []ttToken, scope *lexicalScope, inline
 			stmtSkip = tokenTreeUseSpan(tokens, i, semi)
 			stmtSkipEnd = semi
 			i++
+			continue
+		}
+		if tok.kind == kwMod && i+2 < len(tokens) && !tokens[i+1].isMetaVar &&
+			tokens[i+1].kind == nodeIdentifier && isBraceTokenTree(tokens[i+2], e.lang) {
+			nextInline := append(append([]string(nil), inlineMod...), stripRawIdent(tokens[i+1].text))
+			e.scanTokenTree(tokens[i+2].node, newLexicalScope(nil, false), nextInline)
+			i += 3
 			continue
 		}
 		if tok.kind == nodeTokenTree || tok.kind == nodeTokenRepetition {
