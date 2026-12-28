@@ -1481,6 +1481,8 @@ pub mod cfg_if_shadow;
 pub mod no_leak;
 pub mod anti_bypass_macro;
 pub mod anti_bypass_cfg_if;
+pub mod inline_mod_reset;
+pub mod inline_mod_reset_macro;
 `,
 		"src/local/mod.rs": `pub mod sub;
 pub fn run() {}
@@ -1556,6 +1558,29 @@ pub fn outer() {
         use crate::facade::*;
         sub::run();
     } }
+}
+`,
+		"src/inline_mod_reset.rs": `pub fn f() {
+    cfg_if! { if #[cfg(unix)] {
+        mod serde {
+            pub fn run() {
+                serde::from_str("x");
+                super::super::local::run();
+            }
+        }
+        serde::run();
+    } }
+}
+`,
+		"src/inline_mod_reset_macro.rs": `macro_rules! m_inline_mod_reset {
+    () => {
+        mod serde {
+            pub fn run() {
+                serde::from_str("x");
+            }
+        }
+        serde::run();
+    };
 }
 `,
 	})
@@ -1649,5 +1674,31 @@ pub fn outer() {
 		if stdFsReadCount != 2 {
 			t.Errorf("%s expected 2 std::fs::read entries (alias + glob), got %d: %+v", rel, stdFsReadCount, facts[rel].Imports)
 		}
+	}
+
+	hasAtLine := func(rel string, line int, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Line == line && imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !hasAtLine("src/inline_mod_reset.rs", 5, conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/inline_mod_reset.rs line 5 lost external serde inside inline mod: %+v", facts["src/inline_mod_reset.rs"].Imports)
+	}
+	if !hasAtLine("src/inline_mod_reset.rs", 6, conformance.ImportInternal, "super::super::local::run", "src/local/mod.rs") {
+		t.Errorf("src/inline_mod_reset.rs line 6 missing super::super::local::run -> src/local/mod.rs: %+v", facts["src/inline_mod_reset.rs"].Imports)
+	}
+	if hasAtLine("src/inline_mod_reset.rs", 9, conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/inline_mod_reset.rs line 9 falsely emitted external serde outside inline mod: %+v", facts["src/inline_mod_reset.rs"].Imports)
+	}
+
+	if !hasAtLine("src/inline_mod_reset_macro.rs", 5, conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/inline_mod_reset_macro.rs line 5 lost external serde inside inline mod: %+v", facts["src/inline_mod_reset_macro.rs"].Imports)
+	}
+	if hasAtLine("src/inline_mod_reset_macro.rs", 8, conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/inline_mod_reset_macro.rs line 8 falsely emitted external serde outside inline mod: %+v", facts["src/inline_mod_reset_macro.rs"].Imports)
 	}
 }
