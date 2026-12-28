@@ -828,33 +828,22 @@ func defineValue(property string, result application.DomainDefineResult, change 
 	return changedValue(property, change)
 }
 
-// changedValue spells what a changed property now holds: the value for
-// short ones, "changed" or "cleared" for prose.
 func changedValue(property string, ch vocab.Change) string {
-	switch property {
-	case "definition":
-		return proseValue(ch.Definition)
-	case "statement":
-		return proseValue(ch.Statement)
-	case "text":
-		return proseValue(ch.Text)
-	case "on":
-		return shortValue(ch.On)
-	case "identity":
-		return shortValue(ch.Identity)
-	case "aliases":
-		return listValue(ch.Aliases)
-	case "verified_by":
-		return listValue(ch.VerifiedBy)
-	case "repository":
-		return shortValue(ch.Repository)
-	case "factory":
-		return shortValue(ch.Factory)
-	case "raised_by":
-		return shortValue(ch.RaisedBy)
-	default:
+	val, ok := ch.PropertyValue(property)
+	if !ok {
 		return "changed"
 	}
+	if val.IsList {
+		return listValue(val.List)
+	}
+	if isProseProperty(property) {
+		return proseValue(val.Text)
+	}
+	return shortValue(val.Text)
+}
+
+func isProseProperty(property string) bool {
+	return property == "definition" || property == "statement" || property == "text"
 }
 
 // cleared spells a property the change emptied.

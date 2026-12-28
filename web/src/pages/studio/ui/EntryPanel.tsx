@@ -2,6 +2,7 @@ import {
   CONCEPT_MARK,
   CONCEPT_MEANING,
   CONCEPT_TITLE,
+  CONTEXT_CONCEPTS,
   MEMBER_CONCEPTS,
   aliasesOf,
   connectionsOf,
@@ -196,7 +197,7 @@ function StandingBadge({ standing, branch, difference }: { standing: Standing; b
 }
 
 function ContextContents({ entry, entries, onSelect }: { entry: Entry; entries: readonly Entry[]; onSelect(entry: Entry): void }) {
-  const groups = (["aggregate", "value_object", "domain_event", "domain_service", "specification", "question"] as const)
+  const groups = CONTEXT_CONCEPTS
     .map((concept) => ({ concept, items: ofConcept(entries, entry.name, concept) }))
     .filter((g) => g.items.length > 0);
   if (groups.length === 0) return <p className="st-note">Nothing is recorded in {entry.name} yet. Use + beside it in the navigator, or the buttons below.</p>;

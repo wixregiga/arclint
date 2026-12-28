@@ -149,7 +149,17 @@ func TestSchemaObjectsAreTheMetaModelRecordings(t *testing.T) {
 		{"domain_event", doc.Defs["event"], "name"},
 		{"domain_service", doc.Defs["service"], "name"},
 		{"specification", doc.Defs["specification"], "name"},
+		{"use_case", doc.Defs["usecase"], "name"},
 		{"context_relation", doc.Defs["relation"], ""},
+	}
+	covered := map[string]bool{"invariant": true, "question": true}
+	for _, c := range cases {
+		covered[c.term] = true
+	}
+	for _, block := range model.Blocks {
+		if len(block.Records.Properties) > 0 && !covered[block.Term] {
+			t.Errorf("meta-model block %q has recorded properties but is not covered by schema parity test", block.Term)
+		}
 	}
 	for _, c := range cases {
 		block, ok := model.Block(c.term)
@@ -208,7 +218,7 @@ func TestSchemaKeyedMapsCarryTheNamePatterns(t *testing.T) {
 		t.Errorf("contexts propertyNames = %+v", contexts.PropertyNames)
 	}
 	context := doc.Defs["context"]
-	for _, section := range []string{"aggregates", "value_objects", "events", "services", "specifications"} {
+	for _, section := range []string{"aggregates", "value_objects", "events", "services", "specifications", "usecases"} {
 		node := context.Properties[section]
 		if node.PropertyNames == nil || node.PropertyNames.Pattern != vocab.TermNamePattern {
 			t.Errorf("%s propertyNames = %+v", section, node.PropertyNames)

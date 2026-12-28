@@ -242,6 +242,10 @@ type requestChange struct {
 	Repository *string   `json:"repository"`
 	Factory    *string   `json:"factory"`
 	RaisedBy   *string   `json:"raisedBy"`
+	StartedBy  *string   `json:"startedBy"`
+	DecidedBy  *string   `json:"decidedBy"`
+	Changes    *[]string `json:"changes"`
+	Reads      *[]string `json:"reads"`
 }
 
 func (c requestChange) change() vocab.Change {
@@ -275,6 +279,18 @@ func (c requestChange) change() vocab.Change {
 	}
 	if c.RaisedBy != nil {
 		ch.SetRaisedBy, ch.RaisedBy = true, *c.RaisedBy
+	}
+	if c.StartedBy != nil {
+		ch.SetStartedBy, ch.StartedBy = true, *c.StartedBy
+	}
+	if c.DecidedBy != nil {
+		ch.SetDecidedBy, ch.DecidedBy = true, *c.DecidedBy
+	}
+	if c.Changes != nil {
+		ch.SetChanges, ch.Changes = true, *c.Changes
+	}
+	if c.Reads != nil {
+		ch.SetReads, ch.Reads = true, *c.Reads
 	}
 	return ch
 }

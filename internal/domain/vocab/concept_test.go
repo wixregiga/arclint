@@ -260,3 +260,34 @@ func TestParseRelationKindRoundTrip(t *testing.T) {
 		t.Fatal("hyphen kind should be rejected")
 	}
 }
+
+func TestConceptsCoverEveryRecordedMetaModelBlock(t *testing.T) {
+	inConcepts := map[string]bool{}
+	for _, c := range vocab.Concepts() {
+		inConcepts[string(c)] = true
+	}
+	nonEntryBlocks := map[string]bool{
+		"domain":           true,
+		"context_relation": true,
+	}
+	for _, block := range vocab.DDD().Blocks {
+		if len(block.Records.Properties) == 0 || nonEntryBlocks[block.Term] {
+			continue
+		}
+		if !inConcepts[block.Term] {
+			t.Errorf("meta-model block %q has recorded properties but is missing from vocab.Concepts()", block.Term)
+		}
+	}
+}
+
+func TestConceptUseCaseSuppliesReflectsRecordedProperties(t *testing.T) {
+	doc := vocab.ConceptUseCase.Doc()
+	if strings.Contains(doc.Supplies, "aliases") {
+		t.Errorf("use_case Supplies claims aliases, which use_case does not record: %q", doc.Supplies)
+	}
+	for _, want := range []string{"name", "definition", "starts", "service", "changes", "reads"} {
+		if !strings.Contains(strings.ToLower(doc.Supplies), want) {
+			t.Errorf("use_case Supplies missing %q: %q", want, doc.Supplies)
+		}
+	}
+}

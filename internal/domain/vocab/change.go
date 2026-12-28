@@ -92,28 +92,76 @@ const (
 	propDescription = "description"
 )
 
-// set lists the properties the change sets, in meta-model order.
-func (ch Change) set() []string {
-	var out []string
-	add := func(on bool, prop string) {
-		if on {
-			out = append(out, prop)
+type PropertyValue struct {
+	Text   string
+	List   []string
+	IsList bool
+}
+
+type changePropertySpec struct {
+	name  string
+	isSet func(Change) bool
+	value func(Change) PropertyValue
+}
+
+func normalizeString(v string) string {
+	return strings.TrimSpace(v)
+}
+
+func normalizeStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	trimmed := make([]string, 0, len(values))
+	for _, v := range values {
+		trimmed = append(trimmed, strings.TrimSpace(v))
+	}
+	return trimmed
+}
+
+var changeProperties = []changePropertySpec{
+	{propDefinition, func(ch Change) bool { return ch.SetDefinition }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Definition)} }},
+	{propIdentity, func(ch Change) bool { return ch.SetIdentity }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Identity)} }},
+	{propAliases, func(ch Change) bool { return ch.SetAliases }, func(ch Change) PropertyValue { return PropertyValue{List: normalizeStrings(ch.Aliases), IsList: true} }},
+	{propRepository, func(ch Change) bool { return ch.SetRepository }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Repository)} }},
+	{propFactory, func(ch Change) bool { return ch.SetFactory }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Factory)} }},
+	{propRaisedBy, func(ch Change) bool { return ch.SetRaisedBy }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.RaisedBy)} }},
+	{propStartedBy, func(ch Change) bool { return ch.SetStartedBy }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.StartedBy)} }},
+	{propDecidedBy, func(ch Change) bool { return ch.SetDecidedBy }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.DecidedBy)} }},
+	{propChanges, func(ch Change) bool { return ch.SetChanges }, func(ch Change) PropertyValue { return PropertyValue{List: normalizeStrings(ch.Changes), IsList: true} }},
+	{propReads, func(ch Change) bool { return ch.SetReads }, func(ch Change) PropertyValue { return PropertyValue{List: normalizeStrings(ch.Reads), IsList: true} }},
+	{propOn, func(ch Change) bool { return ch.SetOn }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.On)} }},
+	{propStatement, func(ch Change) bool { return ch.SetStatement }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Statement)} }},
+	{propVerifiedBy, func(ch Change) bool { return ch.SetVerifiedBy }, func(ch Change) PropertyValue {
+		return PropertyValue{List: normalizeStrings(ch.VerifiedBy), IsList: true}
+	}},
+	{propText, func(ch Change) bool { return ch.SetText }, func(ch Change) PropertyValue { return PropertyValue{Text: normalizeString(ch.Text)} }},
+}
+
+func ChangePropertyNames() []string {
+	out := make([]string, len(changeProperties))
+	for i, spec := range changeProperties {
+		out[i] = spec.name
+	}
+	return out
+}
+
+func (ch Change) PropertyValue(name string) (PropertyValue, bool) {
+	for _, spec := range changeProperties {
+		if spec.name == name {
+			return spec.value(ch), true
 		}
 	}
-	add(ch.SetDefinition, propDefinition)
-	add(ch.SetIdentity, propIdentity)
-	add(ch.SetAliases, propAliases)
-	add(ch.SetRepository, propRepository)
-	add(ch.SetFactory, propFactory)
-	add(ch.SetRaisedBy, propRaisedBy)
-	add(ch.SetStartedBy, propStartedBy)
-	add(ch.SetDecidedBy, propDecidedBy)
-	add(ch.SetChanges, propChanges)
-	add(ch.SetReads, propReads)
-	add(ch.SetOn, propOn)
-	add(ch.SetStatement, propStatement)
-	add(ch.SetVerifiedBy, propVerifiedBy)
-	add(ch.SetText, propText)
+	return PropertyValue{}, false
+}
+
+func (ch Change) set() []string {
+	var out []string
+	for _, spec := range changeProperties {
+		if spec.isSet(ch) {
+			out = append(out, spec.name)
+		}
+	}
 	return out
 }
 
@@ -941,7 +989,7 @@ func setString(dst *string, set bool, value, prop string, changed *[]string) {
 	if !set {
 		return
 	}
-	value = strings.TrimSpace(value)
+	value = normalizeString(value)
 	if *dst == value {
 		return
 	}
@@ -953,13 +1001,7 @@ func setStrings(dst *[]string, set bool, values []string, prop string, changed *
 	if !set {
 		return
 	}
-	trimmed := make([]string, 0, len(values))
-	for _, v := range values {
-		trimmed = append(trimmed, strings.TrimSpace(v))
-	}
-	if len(trimmed) == 0 {
-		trimmed = nil
-	}
+	trimmed := normalizeStrings(values)
 	if slices.Equal(*dst, trimmed) {
 		return
 	}
