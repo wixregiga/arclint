@@ -1221,3 +1221,238 @@ pub use std::net::TcpStream as StdThing;
 		}
 	}
 }
+
+func TestMacroTokenTreePathsAndGuards(t *testing.T) {
+	root, files := writeFiles(t, map[string]string{
+		"Cargo.toml": `[package]
+name = "macro_paths"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+my_crate = "1.0"
+other_crate = "1.0"
+serde = "1.0"
+`,
+		"src/lib.rs": `pub mod domain;
+pub mod infra;
+pub mod prims;
+pub mod prim_glob;
+pub mod metavars;
+pub mod turbo_ufcs;
+pub mod guards;
+`,
+		"src/domain.rs": `pub trait B {}
+`,
+		"src/infra.rs": `pub struct Item;
+pub struct A;
+pub struct Boxed<T>(pub T);
+pub struct Helper;
+impl Helper {
+    pub fn run() {}
+}
+pub fn save() {}
+`,
+		"src/prims.rs": `#[my_attr(i64::from(1), u64::MAX, bool::then(true, || 1))]
+pub fn with_attr() {}
+
+pub fn all_prims() {
+    let _ = params![
+        i8::MIN,
+        i16::MAX,
+        i32::from(1),
+        i64::from(1),
+        i128::from(1),
+        isize::MIN,
+        u8::MAX,
+        u16::MAX,
+        u32::MAX,
+        u64::MAX,
+        u128::MAX,
+        usize::MAX,
+        f32::NAN,
+        f64::EPSILON,
+        bool::then(true, || 1),
+        char::MAX,
+        str::len("a"),
+    ];
+}
+`,
+		"src/prim_glob.rs": `use std::*;
+
+pub fn run() {
+    let _ = params![i64::from(1), bool::then(true, || 1)];
+}
+`,
+		"src/metavars.rs": `macro_rules! m {
+    ($t:ty, $serde:ty, $($x:expr),*) => {
+        vec![
+            $t::from(1),
+            $serde::from(1),
+            $($crate::infra::save($x)),*,
+            ::$t::call(),
+            i64::from(1),
+            Vec::<$t>::new(),
+            <$t as $serde>::run(),
+        ]
+    };
+}
+
+pub fn inv() {
+    let _ = vec![
+        $t::from(x),
+        $serde::from(x),
+        $crate::infra::save(),
+        $crate::infra::Helper::<i64>::run(),
+    ];
+}
+`,
+		"src/turbo_ufcs.rs": `pub fn all() {
+    let _ = vec![
+        Vec::<i64>::new(),
+        std::collections::HashMap::<String, Vec<crate::infra::Item>>::new(),
+        Vec::<Vec<Vec<i32>>>::new(),
+        crate::infra::Boxed::<::other_crate::C>::step::<u32>::finish(),
+        foo::<{ 1 > 0 }>::bar(),
+        foo::<fn() -> i32>::bar(),
+        <T as Trait>::method(),
+        <crate::infra::A as crate::domain::B>::method(),
+        <i64 as From<i32>>::from(1),
+        <Vec<i64>>::new(),
+        <[u8]>::len(b),
+        <<T as A>::Item as B>::call(),
+        <::my_crate::A as ::other_crate::B>::call(),
+        <T as Trait>::Item::<crate::infra::Item>::new(),
+    ];
+    let _ = cfg_if! {
+        #[allow(dead_code)] <T as Trait>::method()
+    };
+    let _ = foo!(a < <T as Trait>::method());
+}
+`,
+		"src/guards.rs": `pub fn run() {
+    foo!(x > ::my_crate::MAX);
+    foo!(x >> ::my_crate::SHIFT);
+    foo!(a < b && c > ::my_crate::MAX);
+    foo!(a < b, c > ::my_crate::MAX);
+    foo!(a << 1, b > ::my_crate::MAX);
+    foo!(a << 1, b >> ::my_crate::SHIFT);
+    foo!(arr[0] < x, y > ::my_crate::MAX);
+    foo!(<T as Trait>::val > ::my_crate::MAX);
+    foo!(Vec::<i64>::len(&v) > ::my_crate::MAX);
+    foo!(fn() -> ::my_crate::Ret);
+    cfg_if! { if #[cfg(unix)] { #[allow(dead_code)] ::my_crate::run(); } }
+    foo!(x > ::unknown_dep::MAX);
+    cfg_if! { if #[cfg(unix)] { #[allow(dead_code)] ::unknown_dep::run(); } }
+}
+`,
+	})
+	facts := produce(t, root, files)
+
+	for _, rel := range []string{"src/prims.rs", "src/prim_glob.rs", "src/metavars.rs", "src/turbo_ufcs.rs"} {
+		fa, ok := facts[rel]
+		if !ok || fa.ParseFailure != "" {
+			t.Fatalf("%s parse failure: %+v", rel, fa)
+		}
+		for _, imp := range fa.Imports {
+			if imp.Class == conformance.ImportUnknown {
+				t.Errorf("%s emitted false ImportUnknown: %+v", rel, imp)
+			}
+		}
+	}
+
+	has := func(rel string, class conformance.ImportClass, path, tf string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Class == class && (path == "" || imp.Path == path) && (tf == "" || imp.TargetFile == tf) {
+				return true
+			}
+		}
+		return false
+	}
+	hasAtLine := func(rel string, line int, class conformance.ImportClass, path string) bool {
+		for _, imp := range facts[rel].Imports {
+			if imp.Line == line && imp.Class == class && imp.Path == path {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !hasAtLine("src/prim_glob.rs", 1, conformance.ImportStdlib, "std") || !hasAtLine("src/prim_glob.rs", 4, conformance.ImportStdlib, "std::i64::from") {
+		t.Errorf("src/prim_glob.rs expected std on line 1 and std::i64::from on line 4; got %+v", facts["src/prim_glob.rs"].Imports)
+	}
+	if len(facts["src/prim_glob.rs"].Imports) != 2 {
+		t.Errorf("src/prim_glob.rs expected only std and std::i64::from; got %+v", facts["src/prim_glob.rs"].Imports)
+	}
+	if len(facts["src/prims.rs"].Imports) != 0 {
+		t.Errorf("src/prims.rs expected no imports; got %+v", facts["src/prims.rs"].Imports)
+	}
+
+	if has("src/metavars.rs", conformance.ImportExternal, "serde", "") {
+		t.Errorf("src/metavars.rs falsely emitted external serde from $serde; got %+v", facts["src/metavars.rs"].Imports)
+	}
+	if !hasAtLine("src/metavars.rs", 6, conformance.ImportInternal, "crate::infra::save") {
+		t.Errorf("src/metavars.rs missing $crate::infra::save on line 6; got %+v", facts["src/metavars.rs"].Imports)
+	}
+	if !hasAtLine("src/metavars.rs", 19, conformance.ImportInternal, "crate::infra::save") {
+		t.Errorf("src/metavars.rs missing $crate::infra::save on line 19; got %+v", facts["src/metavars.rs"].Imports)
+	}
+	if !hasAtLine("src/metavars.rs", 20, conformance.ImportInternal, "crate::infra::Helper") {
+		t.Errorf("src/metavars.rs missing $crate::infra::Helper on line 20; got %+v", facts["src/metavars.rs"].Imports)
+	}
+	for _, line := range []int{6, 19, 20} {
+		found := false
+		for _, imp := range facts["src/metavars.rs"].Imports {
+			if imp.Line == line && imp.Class == conformance.ImportInternal && imp.TargetFile == "src/infra.rs" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("src/metavars.rs line %d missing TargetFile src/infra.rs; got %+v", line, facts["src/metavars.rs"].Imports)
+		}
+	}
+
+	if !has("src/turbo_ufcs.rs", conformance.ImportStdlib, "std::collections", "") {
+		t.Errorf("src/turbo_ufcs.rs missing std::collections; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportInternal, "crate::infra::Item", "src/infra.rs") {
+		t.Errorf("src/turbo_ufcs.rs missing crate::infra::Item -> src/infra.rs; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportInternal, "crate::infra::Boxed", "src/infra.rs") {
+		t.Errorf("src/turbo_ufcs.rs missing crate::infra::Boxed -> src/infra.rs; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportExternal, "other_crate", "") {
+		t.Errorf("src/turbo_ufcs.rs missing other_crate; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportInternal, "crate::infra::A", "src/infra.rs") {
+		t.Errorf("src/turbo_ufcs.rs missing crate::infra::A -> src/infra.rs; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportInternal, "crate::domain::B", "src/domain.rs") {
+		t.Errorf("src/turbo_ufcs.rs missing crate::domain::B -> src/domain.rs; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !has("src/turbo_ufcs.rs", conformance.ImportExternal, "my_crate", "") {
+		t.Errorf("src/turbo_ufcs.rs missing my_crate; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !hasAtLine("src/turbo_ufcs.rs", 15, conformance.ImportExternal, "my_crate") || !hasAtLine("src/turbo_ufcs.rs", 15, conformance.ImportExternal, "other_crate") {
+		t.Errorf("src/turbo_ufcs.rs line 15 missing my_crate or other_crate; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+	if !hasAtLine("src/turbo_ufcs.rs", 16, conformance.ImportInternal, "crate::infra::Item") {
+		t.Errorf("src/turbo_ufcs.rs line 16 missing crate::infra::Item; got %+v", facts["src/turbo_ufcs.rs"].Imports)
+	}
+
+	guards := facts["src/guards.rs"]
+	if guards.ParseFailure != "" {
+		t.Fatalf("src/guards.rs parse failure: %+v", guards)
+	}
+	for line := 2; line <= 12; line++ {
+		if !hasAtLine("src/guards.rs", line, conformance.ImportExternal, "my_crate") {
+			t.Errorf("src/guards.rs line %d lost my_crate external dependency; got %+v", line, guards.Imports)
+		}
+	}
+	if !hasAtLine("src/guards.rs", 13, conformance.ImportUnknown, "unknown_dep::MAX") {
+		t.Errorf("src/guards.rs line 13 lost unknown_dep::MAX; got %+v", guards.Imports)
+	}
+	if !hasAtLine("src/guards.rs", 14, conformance.ImportUnknown, "unknown_dep::run") {
+		t.Errorf("src/guards.rs line 14 lost unknown_dep::run; got %+v", guards.Imports)
+	}
+}
